@@ -205,7 +205,8 @@ ALL_PROFILES=(--profile llmproxy --profile ollama \
 #   AM7_TTS_VOICES    host dir mounted at /voices for tts (default ./docker-data/tts).
 #   PYSVC_BIND_HOST   0.0.0.0 (default, LAN-visible like the systemd services) or 127.0.0.1.
 ALL_PYSVC=(embed tag face tts wordscore)
-: "${AM7_PYSVC_GPU:=auto}"
+# AM7_PYSVC_GPU defaults to auto only AFTER src/.env is imported (import_env_embedding),
+# so a value set in .env is honoured; see the default below that call.
 
 # --ollama knobs (all overridable):
 #   AM7_OLLAMA_EMBED  1 (default) points the app's embeddings at the container:
@@ -358,12 +359,16 @@ import_env_embedding() {
     [ "$key" = "$line" ] && continue
     val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
     case "$key" in
-      EMBEDDING_SERVER|EMBEDDING_TYPE|EMBEDDING_MODEL)
+      # The script's own pysvc knobs too: it decides on the GPU override file, and prints the
+      # tts-voices note, BEFORE compose runs, so a value only compose would read from .env was
+      # ignored (AM7_PYSVC_GPU) or misreported (AM7_TTS_VOICES) - 2026-11-28, Spark.
+      EMBEDDING_SERVER|EMBEDDING_TYPE|EMBEDDING_MODEL|AM7_PYSVC_GPU|AM7_TTS_VOICES|PYSVC_BIND_HOST)
         if [ -z "${!key:-}" ]; then printf -v "$key" '%s' "$val"; export "$key"; fi ;;
     esac
   done < "$f"
 }
 import_env_embedding
+: "${AM7_PYSVC_GPU:=auto}"
 
 if [ -n "$OLLAMA" ]; then
   # GPU opt-in: an override file rather than an always-on device reservation,
