@@ -194,9 +194,10 @@ ALL_PROFILES=(--profile llmproxy --profile ollama \
   --profile embed --profile tag --profile face --profile tts --profile wordscore)
 
 # The Python sidecars (docker/pysvc/Dockerfile). Service name == profile name.
-#   AM7_PYSVC_GPU     auto (default): layer docker-compose.pysvc-gpu.yml when
-#                     `docker info` lists an nvidia runtime AND host `nvidia-smi -L`
-#                     lists a GPU (the DGX Spark; not Docker Desktop on an AMD box).
+#   AM7_PYSVC_GPU     auto (default): layer docker-compose.pysvc-gpu.yml when host
+#                     `nvidia-smi -L` lists a GPU AND an NVIDIA container toolkit is
+#                     present (an nvidia docker runtime, nvidia-ctk/nvidia-container-cli,
+#                     or an NVIDIA CDI spec) - the DGX Spark, not Docker Desktop on AMD.
 #                     nvidia: always layer it. cpu: never.
 #   AM7_TORCH_INDEX   torch wheel index for the image build (compose default cu130;
 #                     https://download.pytorch.org/whl/cpu for a CPU-only box).
@@ -682,18 +683,44 @@ if [ "${#PYSVC_SERVICES[@]}" -gt 0 ]; then
       # at container start with "nvidia-container-cli: WSL environment detected but
       # no adapters were found" (measured 2026-11-28 on the AMD dev box). A host
       # nvidia-smi that lists a GPU is what the Spark has and that box lacks.
-      if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"' \
-         && command -v nvidia-smi >/dev/null 2>&1 \
-         && nvidia-smi -L 2>/dev/null | grep -q '^GPU '; then
+      #
+      # "Container toolkit present" accepts any of: an nvidia runtime in `docker info`, the
+      # toolkit binaries (nvidia-ctk / nvidia-container-cli, which serve compose's
+      # `driver: nvidia` device request through the runc hook), or an NVIDIA CDI spec. A
+      # toolkit configured for CDI or the hook registers NO "nvidia" runtime, so requiring
+      # the runtime alone reported gpu=cpu on the DGX Spark (2026-11-28). The host GPU test
+      # is what excludes Docker Desktop on the AMD box, which has no nvidia-smi.
+      PYSVC_GPU_HOST=""; PYSVC_GPU_TOOLKIT=""
+      if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -q '^GPU '; then
+        PYSVC_GPU_HOST=1
+      fi
+      if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; then
+        PYSVC_GPU_TOOLKIT="docker runtime 'nvidia'"
+      elif command -v nvidia-ctk >/dev/null 2>&1 || command -v nvidia-container-cli >/dev/null 2>&1; then
+        PYSVC_GPU_TOOLKIT="nvidia-container-toolkit binaries"
+      else
+        # One existing file is enough; `ls` over several globs fails if ANY of them is empty.
+        for f in /etc/cdi/nvidia*.yaml /etc/cdi/nvidia*.json /var/run/cdi/nvidia*.yaml /var/run/cdi/nvidia*.json; do
+          if [ -e "$f" ]; then PYSVC_GPU_TOOLKIT="NVIDIA CDI spec"; break; fi
+        done
+      fi
+      if [ -n "$PYSVC_GPU_HOST" ] && [ -n "$PYSVC_GPU_TOOLKIT" ]; then
         PYSVC_GPU_EFFECTIVE=nvidia
       else
         PYSVC_GPU_EFFECTIVE=cpu
+        PYSVC_GPU_TOOLKIT=""   # only named in the banner when the GPU is actually used
+        if [ -n "$PYSVC_GPU_HOST" ]; then
+          echo "   NOTE: nvidia-smi lists a GPU but no NVIDIA container toolkit was found (no 'nvidia'"
+          echo "         docker runtime, no nvidia-ctk / nvidia-container-cli, no /etc/cdi or /var/run/cdi"
+          echo "         nvidia spec), so the sidecars run on CPU. Install/configure the toolkit, or force"
+          echo "         it with AM7_PYSVC_GPU=nvidia."
+        fi
       fi ;;
     nvidia|cpu) PYSVC_GPU_EFFECTIVE="$AM7_PYSVC_GPU" ;;
     *) echo "ERROR: AM7_PYSVC_GPU='$AM7_PYSVC_GPU' - use auto, nvidia or cpu." >&2; exit 1 ;;
   esac
   [ "$PYSVC_GPU_EFFECTIVE" = "nvidia" ] && EXTRA_FILE_ARGS+=(-f docker-compose.pysvc-gpu.yml)
-  echo "   python sidecars: ${PYSVC_SERVICES[*]}  gpu=$PYSVC_GPU_EFFECTIVE (AM7_PYSVC_GPU=$AM7_PYSVC_GPU)"
+  echo "   python sidecars: ${PYSVC_SERVICES[*]}  gpu=$PYSVC_GPU_EFFECTIVE (AM7_PYSVC_GPU=$AM7_PYSVC_GPU${PYSVC_GPU_TOOLKIT:+; $PYSVC_GPU_TOOLKIT})"
   echo "                    ports embed:8123 tag:8000 face:8003 tts:8001 wordscore:8004 on ${PYSVC_BIND_HOST:-0.0.0.0}"
   for s in "${PYSVC_SERVICES[@]}"; do
     if [ "$s" = "tts" ] && [ -z "${AM7_TTS_VOICES:-}" ]; then

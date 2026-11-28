@@ -1723,7 +1723,7 @@ instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`,
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AM7_PYSVC_GPU` | `auto` | `auto` layers `docker-compose.pysvc-gpu.yml` only if `docker info` lists an `nvidia` runtime **and** host `nvidia-smi -L` lists a GPU. `nvidia` / `cpu` force it. The `.bat` is opt-in only (`nvidia`). |
+| `AM7_PYSVC_GPU` | `auto` | `auto` layers `docker-compose.pysvc-gpu.yml` when host `nvidia-smi -L` lists a GPU **and** an NVIDIA container toolkit is present: an `nvidia` runtime in `docker info`, `nvidia-ctk` / `nvidia-container-cli`, or an NVIDIA CDI spec under `/etc/cdi` or `/var/run/cdi`. (Until 2026-11-28 it required the runtime, which a CDI/hook-configured toolkit does not register, so the Spark reported `gpu=cpu`.) The banner names what it found; with a GPU but no toolkit it prints why it chose CPU. `nvidia` / `cpu` force it. The `.bat` is opt-in only (`nvidia`). |
 | `AM7_TORCH_INDEX` | `…/whl/cu130` | torch (and torchcodec) wheel index for the build. `https://download.pytorch.org/whl/cpu` on a CPU-only box. |
 | `AM7_PYSVC_MODELS` | `am7-pymodels` volume | model cache; a path makes it a bind mount |
 | `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/tts` | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). The default is under the data dir, which `am7-docker-down --reset` **deletes** — keep real voices elsewhere. |
