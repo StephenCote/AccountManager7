@@ -26,7 +26,7 @@
 	</context-param>
 	<context-param>
 		<param-name>logToConsole</param-name>
-		<param-value>true</param-value>
+		<param-value>false</param-value>
 	</context-param>
 	<!--
 		Opportunistic Ollama model unload before GPU-heavy (SD) work. OFF by default: with a large

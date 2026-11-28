@@ -8,7 +8,7 @@ decisions of 2026-11-27, and the architect's pre-code review (CHANGES-NEEDED B1�
 | # | Decision |
 |---|---|
 | D1 | A **new standalone Ux752 app**, "Service Status" at `#!/admin/status`, with its own feature id `serviceStatus` (`required:false`, `deps:["core"]`). Orgs that already have a saved feature set must enable it in Feature Config; the e2e enables it and restores the old set. |
-| D2 | Scope covers the db, the six `/System` servers (sd, face, tag, voice.tts, voice.stt, embedding), the embedding type/URL shape, and **every `system.connection` the caller can read**, including the LLM connections behind the chatConfigs the caller can read. Each is read and tested **as the caller through PBAC**. |
+| D2 | Scope covers the db, the `/System` servers (sd, face, tag, voice.tts, embedding — **voice.stt removed 2026-11-28**: STT in the UI uses the browser's Web Speech API and the server STT route is unused, so it was a permanent false "degraded"; the `voice.stt.server` setting is unchanged), the embedding type/URL shape, and **every `system.connection` the caller can read**, including the LLM connections behind the chatConfigs the caller can read. Each is read and tested **as the caller through PBAC**. |
 | D3 | The default **Test** is a dialect-aware reachability/auth probe with 5 s timeouts. The opt-in **Deep test** sends one real minimal request with a **30 s** timeout. |
 | D4 | Every full endpoint is `@RolesAllowed admin`. `GET /rest/system/check/summary` is open to role `user` and returns names only. |
 | D5 | The six `/System` URLs are shown **only to `/System` administrators** (`AdminMaintenanceUtil.isSystemOrganizationAdministrator`). Other admins see status, latency, type and `hasApiKey`, and "configured in /System" in place of the URL. |
@@ -40,7 +40,7 @@ used: `ClientUtil.java:263-264` dereferences a null static `authToken`, and its 
 | OPENAI (Azure) | `GET {url}/openai/models?api-version=<cfg.apiVersion or default>` with an `api-key` header | `ok` on 200. There is no Azure route in the test stack, so this row is untested until there is one. |
 | EMULATOR | no network | `skip`, "in-process emulator" |
 | UNKNOWN | `ChatUtil.resolveServiceType(conn, cfg)` (made public; the record passed in must have `dialect`/`upstream` projected). If the type stays UNKNOWN, a plain `GET serverUrl`. | Status < 500 means reachable. |
-| sd / face / voice.tts / voice.stt | `GET` on the resolved URL | reachable → `ok`; unreachable → **`warn`**, because these are optional |
+| sd / face / voice.tts | `GET` on the resolved URL | reachable → `ok`; unreachable → **`warn`**, because these are optional |
 | tag | `new ImageTagUtil(url).isHealthy()` | `ok` when the model is loaded, otherwise `warn` |
 | embedding (probe) | By the live `EmbeddingUtil.getServiceType()`: LOCAL → `/heartbeat`; OPENAI_COMPAT → `/v1/models`; OPENAI → reachability only, with "deep test required" | Unreachable is **`fail`**, because embeddings are not optional. |
 | `embedding.config` | `EmbeddingUtil.describeTypeUrlMismatch(type, url)`, moved from `RestServiceEventListener.warnOnEmbeddingTypeUrlMismatch` (`:173-216`). The listener keeps logging its own URL-bearing text; the util returns a **reason code** | `warn` when there is a mismatch |
@@ -145,7 +145,7 @@ Probes run on a fixed 8-thread daemon pool with `future.get(timeout + 1 s)`. `sh
 
 | Method | Path | Role | Returns |
 |---|---|---|---|
-| GET | `/summary` | user, admin | `{status, degraded[], checkedAt}`. Names come only from `{db, embedding, sd, face, tag, voice.tts, voice.stt}`. No URLs, hosts or tokens. |
+| GET | `/summary` | user, admin | `{status, degraded[], checkedAt}`. Names come only from `{db, embedding, sd, face, tag, voice.tts}`. No URLs, hosts or tokens. |
 | GET | `` | admin | The last report for the caller |
 | POST | `?deep=` | admin | A forced full run |
 | GET | `/connections` | admin | Readable connections, without probing |
@@ -165,8 +165,8 @@ Probes run on a fixed 8-thread daemon pool with `future.get(timeout + 1 s)`. `sh
   `features/systemAdmin/`.
 - Header: overall status chip, last checked, a Deep checkbox, a Run button, the propagation note, and an
   incomplete-view banner.
-- Table 1, **Deployment services**: db, embedding, embedding.config, vectors, sd, face, tag, voice.tts,
-  voice.stt.
+- Table 1, **Deployment services**: db, embedding, embedding.config, vectors, sd, face, tag, voice.tts
+  (voice.stt removed 2026-11-28, see D2).
 - Table 2, **Connections**: name, group, dialect, upstream, API key set, used by, status, detail,
   latency, and Test / Deep actions.
 - Status values are compared case-insensitively. A 403 shows "Administrator role required"; a 409 shows

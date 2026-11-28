@@ -963,6 +963,11 @@ public class SetupUtil {
 				return null;
 			}
 			Map<String, String> d = (defaults != null ? defaults : new LinkedHashMap<>());
+			/// The embedding checks probe the LIVE EmbeddingUtil, which only ServerConfigRefreshThread
+			/// repoints at the DB record, on its next tick. Setup has just written the records (putConnection
+			/// invalidates their cache entries), so re-resolve now; otherwise this report shows the boot
+			/// web.xml URL instead of the one the operator entered (seen 2026-11-28 on the Spark).
+			ServerConfigUtil.refreshBoundServers();
 			Map<String, Object> rep = SystemCheckUtil.report(sysAdmin, d, true, false);
 			List<Map<String, Object>> conns = new ArrayList<>();
 			boolean degraded = !SystemCheckUtil.OVERALL_OK.equals(rep.get("status"));

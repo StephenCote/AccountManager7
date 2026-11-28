@@ -108,15 +108,19 @@ public final class SystemCheckUtil {
 	public static final String CHECK_VECTORS = "vectors";
 
 	/// The whitelist for POST /server/{name}, in display order.
+	///
+	/// voice.stt is deliberately NOT checked (removed 2026-11-28): speech-to-text in the UI uses the browser's
+	/// Web Speech API, and the server-side STT route (sttApi.py) is unused, so probing it only ever produced a
+	/// permanent "degraded" banner. The voice.stt.server setting itself (ServerConfigUtil, VoiceUtil) is untouched.
 	public static final List<String> DEPLOYMENT_CHECKS = Collections.unmodifiableList(Arrays.asList(
 		CHECK_DB, CHECK_EMBEDDING, CHECK_EMBEDDING_CONFIG, CHECK_VECTORS,
 		ServerConfigUtil.SERVER_SD, ServerConfigUtil.SERVER_FACE, ServerConfigUtil.SERVER_TAG,
-		ServerConfigUtil.SERVER_VOICE_TTS, ServerConfigUtil.SERVER_VOICE_STT));
+		ServerConfigUtil.SERVER_VOICE_TTS));
 
 	/// The only names /summary may ever emit.
 	public static final List<String> SUMMARY_NAMES = Collections.unmodifiableList(Arrays.asList(
 		CHECK_DB, CHECK_EMBEDDING, ServerConfigUtil.SERVER_SD, ServerConfigUtil.SERVER_FACE, ServerConfigUtil.SERVER_TAG,
-		ServerConfigUtil.SERVER_VOICE_TTS, ServerConfigUtil.SERVER_VOICE_STT));
+		ServerConfigUtil.SERVER_VOICE_TTS));
 
 	public static final String STATUS_OK = "ok";
 	public static final String STATUS_WARN = "warn";
@@ -853,7 +857,7 @@ public final class SystemCheckUtil {
 		return c;
 	}
 
-	/// sd / face / voice.tts / voice.stt: any HTTP answer below 500 is reachable. Optional, so an
+	/// sd / face / voice.tts: any HTTP answer below 500 is reachable. Optional, so an
 	/// unreachable server is warn, never fail.
 	private static Map<String, Object> checkOptionalServer(String name, Map<String, String> defaults) {
 		Map<String, Object> c = resolveServer(name, defaults);

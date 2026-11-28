@@ -25,7 +25,7 @@ function fixtureReport(opts) {
         { name: 'embedding', status: 'Fail', reason: 'timeout', detail: 'Timed out', latencyMs: 5001, bounded: false,
             target: o.redact ? { type: 'LOCAL', urlRedacted: true } : { type: 'LOCAL', url: 'http://emb.example:8123' }, urlRedacted: !!o.redact },
         { name: 'embedding.config', status: 'ok', reason: 'ok', detail: 'Type matches URL' },
-        { name: 'voice.stt', status: 'skip', reason: 'not_configured', detail: 'Not configured' }
+        { name: 'voice.tts', status: 'skip', reason: 'not_configured', detail: 'Not configured' }
     ];
     if (!o.redact) deployment.push({ name: 'vectors', status: 'ok', detail: 'Changing the embedding provider invalidates 42 stored vectors' });
     return {
@@ -131,8 +131,9 @@ describe('pure helpers', () => {
 
     it('buildRows sorts into the design order and never synthesizes a missing row', async () => {
         let v = await import('../features/serviceStatus/serviceStatusView.js');
-        expect(v.buildRows(fixtureReport()).map(r => r.name)).toEqual(['db', 'embedding', 'embedding.config', 'vectors', 'sd', 'voice.stt']);
-        expect(v.buildRows(fixtureReport({ redact: true })).map(r => r.name)).toEqual(['db', 'embedding', 'embedding.config', 'sd', 'voice.stt']);
+        expect(v.DEPLOYMENT_ORDER).not.toContain('voice.stt');
+        expect(v.buildRows(fixtureReport()).map(r => r.name)).toEqual(['db', 'embedding', 'embedding.config', 'vectors', 'sd', 'voice.tts']);
+        expect(v.buildRows(fixtureReport({ redact: true })).map(r => r.name)).toEqual(['db', 'embedding', 'embedding.config', 'sd', 'voice.tts']);
         expect(v.buildRows({ checks: [{ name: 'zzz' }, { name: 'tag' }] }).map(r => r.name)).toEqual(['tag', 'zzz']);
         expect(v.buildRows(null)).toEqual([]);
     });
@@ -182,7 +183,7 @@ describe('serviceStatusView rendering', () => {
         expect(root.querySelector('[data-testid="svc-incomplete"]')).toBe(null);
 
         let rows = [...root.querySelectorAll('#serviceStatusDeployment tbody tr')].map(r => r.getAttribute('data-testid'));
-        expect(rows).toEqual(['svc-row-db', 'svc-row-embedding', 'svc-row-embedding.config', 'svc-row-vectors', 'svc-row-sd', 'svc-row-voice.stt']);
+        expect(rows).toEqual(['svc-row-db', 'svc-row-embedding', 'svc-row-embedding.config', 'svc-row-vectors', 'svc-row-sd', 'svc-row-voice.tts']);
         expect(root.querySelector('[data-testid="svc-status-embedding"]').getAttribute('data-status')).toBe('fail');
         expect(root.querySelector('[data-testid="svc-status-sd"]').getAttribute('data-status')).toBe('warn');
         expect(root.querySelector('[data-testid="svc-url-sd"]').textContent).toBe('http://sd.example:7801');

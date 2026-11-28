@@ -5,7 +5,7 @@
  *   Header:  overall status chip, last checked, Deep checkbox, Run, the propagation note, and an
  *            incomplete-view banner when the report is complete:false.
  *   Table 1: Deployment services — db, embedding, embedding.config, vectors, sd, face, tag, voice.tts,
- *            voice.stt. The server removes `vectors` (and redacts the URLs) for callers who are not
+ *            (voice.stt is not checked: STT uses the browser's Web Speech API). The server removes `vectors` (and redacts the URLs) for callers who are not
  *            /System administrators; this view only renders what it was given and never synthesizes a row.
  *   Table 2: Connections — every system.connection the caller can read, with per-row Test / Deep.
  *
@@ -17,7 +17,7 @@ import m from 'mithril';
 import { page } from '../../core/pageClient.js';
 import { serviceStatusClient } from './serviceStatusClient.js';
 
-export const DEPLOYMENT_ORDER = ['db', 'embedding', 'embedding.config', 'vectors', 'sd', 'face', 'tag', 'voice.tts', 'voice.stt'];
+export const DEPLOYMENT_ORDER = ['db', 'embedding', 'embedding.config', 'vectors', 'sd', 'face', 'tag', 'voice.tts'];
 
 export const MSG_FORBIDDEN = 'Administrator role required';
 export const MSG_BUSY = 'A deep test is already running';
