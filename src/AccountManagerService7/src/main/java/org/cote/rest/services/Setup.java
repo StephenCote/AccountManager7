@@ -25,6 +25,9 @@ import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.SetupUtil;
 import org.cote.rest.config.RestServiceEventListener;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -280,6 +283,20 @@ public class Setup {
 			req.setFeatures(features);
 		}
 
+		/// OPTIONAL default chat library {serverUrl, model, serviceType}. Validated here for a clean 400
+		/// (SetupUtil.runSetup re-validates and throws), before anything is provisioned.
+		String[] chat = parseChatLibrary(body);
+		if(chat != null) {
+			String chatError = SetupUtil.validateChatLibrary(chat[0], chat[1], chat[2]);
+			if(chatError != null) {
+				logger.error("Setup rejected: invalid chat library settings (" + chatError + ")");
+				return Response.status(400).entity(JSONUtil.exportObject(error(chatError))).build();
+			}
+			req.setChatServerUrl(chat[0]);
+			req.setChatModel(chat[1]);
+			req.setChatServiceType(chat[2]);
+		}
+
 		SetupUtil.SetupResult result;
 		try {
 			result = SetupUtil.runSetup(req);
@@ -307,11 +324,55 @@ public class Setup {
 		/// Retire the one-shot token and drop the sentinel entrypoint.sh looks for.
 		retireSetupToken(result);
 
+		/// Post-setup service status, so a fresh install shows at once which services are unreachable.
+		/// Same report an administrator gets from GET /rest/system/check, computed in Objects7 as the
+		/// administrators setup already acts as, and returned only in this token-gated response. Non-fatal:
+		/// null on failure, and setup has succeeded either way.
+		List<String> checkOrgs = new ArrayList<>(result.getChatLibraryOrganizations());
+		if(!checkOrgs.contains(OrganizationContext.PUBLIC_ORGANIZATION)) {
+			checkOrgs.add(0, OrganizationContext.PUBLIC_ORGANIZATION);
+		}
+		Map<String, Object> systemCheck = SetupUtil.postSetupSystemCheck(SystemCheckService.defaults(servletContext), checkOrgs);
+
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("ok", true);
 		out.put("initialUser", result.getInitialUser());
 		out.put("warnings", result.getWarnings());
-		return Response.status(200).entity(JSONUtil.exportObject(out)).build();
+		out.put("chatLibrary", result.getChatLibraryOrganizations());
+		out.put("systemCheck", systemCheck);
+		/// Plain mapper, not JSONUtil.exportObject: that one is Include.NON_EMPTY and would drop the report's
+		/// null target.url / empty lists the client reads (same reason as SystemCheckService.MAPPER).
+		try {
+			return Response.status(200).entity(new ObjectMapper().writeValueAsString(out)).build();
+		}
+		catch(JsonProcessingException e) {
+			logger.error("Failed to serialize the setup response", e);
+			out.remove("systemCheck");
+			return Response.status(200).entity(JSONUtil.exportObject(out)).build();
+		}
+	}
+
+	/// The optional `chatLibrary` block as {serverUrl, model, serviceType}, each trimmed or null; null when
+	/// the block is absent, not an object, or has neither a URL nor a model (a skipped step).
+	static String[] parseChatLibrary(Map<String, Object> body) {
+		Object o = (body != null ? body.get("chatLibrary") : null);
+		if(!(o instanceof Map)) {
+			return null;
+		}
+		Map<?, ?> m = (Map<?, ?>) o;
+		String[] out = new String[] {str(m.get("serverUrl")), str(m.get("model")), str(m.get("serviceType"))};
+		if(out[0] == null && out[1] == null) {
+			return null;
+		}
+		return out;
+	}
+
+	private static String str(Object o) {
+		if(o == null) {
+			return null;
+		}
+		String s = o.toString().trim();
+		return s.isEmpty() ? null : s;
 	}
 
 	/// Identical response for latched and bad-token — no oracle.

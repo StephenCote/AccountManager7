@@ -6,13 +6,27 @@ import { page } from '../core/pageClient.js';
 import {
     SETUP_SERVERS,
     SETUP_ORGANIZATIONS,
+    SETUP_LLM_SERVICE_TYPES,
     SETUP_MIN_PASSWORD_LENGTH,
     validateSetupForm,
     buildSetupPayload,
     serversToFields,
     tokenFromUrl,
-    writeSetupCache
+    writeSetupCache,
+    wantsChatLibrary,
+    chatLibraryOrganizations
 } from '../core/setupSupport.js';
+/// Pure row helpers of the Service Status view, reused for the post-setup results so both screens show a
+/// check the same way. Only the helpers are used; the view itself (and its admin REST client) is not.
+import {
+    buildRows,
+    buildConnectionRows,
+    statusClass,
+    overallLabel,
+    urlText,
+    detailText,
+    latencyText
+} from '../features/serviceStatus/serviceStatusView.js';
 /// The feature manifest module (client-only wiring + the client `profiles` catalogue). The setup
 /// wizard reuses its `profiles` table and the pure `resolveFeatures` dependency-closure resolver
 /// rather than keeping a second copy of the profile->ids mapping. Feature flags are a UX-visibility
@@ -52,7 +66,10 @@ am7model.models.push({
         { name: "serverTag", type: "string" },
         { name: "serverVoiceTts", type: "string" },
         { name: "serverVoiceStt", type: "string" },
-        { name: "serverEmbedding", type: "string" }
+        { name: "serverEmbedding", type: "string" },
+        { name: "llmServiceType", type: "string", default: SETUP_LLM_SERVICE_TYPES[0].value },
+        { name: "llmServerUrl", type: "string" },
+        { name: "llmModel", type: "string" }
     ]
 });
 
@@ -83,7 +100,10 @@ am7model.forms.setup = {
         serverTag: { layout: "full", label: SETUP_SERVERS[2].label, placeholder: SETUP_SERVERS[2].placeholder },
         serverVoiceTts: { layout: "full", label: SETUP_SERVERS[3].label, placeholder: SETUP_SERVERS[3].placeholder },
         serverVoiceStt: { layout: "full", label: SETUP_SERVERS[4].label, placeholder: SETUP_SERVERS[4].placeholder },
-        serverEmbedding: { layout: "full", label: SETUP_SERVERS[5].label, placeholder: SETUP_SERVERS[5].placeholder }
+        serverEmbedding: { layout: "full", label: SETUP_SERVERS[5].label, placeholder: SETUP_SERVERS[5].placeholder },
+        llmServiceType: { layout: "full", label: "LLM Service Type" },
+        llmServerUrl: { layout: "full", label: "LLM Server URL", placeholder: SETUP_LLM_SERVICE_TYPES[0].placeholder },
+        llmModel: { layout: "full", label: "Default Model", placeholder: "qwen3:8b" }
     }
 };
 
@@ -99,7 +119,10 @@ let state = {
     step: 0,
     /// Default to the bare-minimum profile: setup starts from the smallest legal set (core only)
     /// and the admin opts in to more. This is the explicit ask — previously setup enabled everything.
-    featureProfile: "minimal"
+    featureProfile: "minimal",
+    /// Set once POST /rest/setup/ succeeds: the page then shows the results (warnings, chat library,
+    /// service status) instead of redirecting straight to sign-in.
+    result: null
 };
 
 function values() {
@@ -116,7 +139,10 @@ function values() {
         serverTag: inst.api.serverTag(),
         serverVoiceTts: inst.api.serverVoiceTts(),
         serverVoiceStt: inst.api.serverVoiceStt(),
-        serverEmbedding: inst.api.serverEmbedding()
+        serverEmbedding: inst.api.serverEmbedding(),
+        llmServiceType: inst.api.llmServiceType(),
+        llmServerUrl: inst.api.llmServerUrl(),
+        llmModel: inst.api.llmModel()
     };
 }
 
@@ -168,7 +194,9 @@ async function doSetup() {
         inst.api.setupToken("");
         writeSetupCache(typeof sessionStorage !== "undefined" ? sessionStorage : null);
         page.toast("success", "Setup complete" + (res.initialUser ? (" — created user " + res.initialUser) : ""));
-        m.route.set("/sig");
+        /// Show the results (chat library + service status) before sign-in; the Continue button routes on.
+        state.result = res;
+        m.redraw();
         return;
     }
 
@@ -302,6 +330,54 @@ inst.designer("serverEmbedding", function (i) {
     ]));
 });
 
+function llmTypeEntry(value) {
+    let v = ("" + (value || "")).toLowerCase();
+    return SETUP_LLM_SERVICE_TYPES.find(t => t.value === v) || SETUP_LLM_SERVICE_TYPES[0];
+}
+
+inst.designer("llmServiceType", function (i) {
+    let orgs = chatLibraryOrganizations(values());
+    return m("div", [
+        heading("Chat LLM (optional)",
+            "The LLM that chat, PictureBook and ChapBook use. Setup creates the shared chat library for "
+            + orgs.join(" and ") + ": a connection in /Library/Connections and the chat config templates in "
+            + "/Library/ChatConfigs that reference it. Without it those features do not work until someone "
+            + "opens the chat config list and runs its wizard. Leave the URL and model empty to skip; you can "
+            + "edit the connection and configs later."),
+        m("label", { class: "field-label" }, i.label("llmServiceType")),
+        m("div", { class: "flex flex-col gap-1 mb-3" },
+            SETUP_LLM_SERVICE_TYPES.map(function (t) {
+                let selected = llmTypeEntry(i.api.llmServiceType()).value === t.value;
+                return m("label", { key: t.value, class: "flex items-center gap-2 text-sm cursor-pointer" }, [
+                    m("input", {
+                        type: "radio",
+                        name: "llmServiceType",
+                        value: t.value,
+                        checked: selected,
+                        onchange: function () {
+                            i.api.llmServiceType(t.value);
+                            am7model.forms.setup.fields.llmServerUrl.placeholder = t.placeholder;
+                        }
+                    }),
+                    m("span", {}, t.label)
+                ]);
+            })),
+        i.validationErrors.llmServiceType ? am7view.errorLabel(i.validationErrors.llmServiceType) : null
+    ]);
+});
+
+inst.designer("llmServerUrl", function (i) {
+    return fieldBlock(i, "llmServerUrl",
+        "Reachable from the server, not from this browser. The connection is named \"Local Ollama\" whatever the type.");
+});
+
+inst.designer("llmModel", function (i) {
+    return fieldBlock(i, "llmModel", "Set on every chat config template. Change individual configs later.");
+});
+
+inst.viewProperties("llmServerUrl", { autocapitalize: "off" });
+inst.viewProperties("llmModel", { autocapitalize: "off" });
+
 /// Enter in a password/confirm field advances to the next step rather than submitting (this is
 /// a wizard now; submit only happens from the terminal Review step).
 inst.viewProperties("adminPasswordConfirm", { onkeydown: function (e) { if (e.which == 13) nextStep(); } });
@@ -433,6 +509,10 @@ function renderReview() {
                 ? (("" + (v.initialUserName || "")).trim() + " (" + v.initialUserOrganization + ")")
                 : "None — skipped"),
             summaryRow("Feature set", profileLabel(state.featureProfile) + " — " + featureLabels(featureIds).join(", ")),
+            summaryRow("Chat LLM", wantsChatLibrary(v)
+                ? (llmTypeEntry(v.llmServiceType).label + " — " + ("" + (v.llmServerUrl || "")).trim()
+                    + ", model " + ("" + (v.llmModel || "")).trim() + " → " + chatLibraryOrganizations(v).join(", "))
+                : "Skipped — set up later from the chat config list"),
             serverRows.length
                 ? m("div", { class: "mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 flex flex-col gap-1" }, [
                     m("div", { class: "text-xs text-gray-500 dark:text-gray-400" }, "Media & AI servers"),
@@ -465,6 +545,12 @@ const wizardSteps = [
     {
         title: "Media & AI Servers (optional)",
         fields: ["serverSd", "serverFace", "serverTag", "serverVoiceTts", "serverVoiceStt", "serverEmbedding"],
+        render: function () { return renderStepFields(this.fields); },
+        validate: function () { return validateStepFields(this.fields); }
+    },
+    {
+        title: "Chat LLM (optional)",
+        fields: ["llmServiceType", "llmServerUrl", "llmModel"],
         render: function () { return renderStepFields(this.fields); },
         validate: function () { return validateStepFields(this.fields); }
     },
@@ -574,6 +660,85 @@ async function loadServerValues() {
     m.redraw();
 }
 
+/// --- Post-setup results ----------------------------------------------------------------
+/// Shown after a successful POST /rest/setup/. Renders only what the server returned: the warnings, which
+/// organizations got a chat library, and the `systemCheck` report (the same shape GET /rest/system/check
+/// gives an administrator; null when the check itself failed).
+
+function statusChip(s) {
+    return m("span", { class: "inline-block px-2 py-0.5 rounded text-xs font-mono " + statusClass(s) },
+        ("" + (s || "unknown")).toUpperCase());
+}
+
+function resultCheckRow(c, i) {
+    return m("tr", { key: "c" + i, class: "border-t border-gray-200 dark:border-gray-700", "data-testid": "setup-check-" + c.name }, [
+        m("td", { class: "py-1 pr-2 font-mono text-xs align-top" }, c.name),
+        m("td", { class: "py-1 pr-2 align-top" }, statusChip(c.status)),
+        m("td", { class: "py-1 pr-2 text-xs align-top break-all" }, urlText(c)),
+        m("td", { class: "py-1 pr-2 text-xs align-top" }, detailText(c)),
+        m("td", { class: "py-1 text-xs align-top text-right whitespace-nowrap" }, latencyText(c.latencyMs))
+    ]);
+}
+
+function resultConnectionRow(c, i) {
+    return m("tr", { key: "n" + i, class: "border-t border-gray-200 dark:border-gray-700", "data-testid": "setup-connection" }, [
+        m("td", { class: "py-1 pr-2 text-xs align-top" }, [
+            m("div", {}, c.name),
+            m("div", { class: "text-gray-500 dark:text-gray-400" }, c.organization || "")
+        ]),
+        m("td", { class: "py-1 pr-2 align-top" }, statusChip(c.status)),
+        m("td", { class: "py-1 pr-2 text-xs align-top break-all" }, c.serverUrl || ""),
+        m("td", { class: "py-1 pr-2 text-xs align-top" }, detailText(c)),
+        m("td", { class: "py-1 text-xs align-top text-right whitespace-nowrap" }, latencyText(c.latencyMs))
+    ]);
+}
+
+function renderResults() {
+    let res = state.result || {};
+    let warnings = Array.isArray(res.warnings) ? res.warnings : [];
+    let chatOrgs = Array.isArray(res.chatLibrary) ? res.chatLibrary : [];
+    let report = res.systemCheck || null;
+    let checks = report ? buildRows(report) : [];
+    let conns = report ? buildConnectionRows(report) : [];
+    return m("div", { "data-testid": "setup-results" }, [
+        heading("Setup complete",
+            (res.initialUser ? ("Created user " + res.initialUser + ". ") : "")
+            + "Review the service status below, then sign in. Services that are still starting (models downloading) "
+            + "show as unreachable — check again later under Service Status."),
+        warnings.length ? warning(warnings) : null,
+        m("div", { class: "mt-3 text-sm", "data-testid": "setup-chat-library" },
+            chatOrgs.length
+                ? ("Chat library created for " + chatOrgs.join(", ") + ".")
+                : "No chat library was created. Chat, PictureBook and ChapBook need one: open the chat config list (System library) in an organization to run its wizard."),
+        report
+            ? m("div", { class: "mt-3" }, [
+                m("div", { class: "flex items-center gap-2 mb-1" }, [
+                    m("span", { class: "font-semibold text-sm" }, "Service status"),
+                    m("span", { "data-testid": "setup-overall" }, statusChip(report.status)),
+                    m("span", { class: "text-xs text-gray-500 dark:text-gray-400" }, overallLabel(report.status))
+                ]),
+                m("table", { class: "w-full text-left" }, [
+                    m("tbody", checks.map(resultCheckRow))
+                ]),
+                conns.length
+                    ? m("div", { class: "mt-3" }, [
+                        m("div", { class: "font-semibold text-sm mb-1" }, "Connections"),
+                        m("table", { class: "w-full text-left" }, [m("tbody", conns.map(resultConnectionRow))])
+                    ])
+                    : null
+            ])
+            : m("div", { class: "mt-3 text-sm text-gray-500 dark:text-gray-400", "data-testid": "setup-no-report" },
+                "The service status check could not be run. Sign in as an administrator and open Service Status."),
+        m("div", { class: "mt-4 pt-3 border-t border-gray-200 dark:border-gray-700 flex justify-end" }, [
+            m("button", {
+                class: "btn btn-primary text-sm",
+                "data-testid": "setup-continue",
+                onclick: function () { m.route.set("/sig"); }
+            }, "Continue to sign-in")
+        ])
+    ]);
+}
+
 /// Progress indicator: "Step X of Y" plus a dot per step (filled up to the current one).
 function stepIndicator() {
     return m("div", { class: "mt-2 flex items-center gap-2" }, [
@@ -601,6 +766,7 @@ setupPage.view = {
         state.submitting = false;
         state.step = 0;
         state.featureProfile = "minimal";
+        state.result = null;
         checkState();
     },
     view: function () {
@@ -612,6 +778,17 @@ setupPage.view = {
         if (state.available === false) {
             return m("div", { class: "screen-center-gray" }, [
                 m("div", { class: "box-shadow-white" }, "Setup is not available. Redirecting to sign-in ...")
+            ]);
+        }
+        if (state.result) {
+            return m("div", { class: "screen-center-gray" }, [
+                m("div", { class: "box-shadow-white" }, [
+                    m("h3", { class: "box-title" }, [
+                        m("span", { class: "material-symbols-outlined mr-4" }, "settings"),
+                        m("span", {}, "First-Run Setup")
+                    ]),
+                    renderResults()
+                ])
             ]);
         }
         let step = wizardSteps[state.step];

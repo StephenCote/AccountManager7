@@ -374,9 +374,14 @@ The form collects, in one step:
 | Setup Token | required; pre-filled from `?token=` |
 | Initial user (name, password, organization) | optional; org is **`/Public` or `/Development` only** — `/System` is hard-rejected at two layers, because a `/System` user inherits `AccountUsers` CRU on every shared library, including the `/Library/Connections` records that hold global API keys |
 | Six media/AI server URLs | optional (`sd`, `face`, `tag`, `voice.tts`, `voice.stt`, `embedding`); blank leaves the boot value alone |
+| Chat LLM (type, server URL, default model) | optional (2026-11-28); seeds the shared chat library (`/Library/Connections` "Local Ollama" + `/Library/ChatConfigs` templates + prompt libraries) for `/Public` and, when an initial user is created, that user's org — so chat / PictureBook / ChapBook work without anyone finding the chat-config list's wizard. Types are `ollama`, `openai_compat` (LiteLLM, vLLM, llama.cpp server), `openai` — only real `LLMServiceEnumType` values. URL and model both blank = skipped. `SetupUtil.applyInitialChatLibrary`; a failure is a warning, never blocks setup |
+| Features | starting UX feature profile (default minimal) |
 
-Submit → toast `Setup complete` → redirected to `/sig` (sign-in). Log in as `admin` against
-`/Development`.
+Submit → toast `Setup complete` → a **results screen**: warnings, which orgs got a chat library, and the
+service status report (`SetupUtil.postSetupSystemCheck` — the same report `GET /rest/system/check` gives an
+administrator: deployment checks with URLs, plus the `/System` and seeded orgs' connections, each probed).
+Services still loading their models show as unreachable there; recheck later under Service Status.
+**Continue to sign-in** → `/sig`. Log in as `admin` against `/Development`.
 
 ### 4b. curl path (scripted / headless)
 

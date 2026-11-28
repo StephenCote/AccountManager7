@@ -148,6 +148,19 @@ things must all be true or the tests fail in ways that look like application bug
    cd src/AccountManagerUx752 && npx vite build
    docker cp ./dist/. am7test-am7-1:/opt/ux752/dist/
    ```
+**A different `-p` project name does NOT isolate the database.** `am7-test-pg` is declared `external: true`
+with a pinned `name: am7test_am7-test-pg`, on purpose (a missing DB volume must be a hard error), and external
+volumes are not project-prefixed. So `docker compose -p anything -f docker-compose.test.yml up` boots against
+the real `am7test` DB — with whatever `AM7_DATA_DIR` keystores you gave it. Hit 2026-11-28: a "throwaway"
+first-run test with an empty scratch data dir did exactly that; the app could not find the existing orgs'
+vault files and rewrote the `/System` `crypto.vault` row (`public`/`salt` repointed at key sets whose inserts
+then failed as duplicates) before it was stopped. It was restored byte-for-byte from the dead tuple
+(`pageinspect` on a copy of the volume). For a genuinely fresh stack use an override that **replaces** the
+mount — `volumes: !override` on `am7-pg` with a new non-external volume — plus a scratch `AM7_DATA_DIR`, a
+different `container_name` (the base file pins `am7-pg`) and a different image tag; then run
+`docker compose … config` and confirm no `am7test` name appears **before** `up`. Never point a second app at
+`am7test_am7-test-pg` with different keystores.
+
 4. **`docker-compose.yml` is in `src/`, not the git root**, and the bash cwd resets between tool calls —
    put the `cd` in the same line: `cd "C:\Projects\GitHub\AccountManager7\src" && docker-compose up -d`.
 

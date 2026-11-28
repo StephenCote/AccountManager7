@@ -24,6 +24,16 @@ const SETUP_SERVERS = [
 
 const SETUP_ORGANIZATIONS = ["/Public", "/Development"];
 
+/// LLM service types for the optional default chat library. `value` is the wire value — exactly the
+/// LLMServiceEnumType values SetupUtil.validateChatLibrary accepts (case-insensitive). The chat library
+/// wizard's "llamacpp" / "custom" are deliberately absent: neither is an enum value, and the server would
+/// fail to create the chat configs. A llama.cpp or vLLM server is "openai_compat".
+const SETUP_LLM_SERVICE_TYPES = [
+    { value: "ollama", label: "Ollama", placeholder: "http://host:11434" },
+    { value: "openai_compat", label: "OpenAI-compatible (LiteLLM, vLLM, llama.cpp server)", placeholder: "http://host:4000" },
+    { value: "openai", label: "OpenAI / Azure OpenAI deployment", placeholder: "https://resource.openai.azure.com" }
+];
+
 const SETUP_MIN_PASSWORD_LENGTH = 8;
 
 /// sessionStorage key holding the cached "setup is not needed" result, so the state probe is
@@ -157,7 +167,48 @@ function validateSetupForm(values) {
         if (!r.valid) errors[s.field] = r.error;
     });
 
+    Object.assign(errors, validateChatLibrary(v));
+
     return { valid: (Object.keys(errors).length === 0), errors };
+}
+
+/// The optional chat library step: both URL and model blank = skipped. Otherwise both are required, the
+/// URL must be http(s), the model has no spaces, and the type is one of SETUP_LLM_SERVICE_TYPES. Mirrors
+/// SetupUtil.validateChatLibrary, which is the real check.
+function wantsChatLibrary(v) {
+    return !isBlank(v && v.llmServerUrl) || !isBlank(v && v.llmModel);
+}
+
+function validateChatLibrary(values) {
+    let v = values || {};
+    let errors = {};
+    if (!wantsChatLibrary(v)) return errors;
+    if (isBlank(v.llmServerUrl)) {
+        errors.llmServerUrl = "Required when a model is given";
+    } else if (!SERVER_URL_PATTERN.test(("" + v.llmServerUrl).trim())) {
+        errors.llmServerUrl = "Must be an http:// or https:// URL";
+    }
+    if (isBlank(v.llmModel)) {
+        errors.llmModel = "Required when a server URL is given";
+    } else if (/\s/.test(("" + v.llmModel).trim()) || ("" + v.llmModel).trim().length > 256) {
+        errors.llmModel = "At most 256 characters, no spaces";
+    }
+    let type = isBlank(v.llmServiceType) ? "ollama" : ("" + v.llmServiceType).toLowerCase();
+    if (!SETUP_LLM_SERVICE_TYPES.some(t => t.value === type)) {
+        errors.llmServiceType = "Choose a service type";
+    }
+    return errors;
+}
+
+/// Which organizations setup will seed the chat library into: /Public, plus the initial user's
+/// organization when a user is being created (mirrors SetupUtil.runSetup step 5b). Display only.
+function chatLibraryOrganizations(values) {
+    let v = values || {};
+    let orgs = ["/Public"];
+    let wantsUser = !isBlank(v.initialUserName) && !isBlank(v.initialUserPassword);
+    let org = isBlank(v.initialUserOrganization) ? SETUP_ORGANIZATIONS[0] : v.initialUserOrganization;
+    if (wantsUser && !orgs.includes(org)) orgs.push(org);
+    return orgs;
 }
 
 /// Build the POST /rest/setup/ body. `features` is the OPTIONAL resolved feature-id list the admin
@@ -194,6 +245,16 @@ function buildSetupPayload(values, features, encode) {
     if (Array.isArray(features) && features.length) {
         payload.features = features.slice();
     }
+
+    /// Optional default chat library — sent only when both URL and model are present (validation has
+    /// already rejected a half-filled step).
+    if (!isBlank(v.llmServerUrl) && !isBlank(v.llmModel)) {
+        payload.chatLibrary = {
+            serviceType: isBlank(v.llmServiceType) ? "ollama" : ("" + v.llmServiceType).toLowerCase(),
+            serverUrl: ("" + v.llmServerUrl).trim(),
+            model: ("" + v.llmModel).trim()
+        };
+    }
     return payload;
 }
 
@@ -229,7 +290,11 @@ function tokenFromUrl(search, hash) {
 export {
     SETUP_SERVERS,
     SETUP_ORGANIZATIONS,
+    SETUP_LLM_SERVICE_TYPES,
     SETUP_MIN_PASSWORD_LENGTH,
+    wantsChatLibrary,
+    validateChatLibrary,
+    chatLibraryOrganizations,
     SETUP_CACHE_KEY,
     decideUnauthenticatedRoute,
     resolveUnauthenticatedRoute,

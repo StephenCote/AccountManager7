@@ -594,3 +594,62 @@ describe('setup token from URL', () => {
         expect(tokenFromUrl("?token=", "#!/setup")).toBe(null);
     });
 });
+
+describe('setup chat LLM step', () => {
+
+    let sup;
+    beforeAll(async () => { sup = await import('../core/setupSupport.js'); });
+
+    it('offers only LLMServiceEnumType values (no llamacpp / custom)', () => {
+        let values = sup.SETUP_LLM_SERVICE_TYPES.map(t => t.value);
+        expect(values).toEqual(["ollama", "openai_compat", "openai"]);
+        sup.SETUP_LLM_SERVICE_TYPES.forEach(t => expect(t.placeholder).toMatch(/^https?:\/\//));
+    });
+
+    it('is skipped (valid, no payload block) when URL and model are both empty', () => {
+        let v = goodValues({ llmServiceType: "ollama", llmServerUrl: " ", llmModel: "" });
+        expect(sup.wantsChatLibrary(v)).toBe(false);
+        expect(validateSetupForm(v).valid).toBe(true);
+        expect(buildSetupPayload(v, null, s => s).chatLibrary).toBeUndefined();
+    });
+
+    it('requires both URL and model once either is filled', () => {
+        let r = validateSetupForm(goodValues({ llmServerUrl: "http://h:11434", llmModel: "" }));
+        expect(r.valid).toBe(false);
+        expect(r.errors.llmModel).toBeTruthy();
+        r = validateSetupForm(goodValues({ llmServerUrl: "", llmModel: "qwen3:8b" }));
+        expect(r.errors.llmServerUrl).toBeTruthy();
+    });
+
+    it('rejects a non-http URL, a model with spaces and an unknown type', () => {
+        let e = sup.validateChatLibrary({ llmServerUrl: "ftp://h", llmModel: "a b", llmServiceType: "custom" });
+        expect(e.llmServerUrl).toBeTruthy();
+        expect(e.llmModel).toBeTruthy();
+        expect(e.llmServiceType).toBeTruthy();
+    });
+
+    it('sends a trimmed chatLibrary block with a lowercase type, defaulting to ollama', () => {
+        let p = buildSetupPayload(goodValues({ llmServiceType: "OPENAI_COMPAT", llmServerUrl: " http://h:4000 ", llmModel: " m1 " }), null, s => s);
+        expect(p.chatLibrary).toEqual({ serviceType: "openai_compat", serverUrl: "http://h:4000", model: "m1" });
+        p = buildSetupPayload(goodValues({ llmServiceType: "", llmServerUrl: "http://h:11434", llmModel: "m" }), null, s => s);
+        expect(p.chatLibrary.serviceType).toBe("ollama");
+    });
+
+    it('targets /Public plus the initial user org only when a user is being created', () => {
+        expect(sup.chatLibraryOrganizations(goodValues())).toEqual(["/Public"]);
+        expect(sup.chatLibraryOrganizations(goodValues({ initialUserName: "alice123", initialUserPassword: "pw12345678", initialUserOrganization: "/Development" })))
+            .toEqual(["/Public", "/Development"]);
+        expect(sup.chatLibraryOrganizations(goodValues({ initialUserName: "alice123", initialUserPassword: "pw12345678", initialUserOrganization: "/Public" })))
+            .toEqual(["/Public"]);
+    });
+
+    it('registers the LLM fields on the setup model and form', async () => {
+        await import('../views/setup.js');
+        let am7model = (await import('../core/model.js')).am7model;
+        let names = am7model.getModel("setup").fields.map(f => f.name);
+        ["llmServiceType", "llmServerUrl", "llmModel"].forEach(f => {
+            expect(names).toContain(f);
+            expect(am7model.forms.setup.fields[f]).toBeDefined();
+        });
+    });
+});

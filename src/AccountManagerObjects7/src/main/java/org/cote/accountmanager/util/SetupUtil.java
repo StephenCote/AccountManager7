@@ -4,8 +4,13 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -20,6 +25,8 @@ import org.cote.accountmanager.io.ParameterList;
 import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.model.field.FieldType;
+import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
+import org.cote.accountmanager.olio.llm.LLMServiceEnumType;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.AccessSchema;
@@ -378,6 +385,34 @@ public class SetupUtil {
 		/// OPAQUE strings and nothing here branches on any specific id ("iso42001" is just a string).
 		/// Default empty, never null, so an absent field is a clean no-op.
 		private List<String> features = new ArrayList<>();
+		/// OPTIONAL default chat library (the LLM the /Library/ChatConfigs templates point at). Both
+		/// chatServerUrl and chatModel blank = skipped, which is the pre-existing behavior: the library is
+		/// then seeded later by the chat-config list's wizard. See validateChatLibrary.
+		private String chatServerUrl = null;
+		private String chatModel = null;
+		private String chatServiceType = null;
+
+		public String getChatServerUrl() {
+			return chatServerUrl;
+		}
+		public void setChatServerUrl(String chatServerUrl) {
+			this.chatServerUrl = chatServerUrl;
+		}
+		public String getChatModel() {
+			return chatModel;
+		}
+		public void setChatModel(String chatModel) {
+			this.chatModel = chatModel;
+		}
+		public String getChatServiceType() {
+			return chatServiceType;
+		}
+		public void setChatServiceType(String chatServiceType) {
+			this.chatServiceType = chatServiceType;
+		}
+		public boolean wantsChatLibrary() {
+			return !isBlank(chatServerUrl) || !isBlank(chatModel);
+		}
 
 		public String getAdminPassword() {
 			return adminPassword;
@@ -418,6 +453,8 @@ public class SetupUtil {
 		private boolean ok = false;
 		private String initialUser = null;
 		private List<String> warnings = new ArrayList<>();
+		/// Organizations whose default chat library was seeded by this run (empty when none was requested).
+		private List<String> chatLibraryOrganizations = new ArrayList<>();
 		/// True when a credential had to be created for at least one organization and could not be
 		/// (bad or rejected password). Distinguishes "nothing needed doing" from "something needed
 		/// doing and failed", so a repair re-run on a healthy deployment still reports success.
@@ -443,6 +480,9 @@ public class SetupUtil {
 		}
 		public List<String> getWarnings() {
 			return warnings;
+		}
+		public List<String> getChatLibraryOrganizations() {
+			return chatLibraryOrganizations;
 		}
 	}
 
@@ -608,6 +648,10 @@ public class SetupUtil {
 				throw new SystemException("Invalid administrator password: " + pwErr);
 			}
 		}
+		String chatErr = validateChatLibrary(req.getChatServerUrl(), req.getChatModel(), req.getChatServiceType());
+		if(chatErr != null) {
+			throw new SystemException("Invalid chat library settings: " + chatErr);
+		}
 
 		provisionDefaultOrganizations(req.getAdminPassword(), res);
 
@@ -633,6 +677,35 @@ public class SetupUtil {
 		/// Step 5 — initial user.
 		if(req.getInitialUserName() != null && req.getInitialUserName().trim().length() > 0) {
 			createInitialUserStep(req, res);
+		}
+
+		/// Step 5b - OPTIONAL default chat library, so chat-dependent features (PictureBook, ChapBook,
+		/// chat) work on a fresh install without anyone having to find the chat-config list's wizard.
+		/// Seeded for /Public and, when an initial user was actually created, that user's organization.
+		/// Non-fatal: a failure is a warning and never blocks the marker.
+		if(req.wantsChatLibrary()) {
+			Set<String> orgs = new LinkedHashSet<>();
+			orgs.add(OrganizationContext.PUBLIC_ORGANIZATION);
+			if(res.getInitialUser() != null && !isBlank(req.getInitialUserOrganization())) {
+				orgs.add(req.getInitialUserOrganization().trim());
+			}
+			for(String org : orgs) {
+				OrganizationContext octx = null;
+				try {
+					octx = organizationContext(org);
+				}
+				catch(Exception e) {
+					logger.error("Unknown organization for the chat library: " + org);
+				}
+				BaseRecord orgAdmin = (octx != null ? octx.getAdminUser() : null);
+				if(applyInitialChatLibrary(orgAdmin, req.getChatServerUrl(), req.getChatModel(), req.getChatServiceType())) {
+					res.getChatLibraryOrganizations().add(org);
+				}
+				else {
+					res.getWarnings().add("The default chat library was not created for " + org
+						+ "; open the chat config list there to run the chat library wizard");
+				}
+			}
 		}
 
 		/// Step 6 — marker LAST, and only if an administrator can actually log in.
@@ -780,6 +853,188 @@ public class SetupUtil {
 			logger.error("Failed to persist the initial UX feature profile", e);
 			return false;
 		}
+	}
+
+	/// The LLM service types setup offers for the default chat library. Deliberately only the values the
+	/// chatConfig.serviceType enum actually has and that talk to a real server (LOCAL and EMULATOR are
+	/// excluded; UNKNOWN is not a choice). Blank resolves to OLLAMA, matching the chat library wizard.
+	public static final List<LLMServiceEnumType> CHAT_SERVICE_TYPES = Collections.unmodifiableList(
+		Arrays.asList(LLMServiceEnumType.OLLAMA, LLMServiceEnumType.OPENAI_COMPAT, LLMServiceEnumType.OPENAI));
+
+	private static final Pattern CHAT_URL_PATTERN = Pattern.compile("\\Ahttps?://\\S+\\z", Pattern.CASE_INSENSITIVE);
+	public static final int CHAT_MODEL_MAX_LENGTH = 256;
+
+	private static boolean isBlank(String s) {
+		return s == null || s.trim().isEmpty();
+	}
+
+	/// Resolve a wire service type (case-insensitive) to one of CHAT_SERVICE_TYPES; blank -> OLLAMA;
+	/// anything else -> null.
+	public static LLMServiceEnumType resolveChatServiceType(String serviceType) {
+		if(isBlank(serviceType)) {
+			return LLMServiceEnumType.OLLAMA;
+		}
+		for(LLMServiceEnumType t : CHAT_SERVICE_TYPES) {
+			if(t.name().equalsIgnoreCase(serviceType.trim())) {
+				return t;
+			}
+		}
+		return null;
+	}
+
+	/// Validate the optional chat library settings. Returns null when valid OR when skipped (URL and model
+	/// both blank); otherwise a message safe to return to the caller (it never echoes the input).
+	public static String validateChatLibrary(String serverUrl, String model, String serviceType) {
+		if(isBlank(serverUrl) && isBlank(model)) {
+			return null;
+		}
+		if(isBlank(serverUrl) || !CHAT_URL_PATTERN.matcher(serverUrl.trim()).matches()) {
+			return "The LLM server URL must be an http:// or https:// URL";
+		}
+		if(isBlank(model)) {
+			return "The LLM model name is required when an LLM server URL is given";
+		}
+		String m = model.trim();
+		if(m.length() > CHAT_MODEL_MAX_LENGTH || m.chars().anyMatch(Character::isWhitespace)) {
+			return "The LLM model name must be at most " + CHAT_MODEL_MAX_LENGTH + " characters with no spaces";
+		}
+		if(resolveChatServiceType(serviceType) == null) {
+			return "Unsupported LLM service type (use ollama, openai_compat or openai)";
+		}
+		return null;
+	}
+
+	/// Seed the default chat library (/Library/Connections + /Library/ChatConfigs + prompt libraries) of
+	/// the supplied org admin's organization, via the same ChatLibraryUtil.populateDefaults the chat
+	/// library wizard's POST /rest/chat/library/init uses.
+	///
+	/// Factored out of runSetup for the same reason as applyInitialFeatures: it is directly testable
+	/// against a test organization without tripping the one-shot setup latch.
+	///
+	/// Contract:
+	///  - URL and model both blank -> true (clean no-op).
+	///  - orgAdmin == null or invalid settings -> false (logged).
+	///  - otherwise -> whether the org's chat library is populated afterwards. populateDefaults is
+	///    idempotent: an organization that already has a library keeps it unchanged (and reports true).
+	/// Never throws.
+	public static boolean applyInitialChatLibrary(BaseRecord orgAdmin, String serverUrl, String model, String serviceType) {
+		if(isBlank(serverUrl) && isBlank(model)) {
+			return true;
+		}
+		if(orgAdmin == null) {
+			logger.error("Cannot create the default chat library: no organization administrator was supplied");
+			return false;
+		}
+		String err = validateChatLibrary(serverUrl, model, serviceType);
+		if(err != null) {
+			logger.error("Cannot create the default chat library: " + err);
+			return false;
+		}
+		try {
+			LLMServiceEnumType type = resolveChatServiceType(serviceType);
+			ChatLibraryUtil.populateDefaults(orgAdmin, serverUrl.trim(), model.trim(), type.name().toLowerCase(Locale.ROOT));
+			boolean ok = ChatLibraryUtil.isLibraryPopulated(orgAdmin);
+			if(!ok) {
+				logger.error("The default chat library is still not populated after seeding");
+			}
+			return ok;
+		}
+		catch(Exception e) {
+			logger.error("Failed to create the default chat library", e);
+			return false;
+		}
+	}
+
+	/// Post-setup service status: one forced (non-deep) SystemCheckUtil report as the /System admin - the
+	/// deployment checks with their URLs plus the /System connections - and, for each organization in
+	/// orgPaths, that org admin's connection section (so the chat library connection just created for
+	/// /Public is probed too). Each connection row is labelled with its `organization`.
+	///
+	/// This is the same report GET /rest/system/check serves an administrator; it only runs inside the
+	/// token-gated setup request, as the administrators setup itself already acts as. `defaults` is the
+	/// web.xml fallback map (Service7 supplies it; Objects7 knows no servlet). Never throws: any failure is
+	/// logged and returns null, and setup reports success regardless.
+	public static Map<String, Object> postSetupSystemCheck(Map<String, String> defaults, Collection<String> orgPaths) {
+		try {
+			OrganizationContext sysOctx = systemOrganizationContext();
+			BaseRecord sysAdmin = (sysOctx != null ? sysOctx.getAdminUser() : null);
+			if(sysAdmin == null) {
+				logger.error("Post-setup system check skipped: no /System administration user");
+				return null;
+			}
+			Map<String, String> d = (defaults != null ? defaults : new LinkedHashMap<>());
+			Map<String, Object> rep = SystemCheckUtil.report(sysAdmin, d, true, false);
+			List<Map<String, Object>> conns = new ArrayList<>();
+			boolean degraded = !SystemCheckUtil.OVERALL_OK.equals(rep.get("status"));
+			addConnections(conns, rep.get("connections"), OrganizationContext.SYSTEM_ORGANIZATION);
+			if(orgPaths != null) {
+				for(String org : new LinkedHashSet<>(orgPaths)) {
+					if(isBlank(org) || OrganizationContext.SYSTEM_ORGANIZATION.equals(org)) {
+						continue;
+					}
+					OrganizationContext octx = existingOrganizationContext(org);
+					BaseRecord admin = (octx != null ? octx.getAdminUser() : null);
+					if(admin == null) {
+						continue;
+					}
+					Map<String, Object> r = SystemCheckUtil.report(admin, d, false, false);
+					if(addConnections(conns, r.get("connections"), org)) {
+						degraded = true;
+					}
+				}
+			}
+			String status = (SystemCheckUtil.OVERALL_FAIL.equals(rep.get("status")) ? SystemCheckUtil.OVERALL_FAIL
+				: (degraded ? SystemCheckUtil.OVERALL_DEGRADED : SystemCheckUtil.OVERALL_OK));
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("status", status);
+			out.put("checkedAt", rep.get("checkedAt"));
+			out.put("checks", rep.get("checks"));
+			out.put("connections", conns);
+			return out;
+		}
+		catch(Exception e) {
+			logger.error("Post-setup system check failed", e);
+			return null;
+		}
+	}
+
+	/// An already-initialized organization by path, typed from its first segment (/Development/x is a
+	/// DEVELOPMENT organization, as BaseTest and the default organizations are). Read-only: an uninitialized
+	/// or unparseable path yields null and is never created here.
+	private static OrganizationContext existingOrganizationContext(String orgPath) {
+		try {
+			int i = orgPath.indexOf('/', 1);
+			String top = (i > 0 ? orgPath.substring(0, i) : orgPath);
+			OrganizationEnumType otype = OrganizationEnumType.valueOf(top.substring(1).toUpperCase(Locale.ROOT));
+			OrganizationContext octx = IOSystem.getActiveContext().getOrganizationContext(orgPath, otype);
+			return (octx != null && octx.isInitialized()) ? octx : null;
+		}
+		catch(Exception e) {
+			logger.warn("Post-setup system check: no organization " + orgPath);
+			return null;
+		}
+	}
+
+	/// Copy connection rows, labelled with their organization. Returns true when any row is warn/fail.
+	@SuppressWarnings("unchecked")
+	private static boolean addConnections(List<Map<String, Object>> out, Object rows, String org) {
+		boolean bad = false;
+		if(!(rows instanceof List)) {
+			return false;
+		}
+		for(Object o : (List<Object>) rows) {
+			if(!(o instanceof Map)) {
+				continue;
+			}
+			Map<String, Object> row = new LinkedHashMap<>((Map<String, Object>) o);
+			row.put("organization", org);
+			Object st = row.get("status");
+			if(SystemCheckUtil.STATUS_WARN.equals(st) || SystemCheckUtil.STATUS_FAIL.equals(st)) {
+				bad = true;
+			}
+			out.add(row);
+		}
+		return bad;
 	}
 
 	/// Enumerate which of the AccessSchema system USER roles the actor is a member of.
