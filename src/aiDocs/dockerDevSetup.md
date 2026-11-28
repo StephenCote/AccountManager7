@@ -1792,5 +1792,9 @@ XTTS with the real `female_speaker_0.mp3`; `uninstall.sh --apply` itself.
   only with `--llmproxy` / `--ollama`, so pysvc-only runs still read `src/.env`. With either of those
   flags, export pysvc settings in the shell instead.
 - `am7-docker-down --reset --with-models` also deletes `am7test_am7-pymodels`; plain `--reset` keeps it.
+- On native Linux (the Spark) `docker-data/` holds files owned by the containers' users — root
+  (`certs/`, `am7/store` keystores) and postgres uid 999 (`pg/`, which `ls` may show as `dnsmasq`) — so a
+  plain `rm` by your user fails. `am7-docker-down.sh --reset` falls back to deleting them from a throwaway
+  root container (a local image, `am7-pg` first, so nothing is pulled); no sudo needed.
 - First boot of `tag`/`tts` is slow (downloads); their healthchecks allow 30 / 15 min `start_period`.
   Nothing `depends_on` the sidecars — a feature whose sidecar is down gets a connection error.

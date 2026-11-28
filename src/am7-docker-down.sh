@@ -150,7 +150,28 @@ if [ "$RESET" = 1 ]; then
     ""|"/"|"$HOME"|"$HOME/") echo "ERROR: refusing to delete DATA_DIR='$DATA_DIR'" >&2; exit 1 ;;
   esac
   if [ -e "$DATA_DIR" ]; then
-    run rm -rf -- "$DATA_DIR" || failed
+    # On native Linux the bind-mounted dirs are written by the containers' own users -
+    # root (certs/, am7/store keystores) and postgres uid 999 (the old pg/ backup) - so
+    # the invoking user cannot delete them (measured on the DGX Spark 2026-11-28:
+    # "rm: cannot remove .../docker-data/pg: Permission denied"). Docker Desktop hides
+    # this. If the plain rm fails, empty the dir from a throwaway container running as
+    # root, using an image already on the host so nothing is pulled.
+    if [ "$DRY" = 1 ]; then
+      run rm -rf -- "$DATA_DIR"
+      echo "  (if that fails on root-owned files: docker run --rm --user 0:0 -v $DATA_DIR:/d <image> find /d -mindepth 1 -delete)"
+    elif ! rm -rf -- "$DATA_DIR" 2>/dev/null; then
+      echo "  some files are owned by container users; deleting them as root from a container"
+      HELPER_IMG=""
+      for img in am7-pg:latest am7:latest postgres:18.6-trixie busybox:latest; do
+        if docker image inspect "$img" >/dev/null 2>&1; then HELPER_IMG="$img"; break; fi
+      done
+      [ -n "$HELPER_IMG" ] || HELPER_IMG="busybox:latest"   # last resort: docker run pulls it
+      run docker run --rm --user 0:0 --entrypoint find -v "$DATA_DIR:/d" "$HELPER_IMG" \
+        /d -mindepth 1 -delete || failed
+      run rm -rf -- "$DATA_DIR" || failed
+    else
+      echo "  + rm -rf -- $DATA_DIR"
+    fi
     run mkdir -p -- "$DATA_DIR" || failed
   else
     echo "  (does not exist - nothing to delete)"
