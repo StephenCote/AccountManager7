@@ -1724,7 +1724,7 @@ instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`,
 | Variable | Default | Meaning |
 |---|---|---|
 | `AM7_PYSVC_GPU` | `auto` | `auto` layers `docker-compose.pysvc-gpu.yml` when host `nvidia-smi -L` lists a GPU **and** an NVIDIA container toolkit is present: an `nvidia` runtime in `docker info`, `nvidia-ctk` / `nvidia-container-cli`, or an NVIDIA CDI spec under `/etc/cdi` or `/var/run/cdi`. (Until 2026-11-28 it required the runtime, which a CDI/hook-configured toolkit does not register, so the Spark reported `gpu=cpu`.) The banner names what it found; with a GPU but no toolkit it prints why it chose CPU. `nvidia` / `cpu` force it. The `.bat` is opt-in only (`nvidia`). |
-| `AM7_TORCH_INDEX` | `…/whl/cu130` | torch (and torchcodec) wheel index for the build. `https://download.pytorch.org/whl/cpu` on a CPU-only box. |
+| `AM7_TORCH_INDEX` | `.sh`: `…/whl/cu130`; `.bat`: `…/whl/cpu` unless `AM7_PYSVC_GPU=nvidia` | torch (and torchcodec) wheel index for the build. The `.bat` (AMD dev box, CPU sidecars) defaults it to `https://download.pytorch.org/whl/cpu`, since the cu130 default pulled several GB of `nvidia-*` wheels it can never load and `nvidia-cudnn-cu13` (553 MB) hit pip's read timeout (2026-11-28). A value in the shell or `src\.env` wins in both scripts. |
 | `AM7_PYSVC_MODELS` | `am7-pymodels` volume | model cache; a path makes it a bind mount |
 | `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/tts` | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). The default is under the data dir, which `am7-docker-down --reset` **deletes** — keep real voices elsewhere. |
 | `PYSVC_BIND_HOST` | `0.0.0.0` (`.sh`), `127.0.0.1` (`.bat`) | publish address for all five |

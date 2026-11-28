@@ -28,9 +28,10 @@ REM                                      Desktop cannot pass the AMD iGPU throug
 REM    am7-docker-up.bat --embed --tag --face --tts --wordscore   (or --pysvc = all five)
 REM                                      ALSO start the matching Python sidecar(s) from
 REM                                      src\Tools on their old host ports (8123/8000/
-REM                                      8003/8001/8004). CPU unless AM7_PYSVC_GPU=nvidia.
-REM                                      Set AM7_TORCH_INDEX=https://download.pytorch.org/whl/cpu
-REM                                      here to avoid the multi-GB CUDA wheels.
+REM                                      8003/8001/8004). CPU unless AM7_PYSVC_GPU=nvidia,
+REM                                      and then also BUILT with CPU torch
+REM                                      (AM7_TORCH_INDEX defaults to .../whl/cpu here;
+REM                                      set it in the shell or src\.env to override).
 REM    am7-docker-up.bat --app-only      the reverse of --llmproxy-only: start ONLY
 REM                                      the app + its database (am7 + am7-pg), and
 REM                                      STOP any LiteLLM/Langfuse/Ollama sidecars that
@@ -241,7 +242,7 @@ if defined OLLAMA if defined AM7_OLLAMA_GPU if /i not "%AM7_OLLAMA_GPU%"=="nvidi
     exit /b 1
 )
 if defined OLLAMA if /i "%AM7_OLLAMA_GPU%"=="nvidia" set "EXTRA_FILE_ARGS=-f docker-compose.ollama-gpu.yml"
-if defined PYSVC_SERVICES if /i "%AM7_PYSVC_GPU%"=="nvidia" set "EXTRA_FILE_ARGS=%EXTRA_FILE_ARGS% -f docker-compose.pysvc-gpu.yml"
+REM  The pysvc GPU file and torch index are decided below, AFTER src\.env is read.
 
 REM  Corporate TLS interception (Microsoft Global Secure Access on this network):
 REM  with the VPN up every HTTPS site is re-signed by a CA the ollama and litellm
@@ -280,8 +281,24 @@ if exist "%SRC_DIR%.env" (
         if /i "%%A"=="EMBEDDING_SERVER" if not defined EMBEDDING_SERVER set "EMBEDDING_SERVER=%%~B"
         if /i "%%A"=="EMBEDDING_TYPE" if not defined EMBEDDING_TYPE set "EMBEDDING_TYPE=%%~B"
         if /i "%%A"=="EMBEDDING_MODEL" if not defined EMBEDDING_MODEL set "EMBEDDING_MODEL=%%~B"
+        if /i "%%A"=="AM7_PYSVC_GPU" if not defined AM7_PYSVC_GPU set "AM7_PYSVC_GPU=%%~B"
+        if /i "%%A"=="AM7_TORCH_INDEX" if not defined AM7_TORCH_INDEX set "AM7_TORCH_INDEX=%%~B"
     )
 )
+
+REM  Python sidecars: GPU only when forced (AM7_PYSVC_GPU=nvidia, shell or src\.env).
+REM  This box is an AMD iGPU, so they run on CPU - and the image must then be BUILT
+REM  with CPU torch too. The compose default index is cu130 (for the DGX Spark), which
+REM  pulled several GB of nvidia-* wheels from pypi.nvidia.com that this box can never
+REM  load; one of them (nvidia-cudnn-cu13, 553 MB) hit pip's read timeout and failed
+REM  the build (2026-11-28). An AM7_TORCH_INDEX set by the caller or src\.env wins.
+if defined PYSVC_SERVICES if /i "%AM7_PYSVC_GPU%"=="nvidia" set "EXTRA_FILE_ARGS=%EXTRA_FILE_ARGS% -f docker-compose.pysvc-gpu.yml"
+if defined PYSVC_SERVICES if /i not "%AM7_PYSVC_GPU%"=="nvidia" if not defined AM7_TORCH_INDEX set "AM7_TORCH_INDEX=https://download.pytorch.org/whl/cpu"
+set "PYSVC_GPU_SHOWN=cpu"
+if /i "%AM7_PYSVC_GPU%"=="nvidia" set "PYSVC_GPU_SHOWN=nvidia"
+set "PYSVC_TORCH_SHOWN=%AM7_TORCH_INDEX%"
+if not defined AM7_TORCH_INDEX set "PYSVC_TORCH_SHOWN=compose default (cu130)"
+if defined PYSVC_SERVICES echo   python sidecars:%PYSVC_SERVICES%  gpu=%PYSVC_GPU_SHOWN%  torch index=%PYSVC_TORCH_SHOWN%
 set "EMBED_PINNED="
 if defined EMBEDDING_SERVER set "EMBED_PINNED=1"
 if defined EMBEDDING_TYPE set "EMBED_PINNED=1"
