@@ -200,15 +200,11 @@ function validateChatLibrary(values) {
     return errors;
 }
 
-/// Which organizations setup will seed the chat library into: /Public, plus the initial user's
-/// organization when a user is being created (mirrors SetupUtil.runSetup step 5b). Display only.
+/// Which organizations setup will seed the chat library into: always /Public and /Development, never
+/// /System (mirrors SetupUtil.CHAT_LIBRARY_ORGANIZATIONS, runSetup step 5b). Display only; `values`
+/// is accepted for call-site compatibility but no longer changes the answer.
 function chatLibraryOrganizations(values) {
-    let v = values || {};
-    let orgs = ["/Public"];
-    let wantsUser = !isBlank(v.initialUserName) && !isBlank(v.initialUserPassword);
-    let org = isBlank(v.initialUserOrganization) ? SETUP_ORGANIZATIONS[0] : v.initialUserOrganization;
-    if (wantsUser && !orgs.includes(org)) orgs.push(org);
-    return orgs;
+    return ["/Public", "/Development"];
 }
 
 /// Build the POST /rest/setup/ body. `features` is the OPTIONAL resolved feature-id list the admin

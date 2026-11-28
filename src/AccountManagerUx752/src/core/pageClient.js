@@ -130,6 +130,12 @@ function burnToast(nt) {
     }, 300);
 }
 
+// Dismiss one toast by id (e.g. an indefinite expiry -1 progress toast) without clearing the others.
+function dismissToast(id) {
+    let nt = toast.find((t) => t.id == id);
+    if (nt) burnToast(nt);
+}
+
 function clearToast() {
     toast.forEach((t) => { if (toastTimers[t.id]) window.clearTimeout(toastTimers[t.id]); });
     toastTimers = {};
@@ -838,6 +844,7 @@ const page = {
     toasts: () => toast,
     loadToast,
     clearToast,
+    dismissToast,
     clearCache: clearPageCache,
     components: {
         dialog: {

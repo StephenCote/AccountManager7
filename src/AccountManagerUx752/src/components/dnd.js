@@ -158,9 +158,17 @@ const dnd = {
                         if (inst.api.groupId) {
                             obj.groupId = inst.api.groupId();
                             obj.groupPath = inst.api.groupPath();
+                            // The drop CREATES the object (Ux7 behavior) — say so, or the view it lands on
+                            // reads like an unsaved form. A failed create must not be silent either.
+                            let label = obj.name || file.name;
+                            let tid = page.toast("info", "Importing " + label + " ...", -1);
                             page.createObject(obj).then(function(o) {
+                                page.dismissToast(tid);
                                 if (o && o.objectId) {
-                                    m.route.set("/view/" + obj[am7model.jsonModelKey] + "/" + o.objectId);
+                                    page.toast("success", "Imported and saved " + label);
+                                    m.route.set("/view/" + obj[am7model.jsonModelKey] + "/" + o.objectId, { key: o.objectId });
+                                } else {
+                                    page.toast("error", "Failed to import " + label);
                                 }
                             });
                         } else {

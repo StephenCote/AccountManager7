@@ -635,12 +635,13 @@ describe('setup chat LLM step', () => {
         expect(p.chatLibrary.serviceType).toBe("ollama");
     });
 
-    it('targets /Public plus the initial user org only when a user is being created', () => {
-        expect(sup.chatLibraryOrganizations(goodValues())).toEqual(["/Public"]);
+    it('targets /Public and /Development (never /System) whether or not an initial user is created', () => {
+        expect(sup.chatLibraryOrganizations(goodValues())).toEqual(["/Public", "/Development"]);
         expect(sup.chatLibraryOrganizations(goodValues({ initialUserName: "alice123", initialUserPassword: "pw12345678", initialUserOrganization: "/Development" })))
             .toEqual(["/Public", "/Development"]);
         expect(sup.chatLibraryOrganizations(goodValues({ initialUserName: "alice123", initialUserPassword: "pw12345678", initialUserOrganization: "/Public" })))
-            .toEqual(["/Public"]);
+            .toEqual(["/Public", "/Development"]);
+        expect(sup.chatLibraryOrganizations(goodValues())).not.toContain("/System");
     });
 
     it('registers the LLM fields on the setup model and form', async () => {

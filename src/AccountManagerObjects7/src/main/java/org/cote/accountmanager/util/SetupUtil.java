@@ -92,6 +92,16 @@ public class SetupUtil {
 		OrganizationContext.DEVELOPMENT_ORGANIZATION, OrganizationContext.PUBLIC_ORGANIZATION
 	};
 
+	/// Organizations first-run setup seeds the default chat library into when the Chat LLM step is
+	/// filled in: both non-/System default organizations, regardless of whether an initial user is
+	/// created (the org admins log in there too and would otherwise hit the chat library wizard).
+	/// /System is deliberately EXCLUDED for the reason given on ALLOWED_INITIAL_USER_ORGANIZATIONS:
+	/// ChatLibraryUtil's /Library groups grant AccountUsers Create/Read/Update, which in /System would
+	/// expose the global connection records. Every allowed initial-user organization is in this list.
+	public static final String[] CHAT_LIBRARY_ORGANIZATIONS = new String[] {
+		OrganizationContext.PUBLIC_ORGANIZATION, OrganizationContext.DEVELOPMENT_ORGANIZATION
+	};
+
 	/// Users created by organization provisioning. Their existence does NOT mean an operator has
 	/// created a real user, so the "create initial user" step ignores them, and none of their names
 	/// may be reused.
@@ -681,15 +691,11 @@ public class SetupUtil {
 
 		/// Step 5b - OPTIONAL default chat library, so chat-dependent features (PictureBook, ChapBook,
 		/// chat) work on a fresh install without anyone having to find the chat-config list's wizard.
-		/// Seeded for /Public and, when an initial user was actually created, that user's organization.
+		/// Seeded for every CHAT_LIBRARY_ORGANIZATIONS entry (/Public and /Development), so neither the
+		/// org admins nor an initial user in either org is sent to the wizard afterwards.
 		/// Non-fatal: a failure is a warning and never blocks the marker.
 		if(req.wantsChatLibrary()) {
-			Set<String> orgs = new LinkedHashSet<>();
-			orgs.add(OrganizationContext.PUBLIC_ORGANIZATION);
-			if(res.getInitialUser() != null && !isBlank(req.getInitialUserOrganization())) {
-				orgs.add(req.getInitialUserOrganization().trim());
-			}
-			for(String org : orgs) {
+			for(String org : CHAT_LIBRARY_ORGANIZATIONS) {
 				OrganizationContext octx = null;
 				try {
 					octx = organizationContext(org);

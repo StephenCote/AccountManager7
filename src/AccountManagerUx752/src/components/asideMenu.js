@@ -168,14 +168,19 @@ const asideMenu = {
                         m("span", {}, "Clear Cache")
                     ])
                 ),
+                // Cleanup (Ux7 page.cleanup): sticky progress toast -> server cleanup -> local cache clear
+                // (server /cleanup already ran CacheService.clearCaches()) -> result toast.
+                // am7client.get() swallows errors and resolves undefined, so a falsy result is a failure.
                 m("li", { class: "py-1" },
                     m("button", {
                         class: "w-full text-left px-3 py-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300 flex items-center gap-2",
-                        onclick: function () {
+                        onclick: async function () {
                             if (page.navigable) page.navigable.drawer(true);
-                            am7client.cleanup(function () {
-                                page.toast("success", "Cleanup complete");
-                            });
+                            let tid = page.toast("info", "Cleaning up ...", -1);
+                            let ok = await am7client.cleanup();
+                            if (ok) await Promise.resolve(am7client.clearCache(0, true)).catch((e) => console.error(e));
+                            page.dismissToast(tid);
+                            page.toast(ok ? "success" : "error", ok ? "Cleanup complete" : "Cleanup failed");
                         }
                     }, [
                         m("span", { class: "material-symbols-outlined material-icons-cm" }, "cleaning_services"),

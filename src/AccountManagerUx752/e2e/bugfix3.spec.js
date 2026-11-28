@@ -103,16 +103,30 @@ test.describe('Issue #33: Clear Cache and Cleanup toasts', () => {
 
         // Capture network request to verify cleanup endpoint is called
         let cleanupRequest = page.waitForRequest(req => req.url().includes('/cleanup'), { timeout: 10000 });
+        let cleanupResponse = page.waitForResponse(res => res.url().includes('/model/cleanup'), { timeout: 120000 });
         await cleanupBtn.click();
 
         // Aside should close (the fix we're testing)
         await expect(aside).toHaveClass(/transition-0/, { timeout: 5000 });
 
-        // Verify cleanup request was made to server
+        // Started toast: sticky "Cleaning up ..." shown while the server works
+        let startedToast = page.locator('.toast-box:has-text("Cleaning up ...")');
+        await expect(startedToast).toBeVisible({ timeout: 5000 });
+        await screenshot(page, 'bugfix3-cleanup-started-toast');
+
+        // Verify cleanup request was made to server and it succeeded
         let req = await cleanupRequest;
         expect(req.url()).toContain('/model/cleanup');
+        let res = await cleanupResponse;
+        expect(res.status()).toBe(200);
 
-        await screenshot(page, 'bugfix3-cleanup-drawer-closed');
+        // Completed toast replaces the started one (server cleanup includes a vacuum — allow time)
+        let doneToast = page.locator('.toast-box:has-text("Cleanup complete")');
+        await expect(doneToast).toBeVisible({ timeout: 120000 });
+        await expect(startedToast).toHaveCount(0, { timeout: 5000 });
+        await expect(page.locator('.toast-box:has-text("Cleanup failed")')).toHaveCount(0);
+
+        await screenshot(page, 'bugfix3-cleanup-complete-toast');
     });
 });
 

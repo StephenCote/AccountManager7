@@ -224,6 +224,25 @@ public class TestSetupUtil extends BaseTest {
 		assertNotNull("A relative path must be rejected", SetupUtil.validateInitialUserOrganization("System"));
 	}
 
+	/// runSetup step 5b seeds exactly CHAT_LIBRARY_ORGANIZATIONS. Both non-/System default orgs must be
+	/// there (so their admins are not sent to the chat library wizard), /System must not be, and every org
+	/// an initial user may be created in must be covered.
+	@Test
+	public void testChatLibraryOrganizations() {
+		java.util.List<String> orgs = java.util.Arrays.asList(SetupUtil.CHAT_LIBRARY_ORGANIZATIONS);
+		assertTrue("/Public must be seeded", orgs.contains(OrganizationContext.PUBLIC_ORGANIZATION));
+		assertTrue("/Development must be seeded", orgs.contains(OrganizationContext.DEVELOPMENT_ORGANIZATION));
+		assertFalse("/System must never be seeded", orgs.contains(OrganizationContext.SYSTEM_ORGANIZATION));
+		for(String allowed : SetupUtil.ALLOWED_INITIAL_USER_ORGANIZATIONS) {
+			assertTrue("initial-user org " + allowed + " must be seeded", orgs.contains(allowed));
+		}
+		for(String org : OrganizationContext.DEFAULT_ORGANIZATIONS) {
+			if(!OrganizationContext.SYSTEM_ORGANIZATION.equals(org)) {
+				assertTrue("default org " + org + " must be seeded", orgs.contains(org));
+			}
+		}
+	}
+
 	@Test
 	public void testValidateUserName() {
 		assertNull("A simple name must be accepted", SetupUtil.validateUserName("stephen"));
