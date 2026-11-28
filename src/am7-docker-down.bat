@@ -45,9 +45,11 @@ REM  Must match the `name:` of the external am7-test-pg volume in docker-compose
 set "PG_VOLUME=am7test_am7-test-pg"
 set "LANGFUSE_VOLUMES=%PROJECT%_langfuse-clickhouse-data %PROJECT%_langfuse-clickhouse-logs %PROJECT%_langfuse-minio-data"
 set "MODELS_VOLUME=%PROJECT%_ollama-models"
+REM  Python sidecar model cache - same class as ollama-models, --with-models only.
+set "PYMODELS_VOLUME=%PROJECT%_am7-pymodels"
 REM  Every compose profile - compose only acts on services in an ACTIVE profile, so a
 REM  missing entry would leave that profile's containers behind (same list as up.bat).
-set "ALL_PROFILES=--profile llmproxy --profile ollama"
+set "ALL_PROFILES=--profile llmproxy --profile ollama --profile embed --profile tag --profile face --profile tts --profile wordscore"
 
 set "RESET=0"
 set "WITH_MODELS=0"
@@ -80,7 +82,7 @@ if errorlevel 1 (
 pushd "%SRC_DIR%"
 
 set "DEL_VOLUMES=%PG_VOLUME% %LANGFUSE_VOLUMES%"
-if "%WITH_MODELS%"=="1" set "DEL_VOLUMES=%DEL_VOLUMES% %MODELS_VOLUME%"
+if "%WITH_MODELS%"=="1" set "DEL_VOLUMES=%DEL_VOLUMES% %MODELS_VOLUME% %PYMODELS_VOLUME%"
 
 echo ============================================================
 if "%RESET%"=="1" (
@@ -90,7 +92,7 @@ if "%RESET%"=="1" (
     echo    - the containers' anonymous volumes
     echo    - everything under %DATA_DIR%
     if exist "%DATA_DIR%\pg" echo      INCLUDING %DATA_DIR%\pg - the pre-2026-10-10 DB backup
-    if "%WITH_MODELS%"=="0" echo  Kept: %MODELS_VOLUME% ^(pass --with-models to delete it too^)
+    if "%WITH_MODELS%"=="0" echo  Kept: %MODELS_VOLUME% %PYMODELS_VOLUME% ^(pass --with-models to delete them too^)
 ) else (
     echo  Removing every %PROJECT% container and the project network.
     echo  All data is kept: volumes and %DATA_DIR%.
@@ -197,7 +199,7 @@ echo.
 echo Usage: am7-docker-down.bat [--reset [--with-models] [--yes]] [--dry-run]
 echo   ^(no flags^)      remove the am7test containers + network; keep all data
 echo   --reset          also delete the DB + Langfuse volumes and docker-data\
-echo   --with-models    with --reset, also delete the Ollama model volume
+echo   --with-models    with --reset, also delete the Ollama and Python-sidecar model volumes
 echo   --yes            do not prompt for RESET
 echo   --dry-run        print the actions without performing them
 exit /b 0

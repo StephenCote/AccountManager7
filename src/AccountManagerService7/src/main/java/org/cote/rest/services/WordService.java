@@ -71,8 +71,30 @@ public class WordService {
 			fr = FaceAnalysis.postFaceRequest(req, "http://localhost:8003", "analyze");
 		}
 		*/
-		fr = postWordRequest(req, "http://localhost:8004", "score");
+		fr = postWordRequest(req, getWordServer(), "score");
 		return Response.status((fr != null ? 200 : 404)).entity(fr != null ? JSONUtil.exportObject(fr) : null).build();
+	}
+
+	/// wordScore.py (src/Tools) base URL. `word.server` init-param; falls back to the historical
+	/// http://localhost:8004, which is only right when Tomcat and wordScore share a host. In the
+	/// Docker stack `localhost` is the am7 container itself, so docker/entrypoint.sh renders
+	/// WORD_SERVER into web.xml. Boot-pinned (not a DB-backed system.connection).
+	static final String DEFAULT_WORD_SERVER = "http://localhost:8004";
+
+	private String getWordServer() {
+		String server = (context != null ? context.getInitParameter("word.server") : null);
+		return resolveWordServer(server);
+	}
+
+	static String resolveWordServer(String configured) {
+		if (configured == null || configured.isBlank()) {
+			return DEFAULT_WORD_SERVER;
+		}
+		String s = configured.trim();
+		while (s.endsWith("/")) {
+			s = s.substring(0, s.length() - 1);
+		}
+		return s;
 	}
 
 	private static synchronized WordResponse postWordRequest(WordRequest req, String server, String apiName) {

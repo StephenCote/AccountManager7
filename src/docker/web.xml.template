@@ -192,6 +192,11 @@
 		<param-value>${TAG_SERVER}</param-value>
 	</context-param>
 	<context-param>
+		<description>Word score server (src/Tools/wordScore.py)</description>
+		<param-name>word.server</param-name>
+		<param-value>${WORD_SERVER}</param-value>
+	</context-param>
+	<context-param>
 		<description>Voice Server TTS</description>
 		<param-name>voice.tts.server</param-name>
 		<param-value>${VOICE_TTS_SERVER}</param-value>

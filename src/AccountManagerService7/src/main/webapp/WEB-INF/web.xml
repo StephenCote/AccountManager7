@@ -176,6 +176,11 @@
 		<param-value>http://192.168.1.42:8000</param-value>
 	</context-param>
 	<context-param>
+		<description>Word score server (src/Tools/wordScore.py)</description>
+		<param-name>word.server</param-name>
+		<param-value>http://localhost:8004</param-value>
+	</context-param>
+	<context-param>
 		<description>Voice Server TTS</description>
 		<param-name>voice.tts.server</param-name>
 		<param-value>http://192.168.1.42:8001</param-value>

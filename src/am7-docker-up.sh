@@ -26,6 +26,19 @@
 #                                       (openai_compat / nomic-embed-text) unless
 #                                       AM7_OLLAMA_EMBED=0. Host port 11435 (loopback).
 #                                       CPU-only unless AM7_OLLAMA_GPU=nvidia.
+#    ./am7-docker-up.sh --embed --tag --face --tts --wordscore
+#                                       ALSO start the matching Python media/AI
+#                                       sidecar(s) from src/Tools (compose profile of
+#                                       the same name; any combination). --pysvc = all
+#                                       five. They replace the DGX Spark's old systemd
+#                                       user units and publish the SAME host ports
+#                                       (8123 / 8000 / 8003 / 8001 / 8004), so the
+#                                       app's existing 192.168.1.42:<port> URLs keep
+#                                       working. GPU (embed/tag/tts) is
+#                                       layered automatically when docker reports the
+#                                       nvidia runtime; AM7_PYSVC_GPU=nvidia|cpu forces
+#                                       it. TTS voices: AM7_TTS_VOICES=<dir holding
+#                                       piper_models/ + female_speaker_0.mp3>.
 #    ./am7-docker-up.sh --app-only      the reverse of --llmproxy-only: start ONLY
 #                                       the app + its database (am7 + am7-pg), and
 #                                       STOP any LiteLLM/Langfuse/Ollama sidecars
@@ -177,7 +190,21 @@ COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.test.yml}"
 # --start, ps, the `down` advice) must name ALL of them: compose only acts on
 # services in an ACTIVE profile, so a missing entry here silently orphans that
 # profile's containers. Add to this list whenever a profile is added to the file.
-ALL_PROFILES=(--profile llmproxy --profile ollama)
+ALL_PROFILES=(--profile llmproxy --profile ollama \
+  --profile embed --profile tag --profile face --profile tts --profile wordscore)
+
+# The Python sidecars (docker/pysvc/Dockerfile). Service name == profile name.
+#   AM7_PYSVC_GPU     auto (default): layer docker-compose.pysvc-gpu.yml when
+#                     `docker info` lists an nvidia runtime AND host `nvidia-smi -L`
+#                     lists a GPU (the DGX Spark; not Docker Desktop on an AMD box).
+#                     nvidia: always layer it. cpu: never.
+#   AM7_TORCH_INDEX   torch wheel index for the image build (compose default cu130;
+#                     https://download.pytorch.org/whl/cpu for a CPU-only box).
+#   AM7_PYSVC_MODELS  model cache: named volume am7-pymodels, or a host path.
+#   AM7_TTS_VOICES    host dir mounted at /voices for tts (default ./docker-data/tts).
+#   PYSVC_BIND_HOST   0.0.0.0 (default, LAN-visible like the systemd services) or 127.0.0.1.
+ALL_PYSVC=(embed tag face tts wordscore)
+: "${AM7_PYSVC_GPU:=auto}"
 
 # --ollama knobs (all overridable):
 #   AM7_OLLAMA_EMBED  1 (default) points the app's embeddings at the container:
@@ -216,6 +243,7 @@ usage() {
   cat <<'USAGE'
 
  am7-docker-up.sh [--no-build | --prebuilt] [--llmproxy | --llmproxy-only | --app-only] [--ollama]
+                  [--embed] [--tag] [--face] [--tts] [--wordscore] [--pysvc]
  am7-docker-up.sh --stop | --start
 
    --no-build        start the existing am7:latest image
@@ -224,9 +252,16 @@ usage() {
    --ollama          also start a containerized Ollama + one-shot model pull
                      (2 containers; IMPLIES --llmproxy). Publishes 127.0.0.1:11435.
                      Points the app's embeddings at it unless AM7_OLLAMA_EMBED=0.
+   --embed --tag --face --tts --wordscore
+                     also start that Python sidecar (src/Tools); combinable.
+                     Same host ports as the old systemd units: 8123 8000 8003 8001 8004.
+   --pysvc           all five Python sidecars
    --llmproxy-only   start ONLY the sidecars - no app, no build, no seed
-                     (with --ollama, the Ollama pair is included)
-   --app-only        start ONLY the app + its DB, and STOP any running sidecars
+                     (with --ollama, the Ollama pair is included; with any
+                     Python-sidecar flag, those are included too)
+   --app-only        start ONLY the app + its DB, and STOP any running LLM sidecars
+                     (LiteLLM/Langfuse/Ollama). Python sidecars are left alone, and
+                     any requested with --embed etc. are started.
    --stop            STOP every container in the am7test project and exit.
                      Does NOT remove them or touch any data.
    --start           start those stopped containers back up, without recreating
@@ -239,6 +274,7 @@ usage() {
    LAN_IP  APP_PORT  CATALINA_OPTS  SEED_ARGS  SEED_STAGING  AM7_DATA_DIR
    PG_SHARED_BUFFERS  PG_WORK_MEM  PG_EFFECTIVE_CACHE_SIZE  PG_SHM_SIZE
    AM7_OLLAMA_EMBED  AM7_OLLAMA_GPU  OLLAMA_HOST_PORT  OLLAMA_PULL_MODELS
+   AM7_PYSVC_GPU  AM7_TORCH_INDEX  AM7_PYSVC_MODELS  AM7_TTS_VOICES  PYSVC_BIND_HOST
  e.g.  LAN_IP=10.0.0.5 CATALINA_OPTS='-Xms2g -Xmx24g' ./am7-docker-up.sh --no-build
 
  Runbook: src/aiDocs/dockerDevSetup.md sections 12-13
@@ -257,6 +293,14 @@ OLLAMA=""
 LLMPROXY_ONLY=""
 APP_ONLY=""
 LIFECYCLE=""
+PYSVC_SERVICES=()
+add_pysvc() {
+  local s e
+  for s in "$@"; do
+    for e in ${PYSVC_SERVICES[@]+"${PYSVC_SERVICES[@]}"}; do [ "$e" = "$s" ] && continue 2; done
+    PYSVC_SERVICES+=("$s")
+  done
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -269,6 +313,8 @@ while [ $# -gt 0 ]; do
     # proxy-less variant would be a third routing shape nothing needs.
     --ollama)         OLLAMA=1; LLMPROXY=1 ;;
     --app-only)       APP_ONLY=1 ;;
+    --embed|--tag|--face|--tts|--wordscore) add_pysvc "${1#--}" ;;
+    --pysvc)          add_pysvc "${ALL_PYSVC[@]}" ;;
     --stop)           LIFECYCLE=stop ;;
     --start)          LIFECYCLE=start ;;
     -h|--help)        usage; exit 0 ;;
@@ -280,6 +326,9 @@ done
 # Profiles are ADDITIVE - assembled after the loop so flag order does not matter.
 [ -n "$LLMPROXY" ] && PROFILE_ARGS+=(--profile llmproxy)
 [ -n "$OLLAMA" ]   && PROFILE_ARGS+=(--profile ollama)
+PYSVC_PROFILE_ARGS=()
+for s in ${PYSVC_SERVICES[@]+"${PYSVC_SERVICES[@]}"}; do PYSVC_PROFILE_ARGS+=(--profile "$s"); done
+PROFILE_ARGS+=(${PYSVC_PROFILE_ARGS[@]+"${PYSVC_PROFILE_ARGS[@]}"})
 
 if [ -n "$APP_ONLY" ] && [ -n "$LLMPROXY_ONLY" ]; then
   echo "ERROR: --app-only and --llmproxy-only are opposites; pick one." >&2
@@ -321,7 +370,7 @@ if [ -n "$OLLAMA" ]; then
   # host without the NVIDIA runtime.
   case "$AM7_OLLAMA_GPU" in
     "")      ;;
-    nvidia)  EXTRA_FILE_ARGS=(-f docker-compose.ollama-gpu.yml) ;;
+    nvidia)  EXTRA_FILE_ARGS+=(-f docker-compose.ollama-gpu.yml) ;;
     *) echo "ERROR: AM7_OLLAMA_GPU='$AM7_OLLAMA_GPU' - only 'nvidia' (or unset) is supported." >&2; exit 1 ;;
   esac
   # Container embeddings for the APP. Each is `: "${VAR:=default}"`, so a value the
@@ -385,7 +434,12 @@ fi
 # feeds docker-compose ${VAR} INTERPOLATION only; anything litellm must see in
 # its own process is additionally declared in the service environment: block.
 # Absent file = compose defaults, which are the throwaway test values.
-if [ "${#PROFILE_ARGS[@]}" -gt 0 ] && [ -f "$SRC_DIR/volatile/llmproxy.env" ]; then
+# Keyed on LLMPROXY, not on "any profile": `--env-file` REPLACES compose's default
+# src/.env, so passing it for a Python-sidecar-only run would silently drop every
+# value src/.env sets (AM7_TTS_VOICES, AM7_TORCH_INDEX, ...). Before the pysvc
+# profiles existed the two conditions were identical (llmproxy/ollama both set
+# LLMPROXY), so this keeps the old behaviour exactly.
+if [ -n "$LLMPROXY" ] && [ -f "$SRC_DIR/volatile/llmproxy.env" ]; then
   ENVFILE_ARGS=(--env-file ./volatile/llmproxy.env)
 fi
 
@@ -616,6 +670,41 @@ if [ $? -ne 0 ]; then
   exit 1
 fi
 
+# Python sidecar GPU layer. Decided here, after the daemon check, because `auto`
+# asks the daemon. Only an `up` concern (dc, not dc_all), like the ollama GPU file.
+# `docker info` lists an "nvidia" runtime once nvidia-container-toolkit has run
+# `nvidia-ctk runtime configure` - true on DGX OS out of the box.
+if [ "${#PYSVC_SERVICES[@]}" -gt 0 ]; then
+  case "$AM7_PYSVC_GPU" in
+    auto)
+      # BOTH tests. The runtime alone is not enough: Docker Desktop (WSL) lists an
+      # "nvidia" runtime on hosts with NO NVIDIA GPU, and the reservation then fails
+      # at container start with "nvidia-container-cli: WSL environment detected but
+      # no adapters were found" (measured 2026-11-28 on the AMD dev box). A host
+      # nvidia-smi that lists a GPU is what the Spark has and that box lacks.
+      if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"' \
+         && command -v nvidia-smi >/dev/null 2>&1 \
+         && nvidia-smi -L 2>/dev/null | grep -q '^GPU '; then
+        PYSVC_GPU_EFFECTIVE=nvidia
+      else
+        PYSVC_GPU_EFFECTIVE=cpu
+      fi ;;
+    nvidia|cpu) PYSVC_GPU_EFFECTIVE="$AM7_PYSVC_GPU" ;;
+    *) echo "ERROR: AM7_PYSVC_GPU='$AM7_PYSVC_GPU' - use auto, nvidia or cpu." >&2; exit 1 ;;
+  esac
+  [ "$PYSVC_GPU_EFFECTIVE" = "nvidia" ] && EXTRA_FILE_ARGS+=(-f docker-compose.pysvc-gpu.yml)
+  echo "   python sidecars: ${PYSVC_SERVICES[*]}  gpu=$PYSVC_GPU_EFFECTIVE (AM7_PYSVC_GPU=$AM7_PYSVC_GPU)"
+  echo "                    ports embed:8123 tag:8000 face:8003 tts:8001 wordscore:8004 on ${PYSVC_BIND_HOST:-0.0.0.0}"
+  for s in "${PYSVC_SERVICES[@]}"; do
+    if [ "$s" = "tts" ] && [ -z "${AM7_TTS_VOICES:-}" ]; then
+      echo "   NOTE: tts voices from ./docker-data/tts (AM7_TTS_VOICES unset). Piper needs"
+      echo "         piper_models/<voice>.onnx(.json) there, XTTS needs female_speaker_0.mp3."
+      echo "         On the Spark: AM7_TTS_VOICES=/home/steve/ai/services"
+    fi
+  done
+  echo
+fi
+
 # --stop / --start: whole-project lifecycle, no build, no seed, no data touched.
 #
 # THE PROFILE FLAGS HERE (via dc_all = ALL_PROFILES) ARE LOAD-BEARING, not decoration.
@@ -711,7 +800,7 @@ fi
 # langfuse-worker is listed because nothing depends_on it, yet without it the
 # ingestion API accepts events and the UI stays permanently empty.
 if [ -n "$LLMPROXY_ONLY" ]; then
-  SIDECAR_SERVICES=(litellm langfuse-web langfuse-worker)
+  SIDECAR_SERVICES=(litellm langfuse-web langfuse-worker ${PYSVC_SERVICES[@]+"${PYSVC_SERVICES[@]}"})
   if [ -n "$OLLAMA" ]; then
     SIDECAR_SERVICES+=(ollama ollama-init)
     echo "[1/2] Starting the LiteLLM/Langfuse stack + Ollama only (no app, no build, no seed) ..."
@@ -799,10 +888,14 @@ if [ -n "$APP_ONLY" ]; then
   # one dc_all just used to stop the sidecars; otherwise compose reports the
   # litellm-ca-init container as an orphan on every --app-only run.
   # shellcheck disable=SC2086  # BUILD_FLAG is either "--build" or nothing
+  # Python sidecars requested alongside --app-only ride along with their own
+  # profiles (and the GPU file, if layered); the LLM profiles stay off.
   "${COMPOSE[@]}" -p "$PROJECT" -f "$COMPOSE_FILE" \
+    ${EXTRA_FILE_ARGS[@]+"${EXTRA_FILE_ARGS[@]}"} \
     ${CA_FILE_ARGS[@]+"${CA_FILE_ARGS[@]}"} \
     ${ENVFILE_ARGS[@]+"${ENVFILE_ARGS[@]}"} \
-    up $BUILD_FLAG -d am7 am7-pg
+    ${PYSVC_PROFILE_ARGS[@]+"${PYSVC_PROFILE_ARGS[@]}"} \
+    up $BUILD_FLAG -d am7 am7-pg ${PYSVC_SERVICES[@]+"${PYSVC_SERVICES[@]}"}
   up_rc=$?
 else
   # shellcheck disable=SC2086

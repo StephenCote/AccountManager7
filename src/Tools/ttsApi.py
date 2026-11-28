@@ -38,8 +38,10 @@ from TTS.tts.models.xtts import XttsArgs
 from TTS.config.shared_configs import BaseDatasetConfig
 
 # --- Configuration ---
-PIPER_MODELS_DIR = "./piper_models"
-XTTS_DEFAULT_VOICE = "female_speaker_0.mp3"  # Default voice for XTTS
+# Both overridable by env so the container can point them at a mounted voices dir;
+# the defaults are the original working-directory-relative paths.
+PIPER_MODELS_DIR = os.environ.get("PIPER_MODELS_DIR", "./piper_models")
+XTTS_DEFAULT_VOICE = os.environ.get("XTTS_DEFAULT_VOICE", "female_speaker_0.mp3")  # Default voice for XTTS
 
 torch.serialization.add_safe_globals([XttsConfig, XttsAudioConfig, BaseDatasetConfig, XttsArgs])
 seed = 32168

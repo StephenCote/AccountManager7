@@ -42,8 +42,11 @@ DATA_DIR="${AM7_DATA_DIR:-$SRC_DIR/docker-data}"
 PG_VOLUME="am7test_am7-test-pg"
 LANGFUSE_VOLUMES=("${PROJECT}_langfuse-clickhouse-data" "${PROJECT}_langfuse-clickhouse-logs" "${PROJECT}_langfuse-minio-data")
 MODELS_VOLUME="${PROJECT}_ollama-models"
+# Python sidecar model cache (HF/XTTS/DeepFace/tagger weights, ~20 GB with tag). Same
+# class as ollama-models: disposable but expensive to re-download, so --with-models only.
+PYMODELS_VOLUME="${PROJECT}_am7-pymodels"
 # Every compose profile - same list as am7-docker-up.sh.
-ALL_PROFILES=(--profile llmproxy --profile ollama)
+ALL_PROFILES=(--profile llmproxy --profile ollama --profile embed --profile tag --profile face --profile tts --profile wordscore)
 
 RESET=0; WITH_MODELS=0; ASSUME_YES=0; DRY=0
 
@@ -52,7 +55,7 @@ usage() {
 Usage: am7-docker-down.sh [--reset [--with-models] [--yes]] [--dry-run]
   (no flags)      remove the am7test containers + network; keep all data
   --reset         also delete the DB + Langfuse volumes and docker-data/
-  --with-models   with --reset, also delete the Ollama model volume
+  --with-models   with --reset, also delete the Ollama and Python-sidecar model volumes
   --yes           do not prompt for RESET
   --dry-run       print the actions without performing them
 USAGE
@@ -95,7 +98,7 @@ failed() {
 }
 
 DEL_VOLUMES=("$PG_VOLUME" "${LANGFUSE_VOLUMES[@]}")
-[ "$WITH_MODELS" = 1 ] && DEL_VOLUMES+=("$MODELS_VOLUME")
+[ "$WITH_MODELS" = 1 ] && DEL_VOLUMES+=("$MODELS_VOLUME" "$PYMODELS_VOLUME")
 
 echo "============================================================"
 if [ "$RESET" = 1 ]; then
@@ -105,7 +108,7 @@ if [ "$RESET" = 1 ]; then
   echo "   - the containers' anonymous volumes"
   echo "   - everything under $DATA_DIR"
   [ -d "$DATA_DIR/pg" ] && echo "     INCLUDING $DATA_DIR/pg - the pre-2026-10-10 DB backup"
-  [ "$WITH_MODELS" = 0 ] && echo " Kept: $MODELS_VOLUME (pass --with-models to delete it too)"
+  [ "$WITH_MODELS" = 0 ] && echo " Kept: $MODELS_VOLUME $PYMODELS_VOLUME (pass --with-models to delete them too)"
 else
   echo " Removing every $PROJECT container and the project network."
   echo " All data is kept: volumes and $DATA_DIR."

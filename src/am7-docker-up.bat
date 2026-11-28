@@ -25,6 +25,12 @@ REM                                      (openai_compat / nomic-embed-text) unle
 REM                                      AM7_OLLAMA_EMBED=0. Host port 11435 (loopback).
 REM                                      CPU-only unless AM7_OLLAMA_GPU=nvidia (Docker
 REM                                      Desktop cannot pass the AMD iGPU through).
+REM    am7-docker-up.bat --embed --tag --face --tts --wordscore   (or --pysvc = all five)
+REM                                      ALSO start the matching Python sidecar(s) from
+REM                                      src\Tools on their old host ports (8123/8000/
+REM                                      8003/8001/8004). CPU unless AM7_PYSVC_GPU=nvidia.
+REM                                      Set AM7_TORCH_INDEX=https://download.pytorch.org/whl/cpu
+REM                                      here to avoid the multi-GB CUDA wheels.
 REM    am7-docker-up.bat --app-only      the reverse of --llmproxy-only: start ONLY
 REM                                      the app + its database (am7 + am7-pg), and
 REM                                      STOP any LiteLLM/Langfuse/Ollama sidecars that
@@ -127,7 +133,7 @@ REM  Every optional compose profile this project defines. Lifecycle actions (--s
 REM  --start, ps, the `down` advice) must name ALL of them: compose only acts on
 REM  services in an ACTIVE profile, so a missing entry here silently orphans that
 REM  profile's containers. Add to this when a profile is added to the compose file.
-set "ALL_PROFILES=--profile llmproxy --profile ollama"
+set "ALL_PROFILES=--profile llmproxy --profile ollama --profile embed --profile tag --profile face --profile tts --profile wordscore"
 
 REM  --ollama knobs (set in the environment before running to override):
 REM    AM7_OLLAMA_EMBED  1 (default) points the app's embeddings at the container:
@@ -160,6 +166,10 @@ set "OLLAMA="
 set "LLMPROXY_ONLY="
 set "APP_ONLY="
 set "LIFECYCLE="
+REM  Python sidecars (docker/pysvc/Dockerfile): space-separated service names, which
+REM  are also their profile names. GPU is opt-in here (AM7_PYSVC_GPU=nvidia) - this
+REM  box is an AMD iGPU; am7-docker-up.sh auto-detects it on the DGX Spark.
+set "PYSVC_SERVICES="
 
 REM  A shift loop, not a row of `if "%~1"==...` tests: flags are combinable
 REM  (e.g. --no-build --llmproxy) and the old single-arg form silently ignored
@@ -186,6 +196,12 @@ if /i "%~1"=="--ollama" (
     set "LLMPROXY=1"
 )
 if /i "%~1"=="--app-only" set "APP_ONLY=1"
+if /i "%~1"=="--embed" set "PYSVC_SERVICES=%PYSVC_SERVICES% embed"
+if /i "%~1"=="--tag" set "PYSVC_SERVICES=%PYSVC_SERVICES% tag"
+if /i "%~1"=="--face" set "PYSVC_SERVICES=%PYSVC_SERVICES% face"
+if /i "%~1"=="--tts" set "PYSVC_SERVICES=%PYSVC_SERVICES% tts"
+if /i "%~1"=="--wordscore" set "PYSVC_SERVICES=%PYSVC_SERVICES% wordscore"
+if /i "%~1"=="--pysvc" set "PYSVC_SERVICES= embed tag face tts wordscore"
 if /i "%~1"=="--stop" set "LIFECYCLE=stop"
 if /i "%~1"=="--start" set "LIFECYCLE=start"
 if /i "%~1"=="--help" goto :usage
@@ -198,6 +214,15 @@ goto :parseargs
 REM  Profiles are ADDITIVE - assembled after the loop so flag order does not matter.
 if defined LLMPROXY set "PROFILE_ARGS=--profile llmproxy"
 if defined OLLAMA set "PROFILE_ARGS=%PROFILE_ARGS% --profile ollama"
+set "PYSVC_PROFILE_ARGS="
+if defined PYSVC_SERVICES for %%s in (%PYSVC_SERVICES%) do call set "PYSVC_PROFILE_ARGS=%%PYSVC_PROFILE_ARGS%% --profile %%s"
+REM  Only when non-empty: an unconditional append leaves PROFILE_ARGS=" " (defined),
+REM  which made every plain run look like a profile run below.
+if defined PYSVC_PROFILE_ARGS set "PROFILE_ARGS=%PROFILE_ARGS% %PYSVC_PROFILE_ARGS%"
+REM  Python sidecars publish on loopback here by default: this is a corporate-LAN dev
+REM  box and the APIs are unauthenticated. The Spark (am7-docker-up.sh) keeps 0.0.0.0.
+REM  The am7 container still reaches them by service name (http://wordscore:8004).
+if not defined PYSVC_BIND_HOST set "PYSVC_BIND_HOST=127.0.0.1"
 
 if defined APP_ONLY if defined LLMPROXY_ONLY (
     echo ERROR: --app-only and --llmproxy-only are opposites; pick one.
@@ -216,6 +241,7 @@ if defined OLLAMA if defined AM7_OLLAMA_GPU if /i not "%AM7_OLLAMA_GPU%"=="nvidi
     exit /b 1
 )
 if defined OLLAMA if /i "%AM7_OLLAMA_GPU%"=="nvidia" set "EXTRA_FILE_ARGS=-f docker-compose.ollama-gpu.yml"
+if defined PYSVC_SERVICES if /i "%AM7_PYSVC_GPU%"=="nvidia" set "EXTRA_FILE_ARGS=%EXTRA_FILE_ARGS% -f docker-compose.pysvc-gpu.yml"
 
 REM  Corporate TLS interception (Microsoft Global Secure Access on this network):
 REM  with the VPN up every HTTPS site is re-signed by a CA the ollama and litellm
@@ -311,7 +337,10 @@ REM  The profile's secrets/overrides live in a git-ignored env file. --env-file
 REM  feeds docker-compose ${VAR} INTERPOLATION only; anything litellm must see in
 REM  its own process is additionally declared in the service `environment:` block.
 REM  Absent file = compose defaults, which are the throwaway test values.
-if defined PROFILE_ARGS (
+REM  Keyed on LLMPROXY, not on "any profile": --env-file REPLACES compose's default
+REM  src\.env, so a Python-sidecar-only run must not trigger it. Identical to the
+REM  old condition for llmproxy/ollama, which both set LLMPROXY.
+if defined LLMPROXY (
     if exist "%SRC_DIR%volatile\llmproxy.env" set "ENVFILE_ARGS=--env-file .\volatile\llmproxy.env"
 )
 
@@ -447,7 +476,7 @@ if defined LLMPROXY_ONLY (
         exit /b 1
     )
     echo [1/2] Starting the LiteLLM/Langfuse stack only ^(no app, no build, no seed^): %SIDECAR_SERVICES% ...
-    docker compose -p %PROJECT% -f %COMPOSE_FILE% %CA_FILE_ARGS% %EXTRA_FILE_ARGS% %ENVFILE_ARGS% %PROFILE_ARGS% up -d %SIDECAR_SERVICES%
+    docker compose -p %PROJECT% -f %COMPOSE_FILE% %CA_FILE_ARGS% %EXTRA_FILE_ARGS% %ENVFILE_ARGS% %PROFILE_ARGS% up -d %SIDECAR_SERVICES% %PYSVC_SERVICES%
     if errorlevel 1 (
         echo ERROR: `docker compose up` failed.
         popd
@@ -520,7 +549,7 @@ REM  whatever the file defines outside a profile, which today is exactly these t
 REM  plus nothing else. Naming them keeps --app-only honest if a non-profile service
 REM  is ever added.
 if defined APP_ONLY (
-    docker compose -p %PROJECT% -f %COMPOSE_FILE% %CA_FILE_ARGS% up %BUILD_FLAG% -d am7 am7-pg
+    docker compose -p %PROJECT% -f %COMPOSE_FILE% %CA_FILE_ARGS% %EXTRA_FILE_ARGS% %PYSVC_PROFILE_ARGS% up %BUILD_FLAG% -d am7 am7-pg %PYSVC_SERVICES%
 ) else (
     docker compose -p %PROJECT% -f %COMPOSE_FILE% %CA_FILE_ARGS% %EXTRA_FILE_ARGS% %ENVFILE_ARGS% %PROFILE_ARGS% up %BUILD_FLAG% -d
 )
@@ -689,6 +718,7 @@ exit /b 1
 :usage
 echo.
 echo  am7-docker-up.bat [--no-build ^| --prebuilt] [--llmproxy ^| --llmproxy-only ^| --app-only] [--ollama]
+echo                    [--embed] [--tag] [--face] [--tts] [--wordscore] [--pysvc]
 echo  am7-docker-up.bat --stop ^| --start
 echo.
 echo    --no-build        start the existing am7:latest image
@@ -699,7 +729,10 @@ echo                      (2 containers; IMPLIES --llmproxy). Publishes 127.0.0.
 echo                      Points the app's embeddings at it unless AM7_OLLAMA_EMBED=0.
 echo    --llmproxy-only   start ONLY the sidecars - no app, no build, no seed
 echo                      (with --ollama, the Ollama pair is included)
-echo    --app-only        start ONLY the app + its DB, and STOP any running sidecars
+echo    --embed --tag --face --tts --wordscore
+echo                      also start that Python sidecar; --pysvc = all five
+echo    --app-only        start ONLY the app + its DB, and STOP any running LLM sidecars
+echo                      (Python sidecars are left alone; requested ones are started)
 echo    --stop            STOP every container in the am7test project and exit.
 echo                      Does NOT remove them or touch any data.
 echo    --start           start those stopped containers back up, without

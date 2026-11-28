@@ -1648,3 +1648,149 @@ Later the same day (VPN **off**), the two rows that were still open were closed:
 
 Lesson recorded: if a container was hot-patched (`docker cp` of a jar/classes), **any** recreate —
 including `--no-build` — reverts it to the image. Rebuild before trusting a post-recreate boot log.
+
+---
+
+## 14. Optional Python media/AI sidecars — profiles `embed` `tag` `face` `tts` `wordscore` (2026-11-28)
+
+These replace the DGX Spark's systemd user units (`volatile/services/*.service`: embed, tag,
+face, tts; app + ux were already the `am7` container) and add `wordScore.py`. With them, the whole
+stack except SwarmUI runs as containers. SwarmUI is **not** a container and is no longer a systemd
+unit either: `uninstall.sh` retires `swarm.service` with the rest, so nothing auto-starts it — launch
+it by hand (`~/ai/SwarmUI/launch-linux.sh --launch_mode none --host 0.0.0.0`).
+
+| Service | Script (`src/Tools`) | Host port | GPU | First-start download |
+|---|---|---|---|---|
+| `embed` | `embedApiMini.py` (all-mpnet-base-v2, 768-d) | 8123 | yes | ~420 MB |
+| `tag` | `tagger/image_tagger_api_lg.py` (JoyCaption + WD v3 + NSFW) | 8000 | yes | ~17 GB |
+| `face` | `faceScanMini.py` (DeepFace) | 8003 | no — the script forces CPU | ~1 GB |
+| `tts` | `ttsApi.py` (XTTS v2 + Piper) | 8001 | yes | ~1.9 GB |
+| `wordscore` | `wordScore.py` (distilgpt2) | 8004 | no — the script never moves the model to CUDA | ~350 MB |
+
+**Same ports as the old units, on purpose.** The app's face/tag/voice/embedding URLs are DB-backed
+`system.connection` rows that already say `http://192.168.1.42:<port>`, and LAN clients use the same
+URLs, so publishing the old ports makes this a drop-in — nothing is repointed. (A container reaching its
+own host by LAN IP works on native Linux.) They publish on `0.0.0.0` like the units did; these APIs are
+unauthenticated, so set `PYSVC_BIND_HOST=127.0.0.1` on an untrusted network. **Docker-published ports
+bypass UFW / iptables INPUT rules on Linux**, so any firewall rule that protected these ports under
+systemd no longer applies. `am7-docker-up.bat` (the Windows dev box) defaults to `127.0.0.1`.
+
+**wordScore needed one app change.** `WordService` hardcoded `http://localhost:8004`, which inside the
+`am7` container is the container itself. It now reads the boot-pinned init-param `word.server`
+(`WORD_SERVER`, compose default `http://192.168.1.42:8004`; host-Tomcat `web.xml` keeps
+`http://localhost:8004`). It is not a DB-backed connection.
+
+### 14.1 Moving the Spark over
+
+```bash
+# 0. volatile/ is gitignored: `git pull` does NOT deliver uninstall.sh.
+#    Copy volatile/services/ from the dev box first, e.g.
+#    scp -r volatile/services spark:~/Projects/GitHub/AccountManager7/volatile/
+# 1. retire ALL the systemd user units, swarm included (dry run first; STOPS
+#    SwarmUI - any generation in progress is aborted)
+cd ~/Projects/GitHub/AccountManager7/volatile/services
+./uninstall.sh            # shows the plan
+./uninstall.sh --apply
+
+# 2. bring the stack up with the sidecars (first run builds the images: cu130 torch, multi-GB)
+cd ~/Projects/GitHub/AccountManager7/src
+AM7_TTS_VOICES=/home/steve/ai/services ./am7-docker-up.sh --pysvc
+```
+
+Do not pass `--no-build` on this first run: the `am7` image must be rebuilt to carry the
+`WordService` / `word.server` change, and the sidecar images do not exist yet.
+
+Step 1 must come first — the old services hold 8123/8000/8003/8001 and `up` fails with "address
+already in use" otherwise. After the first `up`, `restart: unless-stopped` plus the enabled
+`docker.service` brings the containers back on every boot; `--stop` is honoured across reboots.
+
+Export `AM7_TTS_VOICES` (or put it in `src/.env`) for **every** later `up` that includes `--tts`;
+a run without it recreates `tts` against the empty default directory.
+
+Optional, to skip re-downloading ~20 GB of weights: `AM7_PYSVC_MODELS=/some/host/dir` uses a bind mount
+instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`, `tagger/`).
+
+### 14.2 Flags and knobs
+
+`--embed --tag --face --tts --wordscore` (any combination) or `--pysvc` (all five). They combine with
+`--no-build`, `--llmproxy`, `--ollama`, `--app-only` (which still stops only the LLM sidecars) and
+`--llmproxy-only`. `--stop` / `--start` / `am7-docker-down` cover them (`ALL_PROFILES`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AM7_PYSVC_GPU` | `auto` | `auto` layers `docker-compose.pysvc-gpu.yml` only if `docker info` lists an `nvidia` runtime **and** host `nvidia-smi -L` lists a GPU. `nvidia` / `cpu` force it. The `.bat` is opt-in only (`nvidia`). |
+| `AM7_TORCH_INDEX` | `…/whl/cu130` | torch (and torchcodec) wheel index for the build. `https://download.pytorch.org/whl/cpu` on a CPU-only box. |
+| `AM7_PYSVC_MODELS` | `am7-pymodels` volume | model cache; a path makes it a bind mount |
+| `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/tts` | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). The default is under the data dir, which `am7-docker-down --reset` **deletes** — keep real voices elsewhere. |
+| `PYSVC_BIND_HOST` | `0.0.0.0` (`.sh`), `127.0.0.1` (`.bat`) | publish address for all five |
+| `WORD_SERVER` | `http://192.168.1.42:8004` | app → wordScore URL (`word.server`). Right on the Spark (host-published port). On any other host set `http://wordscore:8004` (service name). |
+| `EMBED_/TAG_/FACE_/TTS_/WORDSCORE_HOST_PORT` | 8123/8000/8003/8001/8004 | host ports |
+
+Images: `docker/pysvc/Dockerfile`, one target per service, build context `docker/pysvc` with the scripts
+supplied as the named context `tools` (`src/Tools`). By hand:
+`docker buildx build --build-context tools=src/Tools --target tts src/docker/pysvc`. Each target ends
+with an import smoke test, so a missing or mismatched module fails the build rather than crash-looping
+the container.
+
+### 14.3 Pins and why (each measured 2026-11-28)
+
+- **torch trio pinned for every later `pip install`** (`PIP_CONSTRAINT`) so no dependency can swap the
+  CUDA build for a PyPI one.
+- **torchcodec from `TORCH_INDEX`, not PyPI.** `coqui-tts` refuses to import without it on torch ≥ 2.9,
+  and PyPI's `torchcodec 0.17.0` is a CUDA 13 build that cannot load against a CPU torch
+  (`Could not load this library: …/libtorchcodec_image.so`).
+- **`transformers<5` in `tts`.** `coqui-tts 0.28` declares only `>=4.57`; on 5.x every XTTS request
+  500s with `'NoneType' object has no attribute 'get_seq_length'`. 4.57.6 works.
+- **`six` in `tts`.** `coqui-tts 0.28` imports it without declaring it.
+- **A compiler in `tts`, for the pip step only.** `monotonic-alignment-search` (a `coqui-tts` dependency)
+  has no linux/aarch64 wheel, so on the Spark pip builds it from source and fails with
+  `No such file or directory: 'gcc'` on `python:3.12-slim`. x86 gets a wheel, which is why the x86 build
+  never showed it; a `--platform linux/arm64` cross-build did. `build-essential` is installed and
+  purged in the same layer.
+- **`coqui-tts` without `[all]`.** The extra adds ja/ko/zh/bn tokenizers `ttsApi.py` never uses — the
+  likeliest packages to lack aarch64 wheels.
+- `tag` and the others are **unpinned** beyond torch. If the Spark's working tagger venv uses a different
+  `transformers` than the image picks, pin it to match:
+  `~/ai/services/tagger/venv/bin/pip freeze | grep -E '^(transformers|accelerate|timm)=='`.
+
+### 14.4 What was verified, and where
+
+On the Windows dev box (x86, AMD iGPU → CPU, `AM7_TORCH_INDEX=…/cpu`), 2026-11-28:
+
+- All five images build; all five import smoke tests pass.
+- `embed`: `/generate_embedding` → 768-d vector. `wordscore`: `/score` ranks "the quick brown fox"
+  below "fox brown quick the" (10.18 vs 11.55). `face`: `/analyze/` on `e2e/media/faceTest.jpg` → full
+  age/gender/race/emotion payload. `tts`: Piper (`en_US-lessac-medium`) → 200, 3.7 s MP3 in 0.7 s;
+  XTTS cloning from that sample → 200, 2.7 s MP3 in 4.7 s (CPU).
+- App path: `POST /rest/word/analyze` as `e2etest_shared` → `am7` → `word.server` → `wordscore`
+  container → 200 with both scores (`scratch/pysvc/wordscore-live.mjs`). **This ran with
+  `WORD_SERVER=http://wordscore:8004`** — the compose default (`.42:8004`) is the Spark, which is not
+  this box, so on the dev box the default returns 404. The rendered `web.xml` carried the override.
+- `am7-docker-up.sh` (run under Git Bash) and `am7-docker-up.bat` both start the requested sidecars;
+  `auto` GPU resolved to `cpu`; a `--stop` dry run with `ALL_PROFILES` reaches every sidecar container.
+
+**arm64, under QEMU on the same box** (`docker buildx build --platform linux/arm64 … TORCH_INDEX=…/cpu`):
+all five targets build and pass their import smoke tests — after the compiler fix above, which this
+run is what found. That proves aarch64 wheel resolution for everything except the cu130 torch/torchcodec
+wheels themselves; it does not run anything on a GPU.
+
+**Not verified here — check on the Spark:** the cu130 torch/torchcodec wheels on aarch64; GPU visibility in the containers
+(`docker exec am7test-embed-1 python -c "import torch; print(torch.cuda.is_available())"`); `tag`
+model load and `/tag` (JoyCaption needs ~32 GB in fp32 on CPU, more than this box's Docker VM has);
+XTTS with the real `female_speaker_0.mp3`; `uninstall.sh --apply` itself.
+
+### 14.5 Gotchas
+
+- **Docker Desktop lists an `nvidia` runtime on hosts with no NVIDIA GPU.** Layering the GPU file there
+  fails at container start: `nvidia-container-cli: initialization error: WSL environment detected but no
+  adapters were found`. That is why `auto` also requires host `nvidia-smi -L`.
+- **`docker compose build` fails on the Windows box** for every service whose Dockerfile is in a
+  subdirectory — `am7-pg` included, so it predates this change: `additional privileges requested: pass
+  "--allow=fs.read=docker\\postgres\\Dockerfile"` (compose v5.6.1 bake). `COMPOSE_BAKE=false` does not
+  avoid it. Build with `docker buildx build` (command in 14.2), then `up --no-build`. Linux is unaffected.
+- `--env-file ./volatile/llmproxy.env` **replaces** compose's default `src/.env`; the wrapper passes it
+  only with `--llmproxy` / `--ollama`, so pysvc-only runs still read `src/.env`. With either of those
+  flags, export pysvc settings in the shell instead.
+- `am7-docker-down --reset --with-models` also deletes `am7test_am7-pymodels`; plain `--reset` keeps it.
+- First boot of `tag`/`tts` is slow (downloads); their healthchecks allow 30 / 15 min `start_period`.
+  Nothing `depends_on` the sidecars — a feature whose sidecar is down gets a connection error.

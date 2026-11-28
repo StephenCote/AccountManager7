@@ -70,6 +70,33 @@
 # first-run setup. Within a major (e.g. a pgvector patch bump) a plain rebuild is
 # safe and keeps the data.
 
+# Shared settings for the optional Python sidecars (embed/tag/face/tts/wordscore),
+# merged into each with `<<:`. See the comment above `embed:` below.
+x-pysvc-build: &pysvc-build
+  # Dockerfile at the root of its own context, like am7-pg: compose's bake builder
+  # demands an fs.read entitlement for a Dockerfile in a subdirectory of the
+  # context (measured 2026-11-28, compose v5.6.1 on Windows). The scripts arrive
+  # through the named `tools` context instead (COPY --from=tools).
+  context: ./docker/pysvc
+  dockerfile: Dockerfile
+  additional_contexts:
+    tools: ./Tools
+  args:
+    # cu130 = CUDA 13 wheels incl. aarch64 (the DGX Spark). CPU-only dev box:
+    # AM7_TORCH_INDEX=https://download.pytorch.org/whl/cpu
+    TORCH_INDEX: ${AM7_TORCH_INDEX:-https://download.pytorch.org/whl/cu130}
+x-pysvc-health: &pysvc-health
+  interval: 30s
+  timeout: 10s
+  retries: 5
+  start_period: 600s
+x-pysvc: &pysvc
+  volumes:
+    - ${AM7_PYSVC_MODELS:-am7-pymodels}:/models
+  networks:
+    - am7-test-net
+  restart: unless-stopped
+
 services:
   am7-pg:
     # Built from docker/postgres/Dockerfile rather than consumed stock: the AM7
@@ -232,6 +259,8 @@ services:
       VOICE_TTS_SERVER: ${VOICE_TTS_SERVER:-http://192.168.1.42:8001}
       VOICE_STT_SERVER: ${VOICE_STT_SERVER:-http://192.168.1.42:8002}
       EMBEDDING_SERVER: ${EMBEDDING_SERVER:-http://192.168.1.42:8123}
+      # wordScore.py (profile `wordscore`). Boot-pinned web.xml init-param word.server.
+      WORD_SERVER: ${WORD_SERVER:-http://192.168.1.42:8004}
       # Embedding protocol: 'local' (bundled embedApiMini.py, default), 'openai' (Azure/OpenAI,
       # full URL answering a bare POST) or 'openai_compat' (an OpenAI-shaped /v1/embeddings that
       # needs a `model` in the body -- the containerized Ollama). am7-docker-up --ollama exports
@@ -715,6 +744,120 @@ services:
       - am7-test-net
     restart: "no"
 
+  # ---------------------------------------------------------------------------
+  # OPTIONAL Python media/AI sidecars (2026-11-28) - the containerized
+  # replacement for the DGX Spark's systemd user units (embed/tag/face/tts) plus
+  # wordScore. One compose profile each, so they start individually:
+  #
+  #   ./am7-docker-up.sh --embed --tts     (any combination)
+  #   ./am7-docker-up.sh --pysvc           (all five)
+  #
+  # Image: docker/pysvc/Dockerfile, one target per service; scripts from src/Tools.
+  # The scripts run unchanged; only ttsApi.py gained env overrides for its two
+  # relative paths.
+  #
+  # PORTS ARE THE SAME AS THE OLD SYSTEMD SERVICES, published on 0.0.0.0 like
+  # those were. That is what makes this a drop-in: the app's FACE/TAG/VOICE/
+  # EMBEDDING URLs are DB-backed system.connection rows (seeded on a volume's
+  # first boot) that already say http://192.168.1.42:<port>, and LAN clients use
+  # the same URLs. A container reaching its own host by LAN IP works on native
+  # Linux, so nothing has to be repointed. These are UNAUTHENTICATED APIs: set
+  # PYSVC_BIND_HOST=127.0.0.1 on an untrusted network (then repoint the app at
+  # http://<service>:<port>, reachable inside am7-test-net).
+  #
+  # GPU: embed/tag/tts get the NVIDIA reservation from
+  # docker-compose.pysvc-gpu.yml, which the wrapper layers when the nvidia
+  # runtime is detected (AM7_PYSVC_GPU=auto|nvidia|cpu). Kept out of this file
+  # for the same reason as ollama's: the reservation makes `up` fail outright on
+  # a host without nvidia-container-toolkit. face is CPU by design.
+  #
+  # MODELS download on first start into /models: the am7-pymodels named volume,
+  # or a host directory if AM7_PYSVC_MODELS is a path. First boot of `tag` pulls
+  # JoyCaption (~16 GB) and `tts` pulls XTTS v2 (~1.9 GB), so their healthchecks
+  # allow a long start_period. Nothing depends_on these services; the app simply
+  # gets a connection error from a feature whose sidecar is not up.
+  #
+  # restart: unless-stopped + an enabled docker daemon is what replaces the
+  # systemd auto-start: once `up`, they come back after a reboot. `--stop` (a
+  # deliberate stop) is honored across reboots.
+  # ---------------------------------------------------------------------------
+  embed:
+    <<: *pysvc
+    image: am7-pysvc-embed:latest
+    profiles: ["embed"]
+    build:
+      <<: *pysvc-build
+      target: embed
+    ports:
+      - "${PYSVC_BIND_HOST:-0.0.0.0}:${EMBED_HOST_PORT:-8123}:8123"
+    healthcheck:
+      <<: *pysvc-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8123/heartbeat', timeout=5)"]
+
+  tag:
+    <<: *pysvc
+    image: am7-pysvc-tag:latest
+    profiles: ["tag"]
+    build:
+      <<: *pysvc-build
+      target: tag
+    ports:
+      - "${PYSVC_BIND_HOST:-0.0.0.0}:${TAG_HOST_PORT:-8000}:8000"
+    healthcheck:
+      <<: *pysvc-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      start_period: 1800s
+
+  face:
+    <<: *pysvc
+    image: am7-pysvc-face:latest
+    profiles: ["face"]
+    build:
+      <<: *pysvc-build
+      target: face
+    ports:
+      - "${PYSVC_BIND_HOST:-0.0.0.0}:${FACE_HOST_PORT:-8003}:8003"
+    healthcheck:
+      <<: *pysvc-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/', timeout=5)"]
+
+  tts:
+    <<: *pysvc
+    image: am7-pysvc-tts:latest
+    profiles: ["tts"]
+    build:
+      <<: *pysvc-build
+      target: tts
+    ports:
+      - "${PYSVC_BIND_HOST:-0.0.0.0}:${TTS_HOST_PORT:-8001}:8001"
+    volumes:
+      - ${AM7_PYSVC_MODELS:-am7-pymodels}:/models
+      # Piper voices + the default XTTS speaker sample. The layout matches the old
+      # service working dir (/home/steve/ai/services): piper_models/*.onnx(.json)
+      # plus female_speaker_0.mp3 at the root, so on the Spark point
+      # AM7_TTS_VOICES straight at that directory.
+      # NOTE: the default sits under AM7_DATA_DIR, which `am7-docker-down --reset` DELETES.
+      # Voices are supplied by hand, not re-downloaded - keep the real set outside it.
+      - ${AM7_TTS_VOICES:-${AM7_DATA_DIR:-./docker-data}/tts}:/voices
+    healthcheck:
+      <<: *pysvc-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/', timeout=5)"]
+      start_period: 900s
+
+  wordscore:
+    <<: *pysvc
+    image: am7-pysvc-wordscore:latest
+    profiles: ["wordscore"]
+    build:
+      <<: *pysvc-build
+      target: wordscore
+    ports:
+      - "${PYSVC_BIND_HOST:-0.0.0.0}:${WORDSCORE_HOST_PORT:-8004}:8004"
+    healthcheck:
+      <<: *pysvc-health
+      # wordScore.py has no GET route; FastAPI's /docs is always there.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/docs', timeout=5)"]
+
   # --- Langfuse v4 (latest stable) -----------------------------------------
   # v4 is a SIX-service deployment, not the two-service v2 this profile
   # originally had: web + worker + Postgres + Clickhouse (analytics store) +
@@ -1022,6 +1165,9 @@ volumes:
   langfuse-clickhouse-logs:
   langfuse-minio-data:
   ollama-models:
+  # Python sidecar model caches (HF hub, XTTS, DeepFace, tagger). Disposable; a
+  # host path in AM7_PYSVC_MODELS replaces it with a bind mount.
+  am7-pymodels:
 
 networks:
   am7-test-net:

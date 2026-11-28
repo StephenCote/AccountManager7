@@ -1,0 +1,28 @@
+# Opt-in NVIDIA GPU layer for the Python sidecars in docker-compose.test.yml
+# (embed, tag, tts). face forces CPU itself; wordscore is not listed because
+# wordScore.py never moves distilgpt2 to CUDA, so a reservation would be held unused.
+#
+# Kept OUT of the main file for the same reason as docker-compose.ollama-gpu.yml:
+# `deploy.resources.reservations.devices` makes `docker compose up` FAIL OUTRIGHT
+# on a host without nvidia-container-toolkit. am7-docker-up.sh layers this file
+# automatically when `docker info` reports the nvidia runtime AND host `nvidia-smi -L`
+# lists a GPU (the DGX Spark - Docker Desktop lists the runtime even on AMD hosts),
+# or when AM7_PYSVC_GPU=nvidia. AM7_PYSVC_GPU=cpu disables it.
+#
+# Reservations on services whose profile is not active are ignored, so it is
+# safe to layer this with any subset of the pysvc flags.
+#
+# Verify: docker exec am7test-tag-1 python -c "import torch; print(torch.cuda.is_available())"
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  embed: *gpu
+  tag: *gpu
+  tts: *gpu
