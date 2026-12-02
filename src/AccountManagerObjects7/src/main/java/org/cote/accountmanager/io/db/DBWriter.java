@@ -91,7 +91,7 @@ public class DBWriter extends MemoryWriter {
 
 	    	statement.close();
 		} catch (SQLException | DatabaseException | ModelException | FieldException e) {
-			logger.error(e);
+			logger.error(SqlErrorUtil.describe(e));
 	    }
 		
 
@@ -121,7 +121,7 @@ public class DBWriter extends MemoryWriter {
 	    	}
 			st.close();
 		} catch (SQLException | DatabaseException e) {
-			logger.error(e);
+			logger.error(SqlErrorUtil.describe(e));
 	    }
 	    
 		if(deleteForeignReferences) {
@@ -265,7 +265,9 @@ public class DBWriter extends MemoryWriter {
 
 		}
 	    catch (SQLException | DatabaseException | FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
+			/// Never log e itself: pgjdbc's batch message inlines every bound value (a whole bytea upload).
+			/// See SqlErrorUtil. meta.getSql() below is the ?-placeholder template and is safe.
+			logger.error(SqlErrorUtil.describe(e));
 			if(meta != null) {
 				logger.error(meta.getSql());
 			}

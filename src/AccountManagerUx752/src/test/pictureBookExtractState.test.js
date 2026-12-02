@@ -770,6 +770,57 @@ describe('doExtract — chaptered fan-out REPORTS missing/incomplete chapters in
         expect(s.extractError).toBeNull();
     });
 
+    it('Retry failed passages (chaptered) re-reads the checkpoint list, so a recovered chapter no longer shows the stale "Review saved scenes" banner', async () => {
+        // Reported 2026-12-02: after a successful chaptered retry the Step 1 banner still offered
+        // "Review saved scenes" for chapter 2's checkpoint — which the server had already cleared —
+        // and clicking it re-ran the whole chaptered extraction. doRetryFailed refreshed the list;
+        // doRetryFailedChapters did not.
+        let refused = JSON.stringify({ context: 'extract-scenes-chunk:2/5', kind: 'refusal', chunk: 2, total: 5,
+            error: 'declined', rawResponse: 'I cannot' });
+        let f = fanOutFetch(jobId => {
+            if (jobId === 'job-2') {
+                return { status: 'completed', current: 5, total: 5,
+                    result: { sceneList: [{ title: 'S2a', characters: ['Bob'], sourceChunk: 0 }], extractionComplete: true,
+                              chunksProcessed: 5, failedExtractions: [refused] } };
+            }
+            return { status: 'completed', current: 5, total: 5,
+                result: { sceneList: [{ title: 'S-' + jobId, characters: ['Alice'], sourceChunk: 0 }], extractionComplete: true, chunksProcessed: 5 } };
+        });
+        global.fetch = f.fetch;
+        vi.spyOn(m.route, 'set').mockImplementation(() => {});
+        vi.spyOn(Dialog, 'close').mockImplementation(() => {});
+        await pb.doExtract();
+
+        // The state the user saw: chapter 2's complete-with-failures checkpoint is listed.
+        pb.__setExtractStateForTest({ pendingCheckpoints: [{ workObjectId: 'work-1', noteObjectId: 'note-ch2',
+            startOffset: 100, endOffset: 250, chunksProcessed: 5, totalChunks: 5, sceneCount: 1, failedCount: 1, complete: true }] });
+
+        let checkpointReads = 0;
+        global.fetch = vi.fn(async (url, init) => {
+            let u = String(url);
+            if (u.includes('extract-retry-failed')) return jsonResponse(202, { jobId: 'retry-1', status: 'running' });
+            if (u.includes('create-from-scenes')) {
+                let body = JSON.parse(init.body);
+                return jsonResponse(200, { bookObjectId: 'PB1', pb2BookObjectId: body.pb2BookObjectId, scenes: body.sceneList });
+            }
+            if (u.endsWith('/work-1/extract-checkpoints')) {
+                checkpointReads++;
+                // retryFailedChunks recovered the last failed passage and cleared the checkpoint.
+                return jsonResponse(200, []);
+            }
+            return jsonResponse(200, { jobId: 'retry-1', status: 'completed', terminal: true, current: 1, total: 1,
+                result: { sceneList: [{ title: 'S2a', sourceChunk: 0 }, { title: 'S2-recovered', sourceChunk: 1 }],
+                          extractionComplete: true, chunksProcessed: 5, chunked: true } });
+        });
+
+        await pb.doRetryFailedChapters();
+
+        let s = pb.__extractStateForTest();
+        expect(checkpointReads).toBe(1);
+        expect(s.pendingCheckpoints).toEqual([]);
+        expect(s.extractChapterSummary.problems).toHaveLength(0);
+    });
+
     it('a chaptered run in which EVERY chapter failed keeps the per-chapter report and retry (not just an error string)', async () => {
         // Each chapter's book was created before its extraction, so the books exist in the series
         // with zero scenes. Before the fix this fell to "No chapters were saved. ..." with no retry

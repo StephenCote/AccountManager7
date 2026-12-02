@@ -1162,6 +1162,11 @@ async function doRetryFailedChapters() {
         extractChapterIndex = 0;
         extractChapterCount = 0;
         m.redraw();
+        // retryFailedChunks clears a chapter's checkpoint once every failed passage is recovered;
+        // without this refresh the Step 1 banner kept offering "Review saved scenes" for a
+        // checkpoint that no longer exists, and that button re-runs the whole chaptered fan-out.
+        // Awaited (it never throws) so the banner is current when the retry resolves.
+        await loadPendingCheckpoints();
     }
 }
 

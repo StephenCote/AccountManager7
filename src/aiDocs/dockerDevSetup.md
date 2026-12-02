@@ -1723,7 +1723,8 @@ instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`,
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AM7_PYSVC_GPU` | `auto` | `auto` layers `docker-compose.pysvc-gpu.yml` when host `nvidia-smi -L` lists a GPU **and** an NVIDIA container toolkit is present: an `nvidia` runtime in `docker info`, `nvidia-ctk` / `nvidia-container-cli`, or an NVIDIA CDI spec under `/etc/cdi` or `/var/run/cdi`. (Until 2026-11-28 it required the runtime, which a CDI/hook-configured toolkit does not register, so the Spark reported `gpu=cpu`.) The banner names what it found; with a GPU but no toolkit it prints why it chose CPU. `nvidia` / `cpu` force it. The `.bat` is opt-in only (`nvidia`). |
+| `AM7_PYSVC_GPU` | `auto` | `auto` layers `docker-compose.pysvc-gpu.yml` when host `nvidia-smi -L` lists a GPU **and** an NVIDIA container toolkit is present: an `nvidia` runtime in `docker info`, `nvidia-ctk` / `nvidia-container-cli`, or an NVIDIA CDI spec under `/etc/cdi` or `/var/run/cdi`. (Until 2026-11-28 it required the runtime, which a CDI/hook-configured toolkit does not register, so the Spark reported `gpu=cpu`.) The banner names what it found; with a GPU but no toolkit it prints why it chose CPU. `nvidia` / `cpu` force it. The `.bat` takes `nvidia` / `rocm` / `cpu`; unset, it picks `rocm` when `tag` is requested and the Radeon 8060S (PCI `1002:1586`) is present, else CPU — see §14.6. |
+| `AM7_TAG_BASE` | `torch` | the stage `tag` is built from: `torch` (the `AM7_TORCH_INDEX` layer) or `torch-rocm` (AMD gfx1151). The `.bat` sets `torch-rocm` with `AM7_PYSVC_GPU=rocm`. |
 | `AM7_TORCH_INDEX` | `.sh`: `…/whl/cu130`; `.bat`: `…/whl/cpu` unless `AM7_PYSVC_GPU=nvidia` | torch (and torchcodec) wheel index for the build. The `.bat` (AMD dev box, CPU sidecars) defaults it to `https://download.pytorch.org/whl/cpu`, since the cu130 default pulled several GB of `nvidia-*` wheels it can never load and `nvidia-cudnn-cu13` (553 MB) hit pip's read timeout (2026-11-28). A value in the shell or `src\.env` wins in both scripts. |
 | `AM7_PYSVC_MODELS` | `am7-pymodels` volume | model cache; a path makes it a bind mount |
 | `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/tts` | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). The default is under the data dir, which `am7-docker-down --reset` **deletes** — keep real voices elsewhere. |
@@ -1803,3 +1804,37 @@ XTTS with the real `female_speaker_0.mp3`; `uninstall.sh --apply` itself.
   root container (a local image, `am7-pg` first, so nothing is pulled); no sudo needed.
 - First boot of `tag`/`tts` is slow (downloads); their healthchecks allow 30 / 15 min `start_period`.
   Nothing `depends_on` the sidecars — a feature whose sidecar is down gets a connection error.
+
+### 14.6 `tag` on the AMD GPU (GTR9 dev box: Radeon 8060S, gfx1151) — 2026-12-01
+
+On CPU, `tag` loads JoyCaption (~8B) — formerly in fp32, ~32 GB, the whole WSL VM; it crash-looped 70+ times
+under `restart: unless-stopped` and froze Docker until `wsl --shutdown`. It now runs on the iGPU through
+WSL2's DirectX bridge, with no ROCm install on the host (only the Adrenalin driver) and under Docker
+Desktop's own engine:
+
+- **Selection:** `am7-docker-up.bat --tag` (or `--pysvc`) auto-selects `AM7_PYSVC_GPU=rocm` when
+  PCI `1002:1586` is present; the banner reads `gpu=rocm (tag only; others cpu)`. That builds `tag` from the
+  `torch-rocm` stage (`AM7_TAG_BASE=torch-rocm`) and layers `docker-compose.pysvc-rocm.yml`
+  (`/dev/dxg` + `/usr/lib/wsl:/usr/lib/wsl:ro`). The NVIDIA/Spark path is unchanged: `TAG_BASE` defaults to
+  `torch`, and BuildKit never builds the unreferenced `torch-rocm` stage.
+- **Only `tag`:** `tts` needs a `torchcodec` matching torch, which AMD's index does not serve.
+- **The `torch-rocm` stage** (`docker/pysvc/Dockerfile`, all measured): AMD's
+  `torch[device-gfx1151]==2.12.0+rocm7.14.1` from `https://repo.amd.com/rocm/whl-multi-arch/` bundles the
+  ROCm runtime and the DXG bridge; `python:3.12-slim-trixie` because the bundled `librocdxg.so.1` needs
+  glibc 2.38; **the bundled `librocdxg` hangs the first `hipLaunchKernel` forever** (enumeration and
+  `hipMalloc` work; `HSA_ENABLE_INTERRUPT` / `HSA_ENABLE_SDMA` / `GPU_MAX_HW_QUEUES` change nothing), and
+  `librocdxg` v1.2.2 from its GitHub release (pinned by sha256) fixes it; the runtime `dlopen()`s
+  unversioned names (`librocdxg.so`, `libhsa-runtime64.so`, `libnuma.so`), hence the symlinks.
+- **Two tagger bugs that hit every container build, NVIDIA included** (unpinned `transformers` is 5.x):
+  JoyCaption's chat template needs string content (`'list object' has no attribute 'replace'` → 500), and
+  transformers' hub kernels download Triton code and compile it on the first request
+  (`Failed to find C compiler` → 500). Fixed in `image_tagger_api_lg.py` and with `USE_HUB_KERNELS=NO`.
+- **Verified:** model load `on device: cuda (rocm, torch.float16)` / `AMD Radeon(TM) 8060S Graphics`,
+  0 restarts, `tag` RAM 2.6 GiB (weights on the GPU), a real `/tag` of
+  `media/flux/qa/p52-t01-direct.png` → 200 in 28.4 s with correct captions; the default `TAG_BASE=torch`
+  target still builds (`torch 2.15.0+cpu`, `tag imports ok`). The NVIDIA image itself was not run here.
+- **Known cost:** a ROCm-over-DXG process polls on two threads — ~200% CPU at idle, also measured for a
+  bare torch process after one GPU op. The VM's large working set after load is reclaimable page cache
+  from reading the weights (`MemAvailable` 27.9 of 32.7 GB).
+- **CPU fallback** now loads in bf16 with `low_cpu_mem_usage` (`TAG_CPU_DTYPE=float32` restores fp32);
+  untested here, because a ~16 GB CPU load would still squeeze the 32 GB VM.

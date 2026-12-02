@@ -28,7 +28,15 @@
 #  Models are NOT baked in. Every service downloads on first start into /models
 #  (the am7-pymodels volume, or a host dir via AM7_PYSVC_MODELS), so an image
 #  rebuild never re-downloads ~20 GB of weights.
+#
+#  AMD (ROCm) for `tag` only: TAG_BASE=torch-rocm builds tag FROM the torch-rocm
+#  stage below instead of the shared torch layer - the Beelink GTR9 dev box
+#  (Radeon 8060S, gfx1151) under Docker Desktop/WSL2. Unset, TAG_BASE=torch and the
+#  build is exactly the NVIDIA/CPU one; BuildKit never builds an unreferenced stage.
+#  Only tag: tts needs a torchcodec matching torch, which AMD's index does not serve.
 # ============================================================================
+
+ARG TAG_BASE=torch
 
 FROM python:3.12-slim-bookworm AS base
 ENV PYTHONUNBUFFERED=1 \
@@ -58,6 +66,48 @@ RUN pip install torch torchvision torchaudio --index-url "${TORCH_INDEX}" \
 # loudly instead.
 ENV PIP_CONSTRAINT=/etc/pip-torch-constraints.txt
 
+# ---- torch-rocm: AMD gfx1151 (Radeon 8060S / Strix Halo) through WSL2's DXG bridge ----
+# Measured 2026-12-01 on the GTR9 under Docker Desktop (scratch/tag-rocm/):
+#  - AMD's per-arch wheel bundles the ROCm runtime AND the DXG bridge (librocdxg), so
+#    the host needs no ROCm install - only the Adrenalin driver. The container gets
+#    /dev/dxg + /usr/lib/wsl (docker-compose.pysvc-rocm.yml).
+#  - trixie, not bookworm: the bundled librocdxg.so.1 needs glibc 2.38 (bookworm has 2.36).
+#  - The BUNDLED librocdxg hangs the first hipLaunchKernel forever (device enumerates,
+#    hipMalloc works, launch never returns; HSA_ENABLE_INTERRUPT/SDMA/queue switches
+#    change nothing). librocdxg v1.2.2 from its GitHub release fixes it: fp16 4096^2
+#    matmul ~35 TFLOPS. So v1.2.2 replaces the bundled file.
+#  - libhsa-runtime64 dlopen()s UNVERSIONED names (librocdxg.so, libhsa-runtime64.so,
+#    libnuma.so) that neither the wheel nor Debian ships - hence the symlinks.
+FROM python:3.12-slim-trixie AS torch-rocm
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HF_HOME=/models/hf
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 libgomp1 libnuma1 libelf1t64 libdrm2 \
+ && rm -rf /var/lib/apt/lists/*
+ARG ROCM_TORCH_INDEX=https://repo.amd.com/rocm/whl-multi-arch/
+ARG ROCM_TORCH_PACKAGES="torch[device-gfx1151]==2.12.0+rocm7.14.1 torchvision==0.27.0+rocm7.14.1"
+RUN pip install --index-url "${ROCM_TORCH_INDEX}" --extra-index-url https://pypi.org/simple ${ROCM_TORCH_PACKAGES} \
+ && pip freeze | grep -iE '^(torch|torchvision)==' > /etc/pip-torch-constraints.txt \
+ && cat /etc/pip-torch-constraints.txt
+ADD --checksum=sha256:28ded1254811192ebace1f76c0227580184af7b27ab2475fb9728295a702d541 \
+    https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb /tmp/rocdxg.deb
+ENV ROCM_SDK_LIB=/usr/local/lib/python3.12/site-packages/_rocm_sdk_core/lib
+RUN test -f "${ROCM_SDK_LIB}/libhsa-runtime64.so.1" \
+ && dpkg-deb -x /tmp/rocdxg.deb /tmp/rocdxg \
+ && cp /tmp/rocdxg/opt/rocm/lib/librocdxg.so.1.2.2 "${ROCM_SDK_LIB}/librocdxg.so.1" \
+ && ln -sf librocdxg.so.1 "${ROCM_SDK_LIB}/librocdxg.so" \
+ && ln -sf libhsa-runtime64.so.1 "${ROCM_SDK_LIB}/libhsa-runtime64.so" \
+ && ln -sf libnuma.so.1 /usr/lib/x86_64-linux-gnu/libnuma.so \
+ && rm -rf /tmp/rocdxg /tmp/rocdxg.deb \
+ && python -c "import torch; print('torch', torch.__version__, 'hip', torch.version.hip)"
+# /usr/lib/wsl/lib (libdxcore.so) is mounted from the WSL VM at run time.
+ENV LD_LIBRARY_PATH=/usr/lib/wsl/lib:${ROCM_SDK_LIB} \
+    HSA_ENABLE_DXG_DETECTION=1 \
+    PIP_CONSTRAINT=/etc/pip-torch-constraints.txt
+WORKDIR /app
+
 # ---- embed: embedApiMini.py :8123 (sentence-transformers all-mpnet-base-v2) ----
 FROM torch AS embed
 RUN pip install fastapi uvicorn sentence-transformers
@@ -75,14 +125,23 @@ EXPOSE 8004
 CMD ["python", "wordScore.py"]
 
 # ---- tag: tagger/image_tagger_api_lg.py :8000 (JoyCaption + WD + NSFW) -------
-FROM torch AS tag
+# TAG_BASE: torch (NVIDIA/CPU, default) or torch-rocm (AMD gfx1151) - see the header.
+FROM ${TAG_BASE} AS tag
 COPY --from=tools tagger/requirements.txt /app/requirements.txt
 RUN pip install -r /app/requirements.txt
 COPY --from=tools tagger/image_tagger_api_lg.py /app/
 # Everything image_tagger_api_lg.py imports, including the lazily-imported model
 # classes, so a transformers API change fails the build, not the first request.
 RUN python -c "import fastapi, uvicorn, PIL, accelerate, timm, einops; from transformers import AutoProcessor, AutoModelForCausalLM, LlavaForConditionalGeneration, AutoModelForImageClassification, AutoImageProcessor, pipeline; print('tag imports ok')"
-ENV MODEL_CACHE_DIR=/models/tagger
+# USE_HUB_KERNELS=NO: transformers 5.x (via its `kernels` dependency) otherwise swaps
+# LLaVA's RMSNorm/SiLU/RoPE for Triton kernels DOWNLOADED from the HF Hub at load time
+# (kernels-community/liger-kernels, aiter-rope, activation) and compiles them on the
+# first request - which needs a C compiler this image does not have: "RuntimeError:
+# Failed to find C compiler" -> HTTP 500 on every /tag (measured 2026-12-01 on ROCm;
+# the NVIDIA image ships Triton and no compiler too). The plain PyTorch layers are used
+# instead, and no code is fetched from the Hub at run time.
+ENV MODEL_CACHE_DIR=/models/tagger \
+    USE_HUB_KERNELS=NO
 EXPOSE 8000
 CMD ["python", "image_tagger_api_lg.py"]
 

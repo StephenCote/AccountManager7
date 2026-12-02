@@ -1,0 +1,25 @@
+# Opt-in AMD GPU layer for the `tag` sidecar in docker-compose.test.yml, for an AMD
+# Strix Halo (Radeon 8060S, gfx1151) Windows host running Docker Desktop on WSL2 -
+# the Beelink GTR9 dev box. The NVIDIA equivalent is docker-compose.pysvc-gpu.yml.
+#
+# am7-docker-up.bat layers this file when AM7_PYSVC_GPU=rocm (shell or src\.env), or
+# auto-selects it when that variable is unset and the GPU is PCI 1002:1586. It also
+# sets AM7_TAG_BASE=torch-rocm so tag is BUILT from the torch-rocm stage of
+# docker/pysvc/Dockerfile (AMD gfx1151 wheels + librocdxg v1.2.2).
+#
+# WSL2 has no /dev/kfd or /dev/dri; ROCm reaches the GPU through the DirectX kernel
+# bridge instead: /dev/dxg plus libdxcore.so from the WSL VM's /usr/lib/wsl/lib (on
+# LD_LIBRARY_PATH in the image). Both are present in Docker Desktop's VM - measured
+# 2026-12-01, `docker run --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl` - so no
+# Docker Engine-in-a-distro setup is needed. The host needs only the Adrenalin driver.
+#
+# Only tag: embed/tts/wordscore keep the CPU torch layer on this box (tts needs a
+# torchcodec matching torch, which AMD's wheel index does not serve).
+#
+# Verify: docker exec am7test-tag-1 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+services:
+  tag:
+    devices:
+      - /dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro

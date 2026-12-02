@@ -85,6 +85,9 @@ x-pysvc-build: &pysvc-build
     # cu130 = CUDA 13 wheels incl. aarch64 (the DGX Spark). CPU-only dev box:
     # AM7_TORCH_INDEX=https://download.pytorch.org/whl/cpu
     TORCH_INDEX: ${AM7_TORCH_INDEX:-https://download.pytorch.org/whl/cu130}
+    # tag's torch stage: `torch` (the TORCH_INDEX layer above) or `torch-rocm` (AMD
+    # gfx1151 over WSL2 DXG; set by am7-docker-up.bat with docker-compose.pysvc-rocm.yml).
+    TAG_BASE: ${AM7_TAG_BASE:-torch}
 x-pysvc-health: &pysvc-health
   interval: 30s
   timeout: 10s

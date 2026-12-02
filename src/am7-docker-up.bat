@@ -32,6 +32,9 @@ REM                                      8003/8001/8004). CPU unless AM7_PYSVC_G
 REM                                      and then also BUILT with CPU torch
 REM                                      (AM7_TORCH_INDEX defaults to .../whl/cpu here;
 REM                                      set it in the shell or src\.env to override).
+REM                                      EXCEPT tag on this box: AM7_PYSVC_GPU=rocm (auto
+REM                                      when the Radeon 8060S is present) runs tag on the
+REM                                      AMD GPU via WSL2 DXG (docker-compose.pysvc-rocm.yml).
 REM    am7-docker-up.bat --app-only      the reverse of --llmproxy-only: start ONLY
 REM                                      the app + its database (am7 + am7-pg), and
 REM                                      STOP any LiteLLM/Langfuse/Ollama sidecars that
@@ -168,8 +171,9 @@ set "LLMPROXY_ONLY="
 set "APP_ONLY="
 set "LIFECYCLE="
 REM  Python sidecars (docker/pysvc/Dockerfile): space-separated service names, which
-REM  are also their profile names. GPU is opt-in here (AM7_PYSVC_GPU=nvidia) - this
-REM  box is an AMD iGPU; am7-docker-up.sh auto-detects it on the DGX Spark.
+REM  are also their profile names. GPU: AM7_PYSVC_GPU=nvidia|rocm|cpu. This box is an
+REM  AMD Strix Halo (Radeon 8060S); rocm (tag only) is auto-selected when it is present
+REM  - see below. am7-docker-up.sh auto-detects nvidia on the DGX Spark.
 set "PYSVC_SERVICES="
 
 REM  A shift loop, not a row of `if "%~1"==...` tests: flags are combinable
@@ -292,10 +296,37 @@ REM  with CPU torch too. The compose default index is cu130 (for the DGX Spark),
 REM  pulled several GB of nvidia-* wheels from pypi.nvidia.com that this box can never
 REM  load; one of them (nvidia-cudnn-cu13, 553 MB) hit pip's read timeout and failed
 REM  the build (2026-11-28). An AM7_TORCH_INDEX set by the caller or src\.env wins.
+REM
+REM  AMD: AM7_PYSVC_GPU=rocm puts `tag` (only) on the Radeon 8060S (gfx1151) through
+REM  WSL2's DXG bridge: tag is BUILT from the torch-rocm stage (AM7_TAG_BASE) and run
+REM  with docker-compose.pysvc-rocm.yml. Unset + tag requested + this box's GPU
+REM  (PCI 1002:1586, Strix Halo) present => rocm is chosen automatically, because on
+REM  CPU tag loads JoyCaption (~8B) in fp32 - ~32 GB, the whole WSL VM - and
+REM  crash-looped the stack on 2026-12-01. AM7_PYSVC_GPU=cpu forces CPU.
+REM  The other sidecars stay on the CPU torch layer either way.
+REM  PYSVC_PAD is always defined: in a .bat, %UNDEFINED: tag=% does not expand to
+REM  empty - it eats the rest of the line, and the `if defined` guard cannot help
+REM  because expansion happens before the line is evaluated ("set was unexpected").
+set "PYSVC_HAS_TAG="
+set "PYSVC_PAD=#%PYSVC_SERVICES% "
+if not "%PYSVC_PAD: tag =%"=="%PYSVC_PAD%" set "PYSVC_HAS_TAG=1"
+set "PYSVC_PAD="
+if defined PYSVC_HAS_TAG if not defined AM7_PYSVC_GPU (
+    for /f "usebackq delims=" %%G in (`powershell -NoProfile -Command "if (Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object InstanceId -match 'VEN_1002.DEV_1586') { 'rocm' }"`) do set "AM7_PYSVC_GPU=%%G"
+)
+if defined AM7_PYSVC_GPU if /i not "%AM7_PYSVC_GPU%"=="nvidia" if /i not "%AM7_PYSVC_GPU%"=="rocm" if /i not "%AM7_PYSVC_GPU%"=="cpu" (
+    echo ERROR: AM7_PYSVC_GPU='%AM7_PYSVC_GPU%' - use nvidia, rocm, cpu ^(or unset^).
+    exit /b 1
+)
 if defined PYSVC_SERVICES if /i "%AM7_PYSVC_GPU%"=="nvidia" set "EXTRA_FILE_ARGS=%EXTRA_FILE_ARGS% -f docker-compose.pysvc-gpu.yml"
+if defined PYSVC_HAS_TAG if /i "%AM7_PYSVC_GPU%"=="rocm" (
+    set "EXTRA_FILE_ARGS=%EXTRA_FILE_ARGS% -f docker-compose.pysvc-rocm.yml"
+    if not defined AM7_TAG_BASE set "AM7_TAG_BASE=torch-rocm"
+)
 if defined PYSVC_SERVICES if /i not "%AM7_PYSVC_GPU%"=="nvidia" if not defined AM7_TORCH_INDEX set "AM7_TORCH_INDEX=https://download.pytorch.org/whl/cpu"
 set "PYSVC_GPU_SHOWN=cpu"
 if /i "%AM7_PYSVC_GPU%"=="nvidia" set "PYSVC_GPU_SHOWN=nvidia"
+if /i "%AM7_PYSVC_GPU%"=="rocm" set "PYSVC_GPU_SHOWN=rocm (tag only; others cpu)"
 set "PYSVC_TORCH_SHOWN=%AM7_TORCH_INDEX%"
 if not defined AM7_TORCH_INDEX set "PYSVC_TORCH_SHOWN=compose default (cu130)"
 if defined PYSVC_SERVICES echo   python sidecars:%PYSVC_SERVICES%  gpu=%PYSVC_GPU_SHOWN%  torch index=%PYSVC_TORCH_SHOWN%

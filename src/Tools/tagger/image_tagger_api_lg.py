@@ -41,8 +41,16 @@ JOYCAPTION_MODEL_ID = "fancyfeast/llama-joycaption-alpha-two-hf-llava"  # Detail
 NSFW_MODEL_ID = "Falconsai/nsfw_image_detection"  # NSFW classifier
 WD_MODEL_ID = "SmilingWolf/wd-vit-tagger-v3"  # WaifuDiffusion tagger for detailed tags
 MODEL_CACHE_DIR = os.environ.get("MODEL_CACHE_DIR", "./model_cache")
+# "cuda" is also ROCm/HIP: an AMD build of torch reports its GPU through torch.cuda
+# (torch.version.hip is set instead of torch.version.cuda), so NVIDIA (DGX Spark) and
+# AMD (gfx1151 over WSL2 DXG, docker-compose.pysvc-rocm.yml) share this path unchanged.
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-TORCH_DTYPE = torch.float16 if DEVICE == "cuda" else torch.float32
+GPU_BACKEND = ("rocm" if getattr(torch.version, "hip", None) else "cuda") if DEVICE == "cuda" else "cpu"
+# CPU: bfloat16, never float32. JoyCaption is ~8B parameters; fp32 is ~32 GB of RAM,
+# which exhausted the whole WSL VM and crash-looped the container (2026-12-01).
+# TAG_CPU_DTYPE=float32 restores the old behaviour on a host with the RAM for it.
+_CPU_DTYPE = torch.float32 if os.environ.get("TAG_CPU_DTYPE", "").lower() == "float32" else torch.bfloat16
+TORCH_DTYPE = torch.float16 if DEVICE == "cuda" else _CPU_DTYPE
 
 # Global model and processor references
 joycaption_model = None
@@ -107,12 +115,15 @@ def load_model():
     """Load the vision-language model and processor."""
     global joycaption_model, joycaption_processor, nsfw_processor, wd_model, wd_processor
     
-    logger.info(f"Loading JoyCaption model {JOYCAPTION_MODEL_ID} on device: {DEVICE}")
+    logger.info(f"Loading JoyCaption model {JOYCAPTION_MODEL_ID} on device: {DEVICE} ({GPU_BACKEND}, {TORCH_DTYPE})")
     logger.info(f"CUDA available: {torch.cuda.is_available()}")
-    
+
     if torch.cuda.is_available():
         logger.info(f"CUDA device: {torch.cuda.get_device_name(0)}")
-        logger.info(f"CUDA version: {torch.version.cuda}")
+        if GPU_BACKEND == "rocm":
+            logger.info(f"HIP version: {torch.version.hip}")
+        else:
+            logger.info(f"CUDA version: {torch.version.cuda}")
     
     # Load JoyCaption (LLaVA-based model)
     from transformers import LlavaForConditionalGeneration
@@ -128,6 +139,7 @@ def load_model():
         cache_dir=MODEL_CACHE_DIR,
         torch_dtype=TORCH_DTYPE,
         device_map="auto" if DEVICE == "cuda" else None,
+        low_cpu_mem_usage=True,
         trust_remote_code=True
     )
     
@@ -331,31 +343,34 @@ def generate_tags(image: Image.Image, max_tags: int = 20) -> tuple[list[str], li
     captions = []
     
     for prompt in prompts:
-        # Format conversation for LLaVA
+        # JoyCaption's documented usage: the user content is a plain STRING and the
+        # model's own chat template inserts the image token. The older list-of-parts
+        # form ([{"type": "image"}, {"type": "text", ...}]) fails on current
+        # transformers inside JoyCaption's template with "'list object' has no
+        # attribute 'replace'" (HTTP 500 on every /tag; measured 2026-12-01).
         conversation = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image"},
-                    {"type": "text", "text": prompt}
-                ]
-            }
+            {"role": "system", "content": "You are a helpful image captioner."},
+            {"role": "user", "content": prompt},
         ]
-        
+
         # Apply chat template
         text = joycaption_processor.apply_chat_template(
             conversation,
+            tokenize=False,
             add_generation_prompt=True
         )
-        
+
         inputs = joycaption_processor(
-            text=text,
-            images=image,
+            text=[text],
+            images=[image],
             return_tensors="pt"
         )
-        
-        # Move inputs to the correct device
-        inputs = {k: v.to(joycaption_model.device) if isinstance(v, torch.Tensor) else v 
+
+        # Move inputs to the model's device; floating tensors (pixel_values) also to
+        # its dtype - fp16 on GPU, bf16 on CPU - or the vision tower rejects them.
+        inputs = {k: (v.to(device=joycaption_model.device, dtype=joycaption_model.dtype)
+                      if v.is_floating_point() else v.to(joycaption_model.device))
+                  if isinstance(v, torch.Tensor) else v
                   for k, v in inputs.items()}
         
         with torch.no_grad():
