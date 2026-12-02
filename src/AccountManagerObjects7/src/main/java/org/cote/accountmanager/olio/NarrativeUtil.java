@@ -219,7 +219,8 @@ public class NarrativeUtil {
 			desc.add("Age: " + age);
 			desc.add("Gender: " + gender);
 			desc.add("Eyes: " + targ.get("eyeColor.name"));
-			desc.add("Hair: " + targ.get(OlioFieldNames.FIELD_HAIR_STYLE) + " " + targ.get("hairColor.name"));
+			String tStyle = targ.get(OlioFieldNames.FIELD_HAIR_STYLE);
+			desc.add("Hair: " + tStyle + (isBald(tStyle) ? "" : " " + targ.get("hairColor.name")));
 			List<BaseRecord> wearl = ApparelUtil.getWearing(targ);
 			WearLevelEnumType wet = WearLevelEnumType.UNKNOWN;
 			if(wearl.size() == 0) {
@@ -1107,7 +1108,8 @@ public class NarrativeUtil {
 		String hairStyle = pp.getRecord().get(OlioFieldNames.FIELD_HAIR_STYLE);
 		String eyeColor =  getColor(pp.getRecord(), OlioFieldNames.FIELD_EYE_COLOR);
 
-		buff.append(" with ((" + hairStyle + ") (" + hairColor + " hair)) and (" + eyeColor + " eyes).");
+		if(isBald(hairStyle)) buff.append(" with ((" + hairStyle + ")) and (" + eyeColor + " eyes).");
+		else buff.append(" with ((" + hairStyle + ") (" + hairColor + " hair)) and (" + eyeColor + " eyes).");
 		buff.append(" " + cpro + " is (((" + describeOutfit(pp, false) + "))).");
 
 		return buff.toString();
@@ -1147,7 +1149,7 @@ public class NarrativeUtil {
 			buff.append(" " + getDarkTetradDescription(pp));
 		}
 		
-		buff.append(" " + cpro + " has " + eyeColor + " eyes and " + hairColor + " " + hairStyle + " hair.");
+		buff.append(" " + cpro + " has " + eyeColor + " eyes and " + (isBald(hairStyle) ? "" : hairColor + " ") + hairStyle + " hair.");
 		// buff.append(" " + cpro + " is a '" + pp.getMbti().getName() + "' and is " + pp.getMbti().getDescription() + ".");
 		if(includeApparel) {
 			buff.append(" " + cpro + " is " + describeOutfit(pp, includeOuterArms) + ".");
@@ -1257,8 +1259,8 @@ public class NarrativeUtil {
 
 		int age = pp.getAge();
 
-		String hairColor = trimToNull(getColor(pp.getRecord(), OlioFieldNames.FIELD_HAIR_COLOR));
 		String hairStyle = trimToNull(pp.getRecord().get(OlioFieldNames.FIELD_HAIR_STYLE));
+		String hairColor = hairColorFor(pp.getRecord(), hairStyle);
 		String eyeColor =  trimToNull(getColor(pp.getRecord(), OlioFieldNames.FIELD_EYE_COLOR));
 
 		String gender = pp.getGender();
@@ -1290,6 +1292,17 @@ public class NarrativeUtil {
 		else if(hairPart != null) buff.append(" with " + hairPart);
 		buff.append(".");
 		return buff.toString();
+	}
+
+	/// True when the hairstyle is exactly "bald" (case-insensitive, trimmed). A bald character has no hair
+	/// to colour, so every description omits the hair colour for it. "shaved" / "balding" are left alone.
+	public static boolean isBald(String hairStyle) {
+		return hairStyle != null && hairStyle.trim().equalsIgnoreCase("bald");
+	}
+
+	/// The trimmed hair colour, or null when it is unset or the character is bald (see isBald).
+	static String hairColorFor(BaseRecord person, String hairStyle) {
+		return isBald(hairStyle) ? null : trimToNull(getColor(person, OlioFieldNames.FIELD_HAIR_COLOR));
 	}
 
 	/// Trimmed, or null when there is nothing left - so a blank column reads as ABSENT rather than
@@ -1672,7 +1685,7 @@ public class NarrativeUtil {
 		buff.append(fname + " is a " + age + " year old " + raceDesc + " " + getGenderLabel(gender, age) + ".");
 		buff.append(" " + pro + " is a '" + pp.getMbti().getName() + "' and is " + pp.getMbti().getDescription() + ".");
 		buff.append(" " + getDarkTetradDescription(pp));
-		buff.append(" " + pro + " has " + eyeColor + " eyes and " + hairColor + " " + hairStyle + " hair.");
+		buff.append(" " + pro + " has " + eyeColor + " eyes and " + (isBald(hairStyle) ? "" : hairColor + " ") + hairStyle + " hair.");
 		buff.append(" " + pro + " is");
 		if(stets.size() > 0) {
 			buff.append(" standing on a patch of " + tet.toString().toLowerCase() + " near " + stets.stream().collect(Collectors.joining(",")) + ".");

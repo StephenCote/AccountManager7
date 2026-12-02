@@ -101,4 +101,18 @@ public class TestDescribePhysicalNullFields {
 		assertFalse("No doubled spaces from a stripped colour qualifier: " + d, d.contains("  "));
 		assertTrue(d.contains("with brown eyes and dark brown messy hair."));
 	}
+
+	/// A bald character has no hair to colour: the hair colour is dropped even though it is set
+	/// (requested 2026-12-02). Matched exactly - "shaved" keeps its colour.
+	@Test
+	public void aBaldCharacterOmitsTheHairColour() throws Exception {
+		String d = NarrativeUtil.describePhysical(profileFor("Bald", true));
+		assertNotNull(d);
+		logger.info("describePhysical (bald): " + d);
+		assertFalse("A bald character's hair colour must not be described: " + d, d.contains("dark brown"));
+		assertTrue("The style and eye colour survive: " + d, d.contains("with brown eyes and Bald hair."));
+
+		String s = NarrativeUtil.describePhysical(profileFor("shaved", true));
+		assertTrue("Only 'bald' drops the colour: " + s, s.contains("dark brown shaved hair"));
+	}
 }
