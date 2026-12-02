@@ -249,7 +249,7 @@ function renderPb2SeriesCard(g) {
                 m('span', { class: 'material-symbols-outlined text-gray-400' }, expanded ? 'expand_less' : 'expand_more')
             ])
         ]),
-        expanded ? m('div', { 'data-pb2-series-chapters': g.seriesKey, class: 'flex flex-col gap-2' },
+        expanded ? m('div', { 'data-pb2-series-chapters': g.seriesKey, class: 'flex flex-col gap-2 max-h-96 overflow-y-auto pr-1' },
             chapters.map(function (b) { return renderPb2BookRow(b, true); })) : null
     ]);
 }
@@ -641,7 +641,7 @@ function renderHealthFindings() {
             'No problems found.'
         ]);
     }
-    return m('div', { 'data-pb-health-findings': '1', class: 'grid grid-cols-1 gap-2 mb-2' }, findings.map(function (f, i) {
+    return m('div', { 'data-pb-health-findings': '1', class: 'grid grid-cols-1 gap-2 mb-2 max-h-96 overflow-y-auto pr-1' }, findings.map(function (f, i) {
         return m('div', {
             key: pbFindingKey(f, i),
             'data-pb-health-finding': f.code,

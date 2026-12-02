@@ -12,6 +12,8 @@ import org.apache.logging.log4j.Logger;
 import org.cote.accountmanager.io.IOContext;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.OrganizationContext;
+import org.cote.accountmanager.io.Query;
+import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.sd.SDUtil;
 import org.cote.accountmanager.olio.OlioContextConfiguration;
@@ -916,6 +918,7 @@ public class PbOlioContextUtil {
 		}
 		OlioContextConfiguration paths = new OlioContextConfiguration();
 		auditTier(ioContext, audit, roles.get(worldRolePath), readPerm, olioUser, bctx.getWorld(), bookWorldPath(), "world", octx);
+		auditNestedWorldGroups(ioContext, audit, roles.get(worldRolePath), readPerm, olioUser, worldSlug, orgId);
 
 		/// Universe tier: identical for every book in the organization, so a scan audits it once.
 		if(scan != null && scan.universeAudited) {
@@ -942,6 +945,56 @@ public class PbOlioContextUtil {
 			scan.byWorld.put(scanKey, audit);
 		}
 		return audit;
+	}
+
+	/**
+	 * Find-only audit of the groups {@link OlioContext#scanNestedWorldGroups()} grants and the two-tier
+	 * enumeration does not reach: every DESCENDANT of the world container's child groups (the children
+	 * themselves are already audited by the world tier). This is where write paths create groups after the
+	 * context was opened - {@code Gallery/Characters/{name}} from {@code SDUtil.resolveCharacterImagePath} -
+	 * and where a missing grant makes a just-generated portrait unreadable to the book's own Writer.
+	 * Reported as tier {@code world-nested}; the existing GRANTS_MISSING heal re-opens the context, whose
+	 * {@code initialize()} runs the recursive scan.
+	 */
+	private static void auditNestedWorldGroups(IOContext ioContext, GrantAudit audit, BaseRecord role, BaseRecord readPerm, BaseRecord olioUser, String worldSlug, long orgId) {
+		if(role == null) {
+			return;
+		}
+		String containerPath = bookWorldPath() + "/" + worldSlug;
+		BaseRecord container = ioContext.getPathUtil().findPath(olioUser, ModelNames.MODEL_GROUP, containerPath, GroupEnumType.DATA.toString(), orgId);
+		if(container == null) {
+			return;
+		}
+		for(BaseRecord child : childGroups(ioContext, container, orgId)) {
+			auditDescendants(ioContext, audit, role, readPerm, child, child.get(FieldNames.FIELD_NAME), orgId);
+		}
+	}
+
+	private static void auditDescendants(IOContext ioContext, GrantAudit audit, BaseRecord role, BaseRecord readPerm, BaseRecord dir, String relPath, long orgId) {
+		for(BaseRecord grp : childGroups(ioContext, dir, orgId)) {
+			String path = relPath + "/" + grp.get(FieldNames.FIELD_NAME);
+			if(!hasReadGrant(ioContext, role, readPerm, grp)) {
+				Map<String, Object> gap = new HashMap<>();
+				gap.put("tier", "world-nested");
+				gap.put("role", role.get(FieldNames.FIELD_NAME));
+				gap.put("group", path);
+				gap.put("groupId", grp.get(FieldNames.FIELD_ID));
+				audit.missingGrants.add(gap);
+			}
+			auditDescendants(ioContext, audit, role, readPerm, grp, path, orgId);
+		}
+	}
+
+	private static BaseRecord[] childGroups(IOContext ioContext, BaseRecord dir, long orgId) {
+		Query q = QueryUtil.createQuery(ModelNames.MODEL_GROUP, FieldNames.FIELD_PARENT_ID, dir.get(FieldNames.FIELD_ID), orgId);
+		q.setCache(false);
+		try {
+			return ioContext.getSearch().findRecords(q);
+		}
+		catch(Exception e) {
+			logger.warn("Nested group enumeration failed under " + dir.get(FieldNames.FIELD_NAME) + ": " + e.getMessage());
+			return new BaseRecord[0];
+		}
 	}
 
 	private static void auditTier(IOContext ioContext, GrantAudit audit, BaseRecord role, BaseRecord readPerm, BaseRecord olioUser, BaseRecord cfgWorld, String containerPath, String tier, OrganizationContext octx) {
@@ -1101,6 +1154,17 @@ public class PbOlioContextUtil {
 				logger.warn("resolveOwningBookContext: " + galleryPath + " is not a book-world gallery");
 				return null;
 			}
+			/// A series world shares the Worlds namespace with book worlds, so the gallery path alone cannot
+			/// say which it is - the role tier does. Without this a series chapter's character (whose
+			/// gallery is the SERIES world's) went to getCreateBookContext, which checks the non-existent
+			/// ~/Roles/Olio/Books/{slug} pair, refused a legitimate series Writer, and the reimage fell back
+			/// to the default context: the image was written into the series gallery but never granted
+			/// (SDUtil.grantCharacterImagePath's isolation guard), so its own Writer could not view it.
+			/// Measured 2026-12-02 on harlotseight-vol1-sm-docx.
+			if(isSeriesWorldSlug(user, slug)) {
+				logger.info("resolveOwningBookContext: resolving the owning series context for slug " + slug);
+				return getCreateSeriesContext(user, dataPath, slug);
+			}
 			logger.info("resolveOwningBookContext: resolving the owning book context for slug " + slug);
 			return getCreateBookContext(user, dataPath, slug);
 		}
@@ -1110,6 +1174,29 @@ public class PbOlioContextUtil {
 				+ per.get(FieldNames.FIELD_NAME) + ": " + e.getMessage());
 			return null;
 		}
+	}
+
+	/**
+	 * Find-only: is the world named {@code slug} a SERIES world rather than a standalone book world?
+	 * Decided by the role tier, because both kinds live under {@link #bookWorldPath()}: true when the
+	 * series {@code Writer} role exists and the per-book {@code Writer} role does not. Creates nothing.
+	 */
+	static boolean isSeriesWorldSlug(BaseRecord user, String slug) {
+		IOContext ioContext = IOSystem.getActiveContext();
+		OrganizationContext octx = ioContext.findOrganizationContext(user);
+		if(octx == null || slug == null) {
+			return false;
+		}
+		BaseRecord olioUser = ioContext.getFactory().findUser(OlioContext.OLIO_USER_NAME, octx.getOrganizationId());
+		if(olioUser == null) {
+			return false;
+		}
+		BaseRecord seriesRole = ioContext.getPathUtil().findPath(olioUser, ModelNames.MODEL_ROLE, seriesWriterRolePath(slug), RoleEnumType.USER.toString(), octx.getOrganizationId());
+		if(seriesRole == null) {
+			return false;
+		}
+		BaseRecord bookRole = ioContext.getPathUtil().findPath(olioUser, ModelNames.MODEL_ROLE, writerRolePath(slug), RoleEnumType.USER.toString(), octx.getOrganizationId());
+		return bookRole == null;
 	}
 
 	public static void evictBookContext(BaseRecord user, String bookSlug) {

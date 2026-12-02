@@ -167,11 +167,6 @@
 		<param-value>juggernautXL_ragnarokBy.safetensors</param-value>
 	</context-param>
 	<context-param>
-		<description></description>
-		<param-name>logToConsole</param-name>
-		<param-value>true</param-value>
-	</context-param>
-	<context-param>
 		<description>Poll for Remote Tasks</description>
 		<param-name>task.poll.remote</param-name>
 		<param-value>false</param-value>

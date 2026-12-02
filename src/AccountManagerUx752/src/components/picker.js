@@ -178,7 +178,19 @@ function isWorldGroupPicker(parentModel, fieldName) {
  */
 async function resolveWorldContainer(parentModel, fieldName, parentEntity) {
     if (!isWorldGroupPicker(parentModel, fieldName)) return null;
-    if (!parentEntity) return null;
+    return resolveWorldSiblingGroup(fieldName, parentEntity);
+}
+
+/**
+ * The parent's world-relative sibling group for `fieldName` (…/Worlds/<slug>/<FieldName>), for ANY
+ * parent/field — no WORLD_GROUP_PICKERS gate. A world's groups are named for its own group fields
+ * (worldModel.json: qualities → Qualities, wearables → Wearables, colors → Colors, …), and member
+ * list fields use the same names (Wearable.qualities from qualityExt). Returns null when the parent
+ * is not under a world or that sibling group does not exist, so the caller falls back to the user
+ * path. Find-only (GET /rest/path/find) — never creates a world group.
+ */
+async function resolveWorldSiblingGroup(fieldName, parentEntity) {
+    if (!fieldName || !parentEntity) return null;
     let groupPath = parentEntity.groupPath;
     if (!groupPath) return null;
     // Only applies when the parent actually lives under a world (…/Worlds/<slug>/…). Anywhere else
@@ -193,8 +205,33 @@ async function resolveWorldContainer(parentModel, fieldName, parentEntity) {
         let grp = await page.findObject('auth.group', 'DATA', targetPath);
         if (grp && grp.objectId) return grp.objectId;
     } catch(e) {
-        console.warn('[Picker] resolveWorldContainer failed for', parentModel, fieldName, e);
+        console.warn('[Picker] resolveWorldSiblingGroup failed for', fieldName, e);
     }
+    return null;
+}
+
+/**
+ * Resolve the group a NEW record created from a parent's foreign list should be created in.
+ *
+ * Used by the foreign-list "Create new" action (views/object.js renderMemberListField): creating a
+ * wearable from an apparel that lives in a book world must land in that world's Wearables group, not
+ * the acting user's ~/Wearables — the same container rule the picker's landing uses (KI-35), applied to
+ * creation. Unlike the picker landing this is NOT limited to WORLD_GROUP_PICKERS: any parent under a
+ * world uses its sibling group (a Quality created from a world Wearable lands in <world>/Qualities —
+ * reported 2026-12-02, it was going to ~/Qualities). For a non-world parent, or a field with no such
+ * world group, it falls back to the type's default user path (~/Qualities etc.), which is where
+ * /new/:type would have put it.
+ *
+ * Only called from an explicit user "Create new" click, never a read path: the user-path fallback uses
+ * makePath (find-or-create) exactly as the picker's own user-container resolution does.
+ *
+ * Returns { objectId, source: 'world' | 'user' } or null when nothing resolves.
+ */
+async function resolveParentContainer(parentModel, fieldName, parentEntity, type) {
+    let worldId = await resolveWorldSiblingGroup(fieldName, parentEntity);
+    if (worldId) return { objectId: worldId, source: 'world' };
+    let userId = await resolveUserContainer(type);
+    if (userId) return { objectId: userId, source: 'user' };
     return null;
 }
 
@@ -449,5 +486,8 @@ ObjectPicker.PickerView = {
     }
 };
 
-export { ObjectPicker, isWorldGroupPicker, resolveWorldContainer, WORLD_GROUP_PICKERS };
+// Reached from views/object.js via page.components.picker (no direct import there — main.js wires it).
+ObjectPicker.resolveParentContainer = resolveParentContainer;
+
+export { ObjectPicker, isWorldGroupPicker, resolveWorldContainer, resolveParentContainer, WORLD_GROUP_PICKERS };
 export default ObjectPicker;

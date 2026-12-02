@@ -4531,7 +4531,10 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
                     pickerType: "data.data",
                     pickerProperty: {
                         selected: "{object}",
-                        entity: "pattern"
+                        entity: "pattern",
+                        // data.data has no type → library mapping (am7model.system.library), so the
+                        // shared library button needs the path explicitly, as color does above.
+                        path: "/Library/Patterns"
                     }
                 }
             },

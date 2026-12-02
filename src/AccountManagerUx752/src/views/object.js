@@ -306,13 +306,17 @@ function newObjectPage() {
             if (v != null) {
                 page.toast('success', 'Saved!');
                 let wasNew = objectNew;
+                let savedName = entity ? entity.name : null; // create returns identity fields only
                 if (inst) inst.resetChanges();
                 pinst = {};
                 am7client.clearCache(entity[am7model.jsonModelKey], false);
                 if (!bpatch) entity = v;
                 if (entity) page.clearContextObject(entity.objectId);
                 objectNew = false;
-                if (wasNew) {
+                let pm = wasNew ? takePendingMember(entity) : null;
+                if (pm) {
+                    attachPendingMember(pm, entity, savedName);
+                } else if (wasNew) {
                     m.route.set('/view/' + entity[am7model.jsonModelKey] + '/' + entity.objectId, { key: entity.objectId });
                 } else m.redraw();
             } else {
@@ -329,7 +333,39 @@ function newObjectPage() {
         });
     }
 
+    /**
+     * Foreign-list "Create new" (renderMemberListField) leaves page.context().pendingMember behind when it
+     * routes to /new/:type/:groupObjectId. It belongs to exactly that create page: same member type, same
+     * container. Returns and clears it when the record just created matches; anything else clears nothing.
+     */
+    function takePendingMember(created) {
+        let ctx = page.context();
+        let pm = ctx.pendingMember;
+        if (!pm || !created || !created.objectId) return null;
+        if (pm.memberType !== created[am7model.jsonModelKey] || pm.containerId !== objectId) return null;
+        delete ctx.pendingMember;
+        return pm;
+    }
+
+    /** Attach the just-created record to the parent's participation field, then return to the parent. */
+    function attachPendingMember(pm, created, savedName) {
+        let label = savedName || created.name || pm.memberType;
+        am7client.member(pm.parentType, pm.parentObjectId, pm.field, pm.memberType, created.objectId, true, function (v) {
+            // Same invalidation the picker add does: container + member type, plus the cached parent
+            // record, so the parent's list re-queries and shows the new member.
+            am7client.clearCache(pm.parentType, true);
+            am7client.clearCache(pm.memberType, true);
+            page.clearContextObject(pm.parentObjectId);
+            if (v) page.toast('success', 'Added ' + label + ' to ' + (pm.fieldLabel || pm.field));
+            else page.toast('error', 'Created ' + label + ' but could not add it to ' + (pm.fieldLabel || pm.field));
+            let ctx = page.context();
+            if (ctx.listReturnUrl === pm.returnUrl) delete ctx.listReturnUrl;
+            m.route.set(pm.returnUrl, null, { replace: true });
+        });
+    }
+
     function doCancel() {
+        delete page.context().pendingMember;
         let returnUrl = page.context().listReturnUrl;
         if (returnUrl) {
             delete page.context().listReturnUrl;
@@ -758,6 +794,47 @@ function newObjectPage() {
                     });
                 }
             }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, commands.new.icon || "add")));
+
+            // Create a NEW member record in the parent-relative group and attach it on save. The picker
+            // "+" above only adds EXISTING records; this is the create path. The container comes from
+            // resolveParentContainer — the parent's book-world sibling group for Store.apparel /
+            // Apparel.wearables (same rule as the picker landing, KI-35), else the type's ~/ default.
+            // Requires a saved parent (member() needs its objectId), a foreign list field (attached
+            // with member(), like the picker "+") and a group-contained target type
+            // (/new/:type/:groupObjectId). createFn mirrors the picker add exactly: it is null for a
+            // foreign list with no participantModel (Apparel.wearables), which the member route maps
+            // to the default participation (AuthorizationService.enableMember "null" → null).
+            let createType = resolvedParticipantType;
+            let createFn = participationFieldName(mlEntity[am7model.jsonModelKey], name);
+            if (field.foreign && mlEntity.objectId && createType && createType !== '$flex'
+                && am7model.getModel(createType) && am7model.hasField(createType, 'groupId')
+                && page.components.picker && page.components.picker.resolveParentContainer) {
+                toolbarItems.push(m("button", {
+                    class: "p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300",
+                    title: "Create new " + createType + " here",
+                    "data-testid": "ml-create-new-" + name,
+                    onclick: async function() {
+                        let cont = await page.components.picker.resolveParentContainer(
+                            mlEntity[am7model.jsonModelKey], name, mlEntity, createType);
+                        if (!cont || !cont.objectId) {
+                            page.toast('warn', 'Could not resolve a group to create the ' + createType + ' in');
+                            return;
+                        }
+                        let returnUrl = m.route.get();
+                        page.context().pendingMember = {
+                            parentType: mlEntity[am7model.jsonModelKey],
+                            parentObjectId: mlEntity.objectId,
+                            field: createFn,
+                            fieldLabel: name,
+                            memberType: createType,
+                            containerId: cont.objectId,
+                            returnUrl: returnUrl
+                        };
+                        page.context().listReturnUrl = returnUrl;
+                        m.route.set('/new/' + createType + '/' + cont.objectId);
+                    }
+                }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "note_add")));
+            }
         }
 
         if (commands.view) {
@@ -1341,6 +1418,12 @@ function newObjectPage() {
             objectId = vnode.attrs.objectId || m.route.param('objectId');
             objectNew = vnode.attrs.new || (m.route.get() && m.route.get().match(/^\/p?new/gi));
             parentNew = vnode.attrs.parentNew || (m.route.get() && m.route.get().match(/^\/pnew/gi));
+            // A foreign-list "Create new" attach is only valid on the /new page it routed to; opening any
+            // other object page drops it so a later, unrelated create can never be attached to the parent.
+            let pmc = page.context().pendingMember;
+            if (pmc && !freeFormMode && !(objectNew && objectType === pmc.memberType && objectId === pmc.containerId)) {
+                delete page.context().pendingMember;
+            }
             loadEntity();
             if (!freeFormMode && !objectNew && objectType) page.checkFavorites(objectType);
         },
