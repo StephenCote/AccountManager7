@@ -1108,7 +1108,9 @@ public class NarrativeUtil {
 		String hairStyle = pp.getRecord().get(OlioFieldNames.FIELD_HAIR_STYLE);
 		String eyeColor =  getColor(pp.getRecord(), OlioFieldNames.FIELD_EYE_COLOR);
 
-		if(isBald(hairStyle)) buff.append(" with ((" + hairStyle + ")) and (" + eyeColor + " eyes).");
+		/// "((bald))" alone did not read as hairless to the diffusion model; say it explicitly. A comma, not
+		/// a nested "(no hair)", so the phrase keeps one emphasis level.
+		if(isBald(hairStyle)) buff.append(" with ((bald, no hair)) and (" + eyeColor + " eyes).");
 		else buff.append(" with ((" + hairStyle + ") (" + hairColor + " hair)) and (" + eyeColor + " eyes).");
 		buff.append(" " + cpro + " is (((" + describeOutfit(pp, false) + "))).");
 

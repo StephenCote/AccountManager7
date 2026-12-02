@@ -115,4 +115,14 @@ public class TestDescribePhysicalNullFields {
 		String s = NarrativeUtil.describePhysical(profileFor("shaved", true));
 		assertTrue("Only 'bald' drops the colour: " + s, s.contains("dark brown shaved hair"));
 	}
+
+	/// The SD prompt: "((bald))" alone did not read as hairless (seen 2026-12-02), so it says so.
+	@Test
+	public void aBaldCharacterSdPromptSaysNoHair() throws Exception {
+		String p = NarrativeUtil.getSDMinPrompt(profileFor("bald", true));
+		assertNotNull(p);
+		logger.info("getSDMinPrompt (bald): " + p);
+		assertTrue("bald prompt says no hair: " + p, p.contains("with ((bald, no hair)) and (brown"));
+		assertFalse("no hair colour for a bald character: " + p, p.contains("dark brown"));
+	}
 }
