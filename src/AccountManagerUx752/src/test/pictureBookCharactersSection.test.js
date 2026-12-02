@@ -41,7 +41,7 @@ function entityFor(oid) {
     };
 }
 
-let origFetch, pbc, root, calls, ctx, affectedBody;
+let origFetch, pbc, root, calls, ctx, affectedBody, scenesBody;
 
 function makeCtx(item) {
     let c = { kind: 'pb', bookObjectId: BOOK, section: 'characters', item: item || null, tab: null, guided: false };
@@ -70,6 +70,11 @@ beforeEach(async () => {
     origFetch = global.fetch;
     calls = [];
     affectedBody = { boundNodes: 0, drifted: false, driftedHandles: [], affectedSceneIndexes: [], staleSceneIndexes: [] };
+    // GET /{book}/scenes (book meta): this chapter's scenes name Alice and Cara, never Bob.
+    scenesBody = [
+        { objectId: 'n1', index: 0, title: 'One', characters: ['c1'] },
+        { objectId: 'n2', index: 1, title: 'Two', characters: ['c3', 'c1'] }
+    ];
     global.fetch = vi.fn(async (u, init) => {
         let url = String(u);
         calls.push(((init && init.method) || 'GET') + ' ' + url.replace(/^.*\/rest\//, '/rest/'));
@@ -80,6 +85,10 @@ beforeEach(async () => {
             { objectId: 'sc3', sceneIndex: 3 }, { objectId: 'sc5', sceneIndex: 5 }
         ]);
         if (/\/book-1\/style$/.test(url)) return jsonResponse(200, { description: 'ink' });
+        if (/\/book-1\/scenes$/.test(url)) {
+            if (scenesBody instanceof Error) throw scenesBody;
+            return jsonResponse(200, scenesBody);
+        }
         return jsonResponse(404, { error: 'unmocked ' + url });
     });
     pbc = await import('../workflows/pictureBookCharacters.js');
@@ -313,6 +322,131 @@ describe('toolbar', () => {
         merge.attrs.onclick();
         expect(pbc.__pbCharStateForTest().mergeMode).toBe(true);
         expect(tb.refresh.testid).toBe('pbchar-ws-refresh');
+    });
+
+    it('in merge mode the Merge (complete) button sits in the toolbar beside Cancel merge, not above the list', async () => {
+        await enter('c1');
+        pbc.charactersSection.toolbar(ctx).actions[0].attrs.onclick();
+        m.redraw.sync();
+        let tb = pbc.charactersSection.toolbar(ctx);
+        expect(tb.actions.map(a => a.attrs['data-testid'])).toEqual(['pbchar-merge-confirm', 'pbchar-merge-toggle']);
+        expect(tb.actions[1].children[1].children).toBe('Cancel merge');
+        // Nothing ticked yet: the merge is offered but cannot run.
+        expect(tb.actions[0].attrs.disabled).toBe(true);
+        // The list column keeps the instruction line only — no second Merge / Cancel pair.
+        expect(root.textContent).toMatch(/Tick the duplicates to fold into the selected character\./);
+        let listButtons = Array.from(root.querySelectorAll('button')).map(b => b.textContent.trim());
+        expect(listButtons.filter(t => /^Merge \d|^Cancel$/.test(t))).toEqual([]);
+
+        let box = q('[data-char-item="c2"] input[type=checkbox]');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        m.redraw.sync();
+        tb = pbc.charactersSection.toolbar(ctx);
+        expect(tb.actions[0].attrs.disabled).toBe(false);
+        expect(tb.actions[0].children[1].children).toBe('Merge 1 →');
+
+        // The toolbar button runs the real merge path: confirmation names the characters.
+        let confirm = vi.spyOn(Dialog, 'confirm').mockResolvedValue(false);
+        await tb.actions[0].attrs.onclick();
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(confirm.mock.calls[0][0].message).toMatch(/^Merge Bob into "Alice"\?/);
+    });
+});
+
+describe('"This chapter only" — optional filter on a series chapter', () => {
+    function listedIds() { return Array.from(root.querySelectorAll('[data-char-item]')).map(e => e.getAttribute('data-char-item')); }
+    function chapterBtn() { return pbc.charactersSection.toolbar(ctx).actions.find(a => a.attrs['data-testid'] === 'pbchar-chapter-only'); }
+    async function enterChapter(item) {
+        await enter(item);
+        ctx.chapterBook = true;   // what pictureBookEdit's withChapterHint passes for a series chapter
+        m.redraw.sync();
+    }
+    async function toggle() { chapterBtn().attrs.onclick(); await settle(); }
+
+    it('is not offered on a standalone book', async () => {
+        await enter('c1');
+        expect(chapterBtn()).toBeUndefined();
+        expect(calls.filter(c => /\/scenes$/.test(c))).toEqual([]);
+    });
+
+    it('is off by default: the whole series cast is listed and no scene read happens', async () => {
+        await enterChapter('c1');
+        let b = chapterBtn();
+        expect(b.attrs['aria-pressed']).toBe('false');
+        expect(listedIds()).toEqual(['c1', 'c2', 'c3']);
+        expect(calls.filter(c => /\/scenes$/.test(c))).toEqual([]);
+    });
+
+    it('on: lists only the characters this chapter\'s scenes name, says what it hides; off again restores the series cast', async () => {
+        await enterChapter('c1');
+        await toggle();
+        expect(calls.filter(c => /\/scenes$/.test(c))).toEqual(['GET /rest/olio/picture-book/book-1/scenes']);
+        expect(chapterBtn().attrs['aria-pressed']).toBe('true');
+        expect(listedIds()).toEqual(['c1', 'c3']);
+        let note = q('[data-testid="pbchar-chapter-note"]');
+        expect(note.getAttribute('data-state')).toBe('active');
+        expect(note.textContent).toBe('Showing the 2 characters in this chapter\'s scenes; 1 other series character is hidden.');
+        let count = pbc.charactersSection.toolbar(ctx).meta[0];
+        expect(count.attrs['data-count']).toBe('3');
+        expect(count.attrs['data-shown']).toBe('2');
+
+        await toggle();
+        expect(listedIds()).toEqual(['c1', 'c2', 'c3']);
+        expect(q('[data-testid="pbchar-chapter-note"]')).toBeNull();
+    });
+
+    it('keeps the selected character listed even when no scene of this chapter names it', async () => {
+        await enterChapter('c2');
+        await toggle();
+        expect(listedIds()).toEqual(['c1', 'c2', 'c3']);   // Bob stays: he is the open detail
+        q('[data-char-item="c1"]').click();
+        await settle();
+        ctx.item = 'c1';
+        pbc.charactersSection.select(ctx);
+        await settle();
+        expect(listedIds()).toEqual(['c1', 'c3']);
+    });
+
+    it('merge still reaches the whole series cast: turn the filter off and every other character has a box', async () => {
+        await enterChapter('c1');
+        await toggle();
+        pbc.charactersSection.toolbar(ctx).actions.find(a => a.attrs['data-testid'] === 'pbchar-merge-toggle').attrs.onclick();
+        m.redraw.sync();
+        expect(Array.from(root.querySelectorAll('[data-char-item] input[type=checkbox]')).length).toBe(1);   // Cara only
+        await toggle();
+        let boxes = Array.from(root.querySelectorAll('[data-char-item] input[type=checkbox]'))
+            .map(i => i.closest('[data-char-item]').getAttribute('data-char-item'));
+        expect(boxes).toEqual(['c2', 'c3']);
+        expect(pbc.__pbCharStateForTest().mergeMode).toBe(true);
+    });
+
+    it('a failed scene read shows every character and says why', async () => {
+        scenesBody = new Error('network down');
+        await enterChapter('c1');
+        await toggle();
+        expect(listedIds()).toEqual(['c1', 'c2', 'c3']);
+        let note = q('[data-testid="pbchar-chapter-note"]');
+        expect(note.getAttribute('data-state')).toBe('error');
+        expect(note.textContent).toMatch(/network down/);
+    });
+
+    it('scenes that name nobody: says so instead of showing an unexplained empty list', async () => {
+        scenesBody = [{ objectId: 'n1', index: 0, characters: [] }];
+        await enterChapter('c1');
+        await toggle();
+        expect(listedIds()).toEqual(['c1']);   // only the selected character
+        expect(q('[data-testid="pbchar-chapter-note"]').getAttribute('data-state')).toBe('empty');
+    });
+
+    it('a Refresh re-reads the chapter\'s scenes along with the list (a merge or delete rewrites their character ids)', async () => {
+        await enterChapter('c1');
+        await toggle();
+        scenesBody = [{ objectId: 'n1', index: 0, characters: ['c1', 'c2'] }];
+        await pbc.charactersSection.toolbar(ctx).refresh.onclick();
+        await settle();
+        expect(calls.filter(c => /\/scenes$/.test(c)).length).toBe(2);
+        expect(listedIds()).toEqual(['c1', 'c2']);
     });
 });
 

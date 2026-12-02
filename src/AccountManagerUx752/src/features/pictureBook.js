@@ -2712,6 +2712,7 @@ export function __setPbHealthStateForTest(patch) {
     if ('pb2Covers' in patch) pb2Covers = patch.pb2Covers || null;
     if ('pb2BookName' in patch) pb2BookName = patch.pb2BookName;
     if ('pb2SeriesName' in patch) pb2SeriesName = patch.pb2SeriesName || null;
+    if ('pb2Chapters' in patch) pb2Chapters = Array.isArray(patch.pb2Chapters) ? patch.pb2Chapters : [];
     if ('pb2CurrentPage' in patch) pb2CurrentPage = patch.pb2CurrentPage | 0;
 }
 export { renderPb2Cover as __renderPb2CoverForTest, renderPb2CurrentPage as __renderPb2CurrentPageForTest };

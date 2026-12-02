@@ -4,7 +4,7 @@ import { am7model } from '../core/model.js';
 import { page } from '../core/pageClient.js';
 import { Dialog } from '../components/dialogCore.js';
 import { renderRange } from '../components/formFieldRenderers.js';
-import { listCharacters, tagApparelSceneIndex, mergeCharacters, deleteCharacter, resolveImageUrl, pollJob } from './sceneExtractor.js';
+import { listCharacters, tagApparelSceneIndex, mergeCharacters, deleteCharacter, resolveImageUrl, pollJob, loadPictureBook } from './sceneExtractor.js';
 import {
     getAffectedBy, bookPages, renderScene, unpinNode, isPinnedRefusal,
     getStyle, normalizeStyle, styleHasDescription, renderGate, isStyleRequiredRefusal, isChapBookType,
@@ -98,6 +98,13 @@ let savingStats = false;
 // §4.7: the book's /pages rows, read once per workspace section init (only when an affected panel has scenes
 // to link), to map the affected-by sceneIndexes onto scene objectIds — affected-by carries indexes only.
 let scenePages = null;        // { forBook, loading, data, error }
+// "This chapter only" (Edit > Characters on a series chapter). A chapter book's list is the WHOLE series cast — the
+// series shares one world population — so this optional filter narrows it to the characters this chapter's scenes
+// name. Off by default and never forced on, so every series character stays reachable for a merge.
+// chapterCast.ids is the set of charPerson objectIds from GET /{book}/scenes (scenes[].characters).
+let chapterBook = false;      // the host says this book is a series chapter (pictureBookEdit sets ctx.chapterBook)
+let chapterOnly = false;
+let chapterCast = null;       // { forBook, loading, ids: {objectId:true}|null, error }
 // Rail status per book: { loaded, count } of characters carrying a warning badge. Survives resetState.
 const statusCache = {};
 const DIRTY_KEY = 'pb-character';
@@ -134,7 +141,71 @@ function resetState() {
     statDrafts = {};
     savingStats = false;
     scenePages = null;
+    chapterBook = false;
+    chapterOnly = false;
+    chapterCast = null;
     unregisterDirty(DIRTY_KEY);
+}
+
+/** Pure: the charPerson objectIds named by a scene list's `characters` arrays, as a lookup. */
+function castIdsFromScenes(scenes) {
+    let ids = {};
+    (Array.isArray(scenes) ? scenes : []).forEach(function (s) {
+        (s && Array.isArray(s.characters) ? s.characters : []).forEach(function (c) {
+            let id = typeof c === 'string' ? c : (c && c.objectId);
+            if (id) ids[id] = true;
+        });
+    });
+    return ids;
+}
+
+/**
+ * Read this book's scenes and collect the characters they name. Re-read on force (after a merge / delete / refresh).
+ *
+ * Source of truth (checked 2026-12-02): the book meta's scenes[].characters. Every writer keeps it current — extraction
+ * writes it, mergeCharacters / deleteCharacter rewrite it (PictureBookUtil.repointMetaCharacters) alongside the
+ * olio.pb.scene.characters participations, and the V3 scene rows are only ever built FROM it (PbPipelineUtil dual-write,
+ * PbHealthUtil SCENE_ROW_MISSING, PbMigrationUtil). A future editor that changes a scene's cast on the V3 row alone must
+ * also rewrite the meta, or this filter (and the PB1 reader, and merge's repoint) goes stale.
+ */
+async function loadChapterCast(force) {
+    if (!bookObjectId) return;
+    if (!force && chapterCast && chapterCast.forBook === bookObjectId && (chapterCast.loading || chapterCast.ids)) return;
+    let book = bookObjectId;
+    chapterCast = { forBook: book, loading: true, ids: chapterCast && chapterCast.forBook === book ? chapterCast.ids : null, error: null };
+    m.redraw();
+    try {
+        let scenes = await loadPictureBook(book);
+        if (!chapterCast || chapterCast.forBook !== book) return;
+        chapterCast.ids = castIdsFromScenes(scenes);
+    } catch (e) {
+        if (!chapterCast || chapterCast.forBook !== book) return;
+        chapterCast.error = (e && e.message) || 'Could not read this chapter\'s scenes';
+    }
+    chapterCast.loading = false;
+    m.redraw();
+}
+
+function toggleChapterOnly() {
+    chapterOnly = !chapterOnly;
+    if (chapterOnly) loadChapterCast(false);
+    m.redraw();
+}
+
+/** True while the chapter filter is actually narrowing the list (on, and the cast has been read). */
+function chapterFilterActive() {
+    return chapterBook && chapterOnly && !!(chapterCast && chapterCast.forBook === bookObjectId && chapterCast.ids);
+}
+
+/**
+ * The rows the list shows. With the chapter filter on: the characters this chapter's scenes name, plus the selected
+ * character when it is not one of them (it is the open detail and, in merge mode, the keeper — hiding it would leave
+ * the detail pane pointing at a row that is not in the list).
+ */
+function visibleCharacters() {
+    if (!chapterFilterActive()) return characters;
+    let ids = chapterCast.ids;
+    return characters.filter(function (c) { return ids[c.objectId] || c.objectId === selectedObjectId; });
 }
 
 // ── Statistic drafts (D4) ───────────────────────────────────────────────
@@ -882,6 +953,8 @@ async function refreshList() {
         listError = (e && e.message) || String(e);
         page.toast('error', 'Could not load characters: ' + listError);
     }
+    // A merge or delete rewrites the scenes' character ids server-side, so the chapter cast is re-read with the list.
+    if (chapterOnly) await loadChapterCast(true);
     m.redraw();
 }
 
@@ -1426,7 +1499,8 @@ function renderMergeToolbar() {
             selectedObjectId
                 ? 'Tick the duplicates to fold into the selected character.'
                 : 'Select the character to KEEP first, then tick its duplicates.'),
-        m('div', { class: 'flex gap-2' }, [
+        // In Edit > Characters the section toolbar carries the Merge / Cancel merge pair, beside the toggle.
+        workspace ? null : m('div', { class: 'flex gap-2' }, [
             m('button', {
                 class: 'btn btn-sm btn-primary',
                 disabled: merging || !selectedObjectId || !selectedCount,
@@ -1437,14 +1511,39 @@ function renderMergeToolbar() {
     ]);
 }
 
+/** One line above the list while the chapter filter is on: what it is hiding, or why it is not filtering. */
+function renderChapterFilterNote() {
+    if (!chapterBook || !chapterOnly || !characters.length) return null;
+    let cls = 'text-xs pb-2 mb-1 border-b border-gray-200 dark:border-gray-700 ';
+    let attrs = function (state) { return { 'data-testid': 'pbchar-chapter-note', 'data-state': state }; };
+    if (chapterCast && chapterCast.loading && !chapterCast.ids) {
+        return m('div', Object.assign(attrs('loading'), { class: cls + 'text-gray-500' }), 'Reading this chapter\'s scenes…');
+    }
+    if (chapterCast && chapterCast.error) {
+        return m('div', Object.assign(attrs('error'), { class: cls + 'text-red-600' }),
+            'Could not read this chapter\'s scenes (' + chapterCast.error + ') — showing every series character.');
+    }
+    if (!chapterFilterActive()) return null;
+    let shown = visibleCharacters().length;
+    let hidden = characters.length - shown;
+    if (!Object.keys(chapterCast.ids).length) {
+        return m('div', Object.assign(attrs('empty'), { class: cls + 'text-amber-700 dark:text-amber-300' }),
+            'No scene in this chapter lists its characters. Turn off "This chapter only" to see the series cast.');
+    }
+    return m('div', Object.assign(attrs('active'), { class: cls + 'text-gray-500' }),
+        'Showing the ' + shown + ' character' + (shown === 1 ? '' : 's') + ' in this chapter\'s scenes; '
+        + hidden + ' other series character' + (hidden === 1 ? ' is' : 's are') + ' hidden.');
+}
+
 function renderContent() {
     if (loading) return m('div', { class: 'p-4 text-sm text-gray-500' }, 'Loading characters…');
     return m('div', { class: 'flex gap-4', style: 'min-height: 400px;' }, [
         m('div', { class: 'w-56 flex flex-col border-r border-gray-200 dark:border-gray-700 pr-2 overflow-y-auto' }, [
             renderMergeToolbar(),
+            renderChapterFilterNote(),
             m('div', { class: 'flex flex-col gap-1' },
                 characters.length
-                    ? characters.map(renderCharacterListItem)
+                    ? visibleCharacters().map(renderCharacterListItem)
                     : listError
                         ? m('div', { 'data-testid': 'pb-chars-error', class: 'text-sm text-red-600 p-2' }, 'Could not load characters: ' + listError)
                         : m('div', { 'data-testid': 'pb-chars-empty', class: 'text-sm text-gray-500 p-2' }, 'No characters extracted yet.'))
@@ -1548,11 +1647,15 @@ const charactersSection = {
     },
     toolbar: function (ctx) {
         wsCtx = ctx;
+        chapterBook = !!(ctx && ctx.chapterBook);
         let n = characters.length;
         let warn = warningCount(characters);
+        let mergeCount = Object.keys(mergeSelection).filter(function (k) { return mergeSelection[k]; }).length;
         let meta = [];
         if (!loading && !listError) {
-            meta.push(chip(n + ' character' + (n !== 1 ? 's' : ''), 'gray', { 'data-testid': 'pbchar-ws-count', 'data-count': String(n) }));
+            let shown = chapterFilterActive() ? visibleCharacters().length : n;
+            meta.push(chip((shown !== n ? shown + ' of ' : '') + n + ' character' + (n !== 1 ? 's' : ''), 'gray',
+                { 'data-testid': 'pbchar-ws-count', 'data-count': String(n), 'data-shown': String(shown) }));
             if (warn) meta.push(chip(warn + ' need' + (warn === 1 ? 's' : '') + ' attention', 'amber', { 'data-testid': 'pbchar-ws-warn', 'data-count': String(warn) }));
         }
         return {
@@ -1560,6 +1663,27 @@ const charactersSection = {
             testid: 'pbchar-ws-toolbar',
             meta: meta,
             actions: [
+                // Series chapters only: the list is the whole series cast. Optional, off by default — merging
+                // across chapters needs the full list, so the filter never turns itself on.
+                chapterBook ? btn({
+                    label: 'This chapter only', icon: chapterOnly ? 'check_box' : 'check_box_outline_blank', size: 'sm',
+                    kind: chapterOnly ? 'secondary' : 'default',
+                    title: chapterOnly
+                        ? 'Showing only the characters this chapter\'s scenes name — click to show the whole series cast'
+                        : 'Show only the characters this chapter\'s scenes name (the full series cast stays one click away, e.g. for merging)',
+                    disabled: loading || !n,
+                    onclick: toggleChapterOnly,
+                    attrs: { 'data-testid': 'pbchar-chapter-only', 'aria-pressed': chapterOnly ? 'true' : 'false' }
+                }) : null,
+                mergeMode ? btn({
+                    label: merging ? 'Merging…' : ('Merge ' + mergeCount + ' →'), icon: 'merge', size: 'sm', kind: 'primary',
+                    title: selectedObjectId
+                        ? 'Fold the ticked duplicates into the selected character'
+                        : 'Select the character to keep first, then tick its duplicates',
+                    disabled: merging || !selectedObjectId || !mergeCount,
+                    onclick: doMergeSelected,
+                    attrs: { 'data-testid': 'pbchar-merge-confirm' }
+                }) : null,
                 btn({
                     label: mergeMode ? 'Cancel merge' : 'Merge duplicates', icon: 'merge', size: 'sm',
                     title: 'Fold duplicate extractions of the same person into one character. Extraction can name an unnamed character differently in different parts of a long work.',
@@ -1567,12 +1691,13 @@ const charactersSection = {
                     onclick: toggleMergeMode,
                     attrs: { 'data-testid': 'pbchar-merge-toggle' }
                 })
-            ],
+            ].filter(Boolean),
             refresh: { testid: 'pbchar-ws-refresh', disabled: loading, onclick: refreshSection }
         };
     },
     body: function (ctx) {
         wsCtx = ctx;
+        chapterBook = !!(ctx && ctx.chapterBook);
         return renderCharacterManagerContent();
     },
     status: function (ctx) { return charactersStatusFor(ctx.bookObjectId); }
@@ -1587,7 +1712,8 @@ export function __pbCharStateForTest() {
         editingIdentity: editingIdentity, editName: editName, editDescription: editDescription,
         wardrobe: wardrobe, wardrobeBusy: wardrobeBusy, wardrobeAddText: wardrobeAddText, wardrobeRuns: wardrobeRuns,
         workspace: workspace, loading: loading, characters: characters, statDrafts: statDrafts, savingStats: savingStats,
-        scenePages: scenePages, mergeMode: mergeMode
+        scenePages: scenePages, mergeMode: mergeMode,
+        chapterBook: chapterBook, chapterOnly: chapterOnly, chapterCast: chapterCast
     };
 }
 export function __setPbCharStateForTest(patch) {

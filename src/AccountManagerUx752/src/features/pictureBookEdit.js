@@ -503,6 +503,24 @@ export const renderSection = {
 function adapter(mod, name) { return mod && mod[name] ? mod[name] : null; }
 
 /**
+ * Edit › Characters as this workspace hosts it: the section learns whether the open book is a SERIES CHAPTER (its
+ * list is then the whole series cast, and it offers the optional "This chapter only" filter). The book state owns
+ * that fact (its chapters list, loaded by ensureBook); passing it on the ctx keeps pictureBookCharacters.js free of
+ * an import of features/pictureBook.js. Read per call because the chapters arrive after the section first renders.
+ */
+export function withChapterHint(sec) {
+    function hinted(ctx) {
+        let s = st();
+        let chapterBook = !!(ctx && s.bookObjectId === ctx.bookObjectId && Array.isArray(s.chapters) && s.chapters.length > 0);
+        return Object.assign({}, ctx, { chapterBook: chapterBook });
+    }
+    return Object.assign({}, sec, {
+        toolbar: function (ctx) { return sec.toolbar(hinted(ctx)); },
+        body: function (ctx) { return sec.body(hinted(ctx)); }
+    });
+}
+
+/**
  * Edit › Style as this workspace hosts it. A ChapBook is exempt from the style gate (pb2RenderGate, and the server
  * exempts it too), so its rail shows no ⚠ / ✓ either — the Read header never marked Style on a ChapBook, and a ⚠
  * here would also make D6 open Style first for a book whose look does not come from the style description.
@@ -527,7 +545,7 @@ function pbAdapters() {
     let lo = adapter(locationsMod, 'locationsSection');
     let co = adapter(composeMod, 'coverSection');
     let rv = adapter(reviewMod, 'reviewSection');
-    if (ch) a.characters = ch;
+    if (ch) a.characters = withChapterHint(ch);
     if (lo) a.locations = lo;
     if (co) a.cover = co;
     if (rv) a.review = rv;
