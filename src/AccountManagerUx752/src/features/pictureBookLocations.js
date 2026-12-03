@@ -36,6 +36,7 @@ import { masterDetail, stateBlock, INPUT, CHIP, field } from '../components/book
 import { registerDirty, unregisterDirty, guardDirty } from '../components/dirtyGuard.js';
 import { setActivity, clearActivity } from '../workflows/bookActivity.js';
 import { editLink, ensureSelection } from '../workflows/bookWorkspaceNav.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 import {
     listLocations, createLocation, updateLocation, deleteLocation, createLocationVariant, lockLocation,
     mergeLocations, renderLocation, isPinnedNodeRefusal, proposeLocations, locationPassFromJob, listLocationProposals,
@@ -742,7 +743,7 @@ function renderChainArtifact(loc, node, a) {
         class: 'flex items-center gap-2 p-1.5 rounded border dark:border-gray-700 ' + (a.selected ? 'border-teal-400 bg-teal-50/40 dark:bg-teal-900/10' : '')
     }, [
         url
-            ? m('img', { src: url, class: 'w-12 h-12 object-cover rounded flex-shrink-0', loading: 'lazy' })
+            ? m('img', Object.assign({ 'data-testid': 'pb-loc-artifact-thumb', src: url, class: 'w-12 h-12 object-cover rounded flex-shrink-0 cursor-pointer hover:opacity-80', loading: 'lazy' }, imageViewAttrs(url, (loc && loc.name ? loc.name + ' — ' : '') + 'rev ' + (a.revision != null ? a.revision : '?'))))
             : m('div', { class: 'w-12 h-12 rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center flex-shrink-0' },
                 m('span', { class: 'material-symbols-outlined text-gray-400' }, 'image')),
         m('div', { class: 'flex-1 min-w-0 text-[11px]' }, [

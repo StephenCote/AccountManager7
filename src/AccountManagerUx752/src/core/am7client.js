@@ -475,6 +475,29 @@ import { cacheDb } from './cacheDb.js';
 		var fc = function(v){if(f) f(v);};
 	    return get(sTagSvc + "/apply/" + sObjectId, fc);
 	}
+	/// Get or create a tag where it belongs for the object sObjectType/sObjectId: the Tags group of the
+	/// world that object is in (e.g. a PictureBook book world), else ~/Tags. Server: TagService.resolveTag.
+	/// Resolves to the data.tag record, or undefined on failure. Never cached.
+	function resolveTag(sObjectType, sObjectId, sTagName, sTagType, fH){
+		if(!sObjectType || !sObjectId || !sTagName || !sTagType){
+			console.error("resolveTag: object type, object id, tag name and tag type are required");
+			if(fH) fH();
+			return Promise.resolve();
+		}
+		delete cache["data.tag"];
+		return post(sTagSvc + "/resolve/" + sObjectType + "/" + sObjectId, { name: sTagName, type: sTagType }, fH);
+	}
+	/// Delete data.tag records by objectId together with their membership rows (TagService.deleteTags).
+	/// Resolves to {deleted, memberships, failed:[objectId]}.
+	function deleteTags(aObjectIds, fH){
+		delete cache["data.tag"];
+		delete cache["COUNT"];
+		if (_cacheDbReady) {
+			cacheDb.removeByType("data.tag");
+			cacheDb.removeByType("COUNT");
+		}
+		return post(sTagSvc + "/delete", aObjectIds || [], fH);
+	}
 	function getByObjectId(sType,sObjectId, fH){
 		if(!sType || !sObjectId){
 			console.error("Invalid type (" + sType + ") or objectId (" + sObjectId + ")");
@@ -1472,6 +1495,8 @@ import { cacheDb } from './cacheDb.js';
 		},
 		getImageTags,
 		applyImageTags,
+		resolveTag,
+		deleteTags,
 		personalityProfile,
 		profileComparison,
 		// State synchronization helpers

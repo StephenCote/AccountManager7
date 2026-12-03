@@ -21,6 +21,7 @@ import org.cote.accountmanager.io.db.StatementUtil;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.LooseRecord;
 import org.cote.accountmanager.record.RecordDeserializerConfig;
+import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.ComparatorEnumType;
@@ -166,6 +167,81 @@ public class TagService {
 			}
 		}
 		return  Response.status((imageTagResponse != null ? 200 : 404)).entity(imageTagResponse != null ? JSONUtil.exportObject(imageTagResponse) : null).build();
+	}
+
+	/**
+	 * Get or create the tag {@code {"name":..., "type":...}} in the right place for the object
+	 * {@code {type}/{objectId}}: the Tags group of the world that object lives in, else {@code ~/Tags}
+	 * ({@link DocumentUtil#getCreateContextTag}). Does NOT apply the membership — the caller does that via
+	 * the authorization member route, as before. The object is resolved through {@code AccessPoint.find},
+	 * so a caller who cannot read it gets 404 and no tag is created.
+	 */
+	@RolesAllowed({"admin","user"})
+	@POST
+	@Path("/resolve/{type:[A-Za-z\\.]+}/{objectId:[0-9A-Za-z\\-]+}")
+	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
+	public Response resolveTag(@PathParam("type") String type, @PathParam("objectId") String objectId, String json, @Context HttpServletRequest request) {
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		@SuppressWarnings("unchecked")
+		java.util.Map<String, Object> body = (json != null) ? JSONUtil.importObject(json, java.util.Map.class) : null;
+		String tagName = (body != null && body.get("name") != null) ? body.get("name").toString().trim() : null;
+		String tagType = (body != null && body.get("type") != null) ? body.get("type").toString() : null;
+		if(tagName == null || tagName.isEmpty() || tagType == null || tagType.isEmpty()) {
+			return Response.status(400).entity("{\"error\":\"name and type are required\"}").build();
+		}
+		if(RecordFactory.getSchema(type) == null || RecordFactory.getSchema(tagType) == null) {
+			return Response.status(400).entity("{\"error\":\"Unknown model type\"}").build();
+		}
+		Query q = QueryUtil.createQuery(type, FieldNames.FIELD_OBJECT_ID, objectId);
+		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_GROUP_PATH, FieldNames.FIELD_ORGANIZATION_ID});
+		BaseRecord target = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		if(target == null) {
+			return Response.status(404).entity(null).build();
+		}
+		BaseRecord tag = DocumentUtil.getCreateContextTag(user, tagName, tagType, target);
+		return Response.status(tag != null ? 200 : 500).entity(tag != null ? tag.toFullString() : null).build();
+	}
+
+	/**
+	 * Delete tags by objectId, each together with its membership rows ({@link DocumentUtil#deleteTag}).
+	 * Body: a JSON array of {@code data.tag} objectIds. Each tag is found and deleted as the caller
+	 * through PBAC; one that is unreadable or not deletable is reported in {@code failed} and left alone.
+	 * Returns {@code {"deleted":n,"memberships":m,"failed":[objectId,...]}}.
+	 */
+	@RolesAllowed({"admin","user"})
+	@POST
+	@Path("/delete")
+	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
+	public Response deleteTags(String json, @Context HttpServletRequest request) {
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		String[] ids = (json != null) ? JSONUtil.importObject(json, String[].class) : null;
+		if(ids == null) {
+			return Response.status(400).entity("{\"error\":\"Expected a JSON array of tag objectIds\"}").build();
+		}
+		int deleted = 0;
+		int memberships = 0;
+		List<String> failed = new ArrayList<>();
+		for(String oid : ids) {
+			if(oid == null || oid.isBlank()) {
+				continue;
+			}
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_TAG, FieldNames.FIELD_OBJECT_ID, oid);
+			q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID});
+			BaseRecord tag = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+			int removed = (tag != null) ? DocumentUtil.deleteTag(user, tag) : -1;
+			if(removed < 0) {
+				failed.add(oid);
+			}
+			else {
+				deleted++;
+				memberships += removed;
+			}
+		}
+		java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+		out.put("deleted", deleted);
+		out.put("memberships", memberships);
+		out.put("failed", failed);
+		return Response.status(200).entity(JSONUtil.exportObject(out)).build();
 	}
 
 	/**

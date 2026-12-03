@@ -32,6 +32,7 @@ import { Dialog } from '../components/dialogCore.js';
 import { pageHeader, chip, metaText } from '../components/pageHeader.js';
 import { editRoute } from '../workflows/bookWorkspaceNav.js';
 import { btn, iconBtn } from '../components/buttons.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 
 // Re-exported for callers/tests that import from the canvas module (the pure impl lives in the
 // deps-free ../workflows/pictureBookSeries.js so it is testable without the mithril/router imports).
@@ -835,11 +836,12 @@ function renderArtifactThumb(artifacts) {
         if (!art) continue;
         let url = art.mimeType && String(art.mimeType).startsWith('image/') ? imageUrl(art.dataObjectId) : null;
         if (url) {
-            return m('img', {
+            return m('img', Object.assign({
+                'data-testid': 'pbwf-node-thumb',
                 src: url,
-                style: 'width:40px;height:40px;object-fit:cover;border-radius:4px;flex-shrink:0;',
+                style: 'width:40px;height:40px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer;',
                 loading: 'lazy',
-            });
+            }, imageViewAttrs(url, role + ' r' + (art.revision != null ? art.revision : '?'))));
         }
     }
     return null;
@@ -1102,7 +1104,7 @@ function renderArtifactCompare() {
             let url = isImage ? imageUrl(a.dataObjectId) : null;
             return m('div', { key: a.objectId, 'data-testid': 'pbwf-art-compare-item', style: 'flex:1;min-width:0;' }, [
                 url
-                    ? m('img', { src: url, style: 'width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid #e2e8f0;border-radius:4px;display:block;' })
+                    ? m('img', Object.assign({ 'data-testid': 'pbwf-art-compare-image', src: url, style: 'width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid #e2e8f0;border-radius:4px;display:block;cursor:pointer;' }, imageViewAttrs(url, a.role + ' r' + (a.revision != null ? a.revision : '?'))))
                     : m('div', { style: 'width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:10px;color:#64748b;background:#fff;border:1px solid #e2e8f0;border-radius:4px;' },
                         a.bytesDeleted ? 'bytes deleted' : isImage ? '' : (a.artifactType || 'no image')),
                 m('div', { style: 'font-size:9px;color:#374151;margin-top:2px;word-break:break-word;' }, [

@@ -2,6 +2,7 @@ package org.cote.accountmanager.olio.picturebook;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -4442,6 +4443,287 @@ public class PbServiceFacade {
 		out.put("pinned", Boolean.valueOf(node != null && Boolean.TRUE.equals(node.get(OlioFieldNames.FIELD_PB_PINNED, null))));
 		out.put("nodeStatus", (node != null ? enumString(node, OlioFieldNames.FIELD_PB_NODE_STATUS) : null));
 		return out;
+	}
+
+	// ─── scene authoring (2026-12-02): add a scene to an existing book, set a scene's cast ───
+
+	/** Longest title {@link #addScene} accepts. */
+	public static final int MAX_SCENE_TITLE = 256;
+
+	/**
+	 * Add a blank scene to an existing PictureBook ({@code POST /{book}/scene}). Until now a scene could only
+	 * come from extraction or the creation wizard's Step 2 - Edit › Pages had no way to add one.
+	 * <p>
+	 * The scene is created as the caller in the group its sibling scenes live in (a series chapter's scenes
+	 * are not under {@code bookGroupPath(slug)}), falling back to {@link PbBookUtil#bookGroupPath} for a book
+	 * with no scenes. Its {@code name} is {@link PbBookUtil#sceneName} at the first free index (names are fixed
+	 * at create, as {@code ChapBookUtil.splitScene} does), it is marked {@code userEdited}, seated directly
+	 * after {@code afterSceneObjectId} (or appended when absent) and the book reindexed {@code 0..n-1}. No node,
+	 * composition or cast is made here: the first render creates the scene's terminal
+	 * ({@link #requestSceneRender}) and composes it lazily from {@code scene.characters}
+	 * ({@code PbComposeUtil.ensureComposition}).
+	 * <p>
+	 * Gate order: 404 book, 403 unless the caller may update the book, 409 on a ChapBook (pages come from
+	 * New Poem / Split / Add from Data, and a page needs a stanza), 404 {@code afterSceneObjectId} outside
+	 * the book, 400 title too long. A failed reindex removes the new scene again.
+	 *
+	 * @return {@code sceneObjectId}, {@code sceneIndex} (after the reindex), {@code name}, {@code title}, {@code created:true}
+	 */
+	public static Map<String, Object> addScene(BaseRecord user, String bookObjectId, String afterSceneObjectId, String title) {
+		BaseRecord book = requireBook(user, bookObjectId);
+		requireBookUpdate(user, book, "add a scene");
+		if(PbNodeExecutor.isChapBook(book)) {
+			throw new PictureBookException(409, "ChapBook pages are added with New Poem, Add from Data or Split, not as scenes");
+		}
+		String afterOid = (afterSceneObjectId != null && !afterSceneObjectId.isBlank() ? afterSceneObjectId.trim() : null);
+		if(afterOid != null) {
+			requireSceneOfBook(user, book, afterOid);
+		}
+		String t = (title != null && !title.isBlank() ? title.trim() : "New scene");
+		if(t.length() > MAX_SCENE_TITLE) {
+			throw new PictureBookException(400, "Scene title is longer than " + MAX_SCENE_TITLE + " characters");
+		}
+
+		List<BaseRecord> scenes = PbBookUtil.listScenes(user, book);
+		/// A book whose extracted scene list is longer than its olio.pb.scene rows still creates rows lazily BY INDEX
+		/// on first render (PbPipelineUtil.getCreateSceneRow, the PB1-recording path). Inserting a row and reindexing
+		/// there would make a later render of extracted scene N pick up the wrong row, so refuse rather than corrupt.
+		/// Books imported through createFromScenes have a row for every scene (dualWriteImportedScenes).
+		int extracted = extractedSceneCount(user, bookObjectId);
+		if(extracted > scenes.size()) {
+			throw new PictureBookException(409, "This book has " + extracted + " extracted scenes but only " + scenes.size()
+				+ " scene records; render (or repair) the book so every extracted scene has its record before adding scenes");
+		}
+		int insertAt = scenes.size();
+		List<String> taken = new ArrayList<>(scenes.size());
+		Long siblingGroupId = null;
+		for(int i = 0; i < scenes.size(); i++) {
+			BaseRecord s = scenes.get(i);
+			taken.add(s.get(FieldNames.FIELD_NAME));
+			if(afterOid != null && afterOid.equals(s.get(FieldNames.FIELD_OBJECT_ID))) {
+				insertAt = i + 1;
+			}
+			if(siblingGroupId == null) {
+				Long gid = s.get(FieldNames.FIELD_GROUP_ID);
+				if(gid != null && gid.longValue() > 0L) siblingGroupId = gid;
+			}
+		}
+		int newIndex = scenes.size();
+		while(taken.contains(PbBookUtil.sceneName(book, newIndex))) {
+			newIndex++;
+		}
+		String groupPath = null;
+		if(siblingGroupId != null) {
+			BaseRecord grp = IOSystem.getActiveContext().getAccessPoint().findById(user, ModelNames.MODEL_GROUP, siblingGroupId.longValue());
+			groupPath = (grp != null ? grp.get(FieldNames.FIELD_PATH) : null);
+		}
+		if(groupPath == null) {
+			String slug = book.get(OlioFieldNames.FIELD_PB_SLUG);
+			if(slug == null || slug.isBlank()) {
+				throw new PictureBookException(500, "Book " + book.get(FieldNames.FIELD_OBJECT_ID) + " carries no slug");
+			}
+			groupPath = PbBookUtil.bookGroupPath(slug);
+		}
+
+		BaseRecord created = PbBookUtil.createScene(user, book, newIndex, t, groupPath);
+		String newOid = created.get(FieldNames.FIELD_OBJECT_ID);
+		BaseRecord patch = PbGraphUtil.patchOf(created, OlioModelNames.MODEL_PB_SCENE, OlioFieldNames.FIELD_PB_USER_EDITED);
+		try {
+			patch.set(OlioFieldNames.FIELD_PB_USER_EDITED, Boolean.TRUE);
+		}
+		catch(FieldException | ValueException | ModelNotFoundException e) {
+			IOSystem.getActiveContext().getAccessPoint().delete(user, created);
+			throw new PictureBookException(500, "Failed to assemble the new scene patch: " + e.getMessage());
+		}
+		if(IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
+			IOSystem.getActiveContext().getAccessPoint().delete(user, created);
+			throw new PictureBookException(500, "Failed to mark the new scene " + newOid + " as user-authored");
+		}
+
+		List<String> ordered = new ArrayList<>(scenes.size() + 1);
+		for(BaseRecord s : scenes) {
+			ordered.add(s.get(FieldNames.FIELD_OBJECT_ID));
+		}
+		ordered.add(insertAt, newOid);
+		try {
+			PbBookUtil.reorderScenes(user, book, ordered);
+		}
+		catch(RuntimeException e) {
+			IOSystem.getActiveContext().getAccessPoint().delete(user, created);
+			throw e;
+		}
+		BaseRecord fresh = PbBookUtil.readScene(user, newOid, orgOf(user));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("sceneObjectId", newOid);
+		out.put("sceneIndex", (fresh != null ? fresh.get(OlioFieldNames.FIELD_PB_SCENE_INDEX) : Integer.valueOf(insertAt)));
+		out.put("name", created.get(FieldNames.FIELD_NAME));
+		out.put("title", t);
+		out.put("created", Boolean.TRUE);
+		return out;
+	}
+
+	/**
+	 * Replace a scene's cast with {@code characterObjectIds} ({@code PUT /{book}/scene/{scene}/characters}).
+	 * <p>
+	 * Writes the two places the V3 renderer reads a cast from, so the edit actually changes the next render:
+	 * <ol>
+	 * <li>{@code olio.pb.scene.characters} participations, added / removed as the caller through
+	 *     {@code AccessPoint.member} - the roster {@code PbComposeUtil.collectCast} composes from (tier a);</li>
+	 * <li>when the scene already has a SCENE composition, its {@code olio.pb.sceneActor} rows - which is what
+	 *     {@code PbRenderPlanUtil.actorsOf} renders: an added character gets an actor row
+	 *     ({@code PbComposeUtil.createActorRow}, default SUPPORTING placement), a removed one loses every row that
+	 *     names it ({@code deleteActorRow}), and the composition is marked user-edited through
+	 *     {@code touchEdited} (so a later compose never overwrites the cast) which also marks the node STALE.</li>
+	 * </ol>
+	 * With no composition the scene's node is marked STALE directly; the next render composes from the new roster.
+	 * The legacy scene notes / book meta lists are not touched: no V3 reader consults them for a cast.
+	 * <p>
+	 * Gate order: 404 book, 403 unless the caller may update the book, 404 scene outside the book, 404 a character
+	 * that is not a character of this book ({@code PbWardrobeUtil.requireCharacterOfBook}), then the writes. Every
+	 * id is validated before anything is written. A refused write is a 500 naming it.
+	 *
+	 * @return {@code sceneObjectId}, {@code characters} [{objectId, name}] as persisted, {@code added} / {@code removed}
+	 *         (objectIds), {@code actorsAdded} / {@code actorsRemoved}, {@code compositionUpdated}, {@code nodeStale}
+	 */
+	public static Map<String, Object> setSceneCharacters(BaseRecord user, String bookObjectId, String sceneObjectId, List<String> characterObjectIds) {
+		BaseRecord book = requireBook(user, bookObjectId);
+		requireBookUpdate(user, book, "edit a scene's characters");
+		BaseRecord scene = requireSceneOfBook(user, book, sceneObjectId);
+		if(characterObjectIds == null) {
+			throw new PictureBookException(400, "characterObjectIds is required (an empty list clears the cast)");
+		}
+		LinkedHashMap<String, BaseRecord> wanted = new LinkedHashMap<>();
+		for(String oid : characterObjectIds) {
+			if(oid == null || oid.isBlank() || wanted.containsKey(oid.trim())) continue;
+			wanted.put(oid.trim(), PbWardrobeUtil.requireCharacterOfBook(user, book, oid.trim()));
+		}
+
+		LinkedHashMap<Long, BaseRecord> current = new LinkedHashMap<>();
+		for(BaseRecord c : sceneCast(user, scene)) {
+			current.put(PbHealthUtil.idOf(c), c);
+		}
+		Set<Long> wantedIds = new HashSet<>();
+		for(BaseRecord c : wanted.values()) wantedIds.add(PbHealthUtil.idOf(c));
+
+		List<BaseRecord> toAdd = new ArrayList<>();
+		for(BaseRecord c : wanted.values()) {
+			if(!current.containsKey(PbHealthUtil.idOf(c))) toAdd.add(c);
+		}
+		List<BaseRecord> toRemove = new ArrayList<>();
+		for(BaseRecord c : current.values()) {
+			if(!wantedIds.contains(PbHealthUtil.idOf(c))) toRemove.add(c);
+		}
+
+		for(BaseRecord c : toRemove) {
+			if(!IOSystem.getActiveContext().getAccessPoint().member(user, scene, OlioFieldNames.FIELD_PB_CHARACTERS, c, null, false)) {
+				throw new PictureBookException(500, "Failed to remove " + c.get(FieldNames.FIELD_NAME) + " from scene " + sceneObjectId);
+			}
+		}
+		for(BaseRecord c : toAdd) {
+			if(!IOSystem.getActiveContext().getAccessPoint().member(user, scene, OlioFieldNames.FIELD_PB_CHARACTERS, c, null, true)
+				&& !IOSystem.getActiveContext().getMemberUtil().isMember(c, scene, OlioFieldNames.FIELD_PB_CHARACTERS)) {
+				throw new PictureBookException(500, "Failed to add " + c.get(FieldNames.FIELD_NAME) + " to scene " + sceneObjectId);
+			}
+		}
+
+		int actorsAdded = 0;
+		int actorsRemoved = 0;
+		boolean compositionUpdated = false;
+		boolean nodeStale = false;
+		boolean changed = !toAdd.isEmpty() || !toRemove.isEmpty();
+		Object gid = book.get(FieldNames.FIELD_GROUP_ID);
+		long groupId = (gid instanceof Number ? ((Number) gid).longValue() : 0L);
+		BaseRecord comp = (groupId > 0L ? PbComposeUtil.findSceneComposition(user, scene, groupId, orgOf(user)) : null);
+		if(comp != null && changed) {
+			Set<Long> removeIds = new HashSet<>();
+			for(BaseRecord c : toRemove) removeIds.add(PbHealthUtil.idOf(c));
+			Set<Long> actorChars = new HashSet<>();
+			for(BaseRecord actor : PbComposeUtil.listActors(user, comp)) {
+				long cid = PbHealthUtil.fkId(actor, OlioFieldNames.FIELD_PB_CHARACTER);
+				if(cid > 0L && removeIds.contains(cid)) {
+					PbComposeUtil.deleteActorRow(user, comp, actor);
+					actorsRemoved++;
+				}
+				else if(cid > 0L) {
+					actorChars.add(cid);
+				}
+			}
+			for(BaseRecord c : toAdd) {
+				if(actorChars.contains(PbHealthUtil.idOf(c))) continue;
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("characterObjectId", c.get(FieldNames.FIELD_OBJECT_ID));
+				PbComposeUtil.createActorRow(user, book, comp, body);
+				actorsAdded++;
+			}
+			PbComposeUtil.EditResult r = PbComposeUtil.touchEdited(user, comp, scene);
+			compositionUpdated = true;
+			nodeStale = r.nodeStale;
+		}
+		else if(changed) {
+			nodeStale = PbBookUtil.markSceneNodeStale(user, scene);
+		}
+		if(changed) {
+			PbStaleUtil.touch(scene);
+		}
+
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("sceneObjectId", scene.get(FieldNames.FIELD_OBJECT_ID));
+		List<Map<String, Object>> cast = new ArrayList<>();
+		for(BaseRecord c : sceneCast(user, scene)) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("objectId", c.get(FieldNames.FIELD_OBJECT_ID));
+			m.put("name", c.get(FieldNames.FIELD_NAME));
+			cast.add(m);
+		}
+		out.put("characters", cast);
+		List<String> added = new ArrayList<>();
+		for(BaseRecord c : toAdd) added.add(c.get(FieldNames.FIELD_OBJECT_ID));
+		List<String> removed = new ArrayList<>();
+		for(BaseRecord c : toRemove) removed.add(c.get(FieldNames.FIELD_OBJECT_ID));
+		out.put("added", added);
+		out.put("removed", removed);
+		out.put("actorsAdded", Integer.valueOf(actorsAdded));
+		out.put("actorsRemoved", Integer.valueOf(actorsRemoved));
+		out.put("compositionUpdated", Boolean.valueOf(compositionUpdated));
+		out.put("nodeStale", Boolean.valueOf(nodeStale));
+		return out;
+	}
+
+	/** Length of the book's extracted scene list ({@code GET /{book}/scenes}), or 0 when it has none / cannot be read. */
+	private static int extractedSceneCount(BaseRecord user, String bookObjectId) {
+		try {
+			List<Map<String, Object>> extracted = PictureBookUtil.listScenes(user, bookObjectId);
+			return (extracted != null ? extracted.size() : 0);
+		}
+		catch(PictureBookException e) {
+			return 0;
+		}
+	}
+
+	/** The scene's {@code characters} roster as charPerson rows readable by {@code user} (uncached participations, then one IN read). */
+	private static List<BaseRecord> sceneCast(BaseRecord user, BaseRecord scene) {
+		List<BaseRecord> parts;
+		try {
+			parts = IOSystem.getActiveContext().getMemberUtil().findMembers(scene,
+				OlioFieldNames.FIELD_PB_CHARACTERS, OlioModelNames.MODEL_CHAR_PERSON, 0L);
+		}
+		catch(Exception e) {
+			throw new PictureBookException(500, "Failed to read the cast of scene " + scene.get(FieldNames.FIELD_OBJECT_ID) + ": " + e.getMessage());
+		}
+		if(parts == null || parts.isEmpty()) return Collections.emptyList();
+		List<String> ids = new ArrayList<>();
+		for(BaseRecord part : parts) {
+			Object pid = part.get(FieldNames.FIELD_PARTICIPANT_ID);
+			if(pid instanceof Number) ids.add(Long.toString(((Number) pid).longValue()));
+		}
+		if(ids.isEmpty()) return Collections.emptyList();
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_PERSON);
+		q.field(FieldNames.FIELD_ID, ComparatorEnumType.IN, String.join(",", ids));
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgOf(user));
+		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID });
+		q.setCache(false);
+		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
+		return (recs != null ? PbGraphUtil.restoreSchema(Arrays.asList(recs), OlioModelNames.MODEL_CHAR_PERSON) : Collections.emptyList());
 	}
 
 	/** {@code [location, variant|null]} of the book's world, or the util's 404. */

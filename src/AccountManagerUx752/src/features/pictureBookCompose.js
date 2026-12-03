@@ -43,6 +43,7 @@ import { INPUT, CHIP, WARN_CHIP, field, stateBlock, masterDetail } from '../comp
 import { registerDirty, guardDirty } from '../components/dirtyGuard.js';
 import { setActivity, clearActivity } from '../workflows/bookActivity.js';
 import { editLink } from '../workflows/bookWorkspaceNav.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 import {
     COMPOSITION_ENUMS, enumOptions, boardDelta, getSceneComposition, patchComposition,
     addActor, patchActor, deleteActor, addElement, patchElement, deleteElement, promoteElement,
@@ -1543,7 +1544,7 @@ function renderCoverStrip() {
         return m('div', { 'data-testid': testid, 'data-artifact': ref ? (ref.artifactObjectId || '') : '', class: 'flex flex-col items-center gap-1 text-xs' }, [
             m('div', { class: 'text-gray-500' }, label + (ref ? ' · rev ' + ref.revision + ' · ' + String(ref.reviewStatus || '').toLowerCase() : '')),
             url
-                ? m('img', { src: url, alt: label, class: 'max-h-48 rounded border dark:border-gray-700 object-contain bg-black/5' })
+                ? m('img', Object.assign({ src: url, alt: label, class: 'max-h-48 rounded border dark:border-gray-700 object-contain bg-black/5 cursor-pointer hover:opacity-80' }, imageViewAttrs(url, label)))
                 : m('div', { class: 'h-24 w-36 rounded border border-dashed dark:border-gray-700 flex items-center justify-center text-gray-400' }, ref ? 'image unavailable' : 'none')
         ]);
     }
@@ -2031,6 +2032,12 @@ export const composeApi = {
     },
     toolbarActions: function () {
         return [renderBoardChatConfigControl(), composeBookButton()];
+    },
+    /** Re-read the board of `sceneOid` when it is the one loaded (e.g. after the scene's cast changed its actor rows
+     *  server-side), keeping any unsaved drafts. No-op for another scene, a cover, or when nothing is loaded. */
+    reloadScene: function (sceneOid) {
+        if (isCoverMode() || !board || !sceneOid || sceneOid !== sceneObjectId) return Promise.resolve();
+        return loadBoard(true);
     },
     renderComposition: function () {
         if (isCoverMode()) return stateBlock({ loading: true, testids: { loading: 'pb-cmp-loading' } });

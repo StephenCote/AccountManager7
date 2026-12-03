@@ -35,6 +35,7 @@ import { BTN, BTN_DANGER } from '../components/buttons.js';
 import { segmented, stateBlock, masterDetail } from '../components/bookUi.js';
 import { guardDirty } from '../components/dirtyGuard.js';
 import { editLink, ensureSelection } from '../workflows/bookWorkspaceNav.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 
 let bookObjectId = null;
 let queue = null;
@@ -345,7 +346,7 @@ function renderArtifact(n, a) {
         class: 'flex items-center gap-3 p-2 rounded border dark:border-gray-700 ' + (a.selected ? 'border-purple-400 bg-purple-50/40 dark:bg-purple-900/10' : '')
     }, [
         url
-            ? m('img', { src: url, class: 'w-16 h-16 object-cover rounded flex-shrink-0', loading: 'lazy' })
+            ? m('img', Object.assign({ 'data-testid': 'pb2-review-artifact-thumb', src: url, class: 'w-16 h-16 object-cover rounded flex-shrink-0 cursor-pointer hover:opacity-80', loading: 'lazy' }, imageViewAttrs(url, 'rev ' + (a.revision != null ? a.revision : '?'))))
             : m('div', { class: 'w-16 h-16 rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center flex-shrink-0' },
                 m('span', { class: 'material-symbols-outlined text-gray-400' }, 'image')),
         m('div', { class: 'flex-1 min-w-0 text-xs' }, [

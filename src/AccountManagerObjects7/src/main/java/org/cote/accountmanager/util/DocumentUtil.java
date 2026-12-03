@@ -213,8 +213,17 @@ public class DocumentUtil {
 		return dat;
 	}
 	
+	/**
+	 * Apply a named tag to {@code targetObj}. The tag is created in (or found in) the Tags group of the
+	 * world the target lives in — see {@link #getCreateContextTag} — and only falls back to the
+	 * caller's {@code ~/Tags} when the target is not inside a world, or the caller may not create there.
+	 * <p>
+	 * Until 2026-12-02 this always used {@code ~/Tags}, so tagging a PictureBook character's portrait
+	 * (stored under {@code .../Worlds/<book>/Gallery/Characters/<name>}) scattered the book's tags into
+	 * whichever user's home happened to run the tagger, instead of the book world's {@code tagsGroup}.
+	 */
 	public static boolean applyTag(BaseRecord user, String tagName, String tagType, BaseRecord targetObj, boolean enable) {
-		BaseRecord tag = getCreateTag(user, tagName, tagType);
+		BaseRecord tag = getCreateContextTag(user, tagName, tagType, targetObj);
 		boolean outBool = false;
 		if(tag != null) {
 			outBool = IOSystem.getActiveContext().getMemberUtil().member(user, tag, targetObj, null, true);
@@ -230,6 +239,120 @@ public class DocumentUtil {
 		return null;
 	}
 	
+	/** Path segment that introduces a world directory: {@code WorldFactory} roots every world at {@code <worldsPath>/<worldName>}. */
+	private static final String WORLDS_SEGMENT = "/Worlds/";
+
+	/**
+	 * The {@code Tags} group path of the world containing {@code groupPath}, or null when the path is not
+	 * inside a world. {@code WorldFactory.implement} creates the world's {@code tagsGroup} at
+	 * {@code <worldsPath>/<worldName>/Tags}, and every world subgroup (Gallery, Population, ...) sits under
+	 * {@code <worldsPath>/<worldName>}, so the world root is everything through the segment after
+	 * {@code /Worlds/}. Covers book worlds, series worlds and grid worlds alike. Pure string logic.
+	 */
+	public static String worldTagsPath(String groupPath) {
+		if(groupPath == null) {
+			return null;
+		}
+		int i = groupPath.indexOf(WORLDS_SEGMENT);
+		if(i < 0) {
+			return null;
+		}
+		String rest = groupPath.substring(i + WORLDS_SEGMENT.length());
+		int slash = rest.indexOf('/');
+		String worldName = (slash >= 0) ? rest.substring(0, slash) : rest;
+		if(worldName.isEmpty()) {
+			return null;
+		}
+		return groupPath.substring(0, i + WORLDS_SEGMENT.length()) + worldName + "/Tags";
+	}
+
+	/**
+	 * Find (never create) the Tags group of the world {@code target} belongs to, or null.
+	 * Uses the target's groupPath, reading its group by groupId when the path was not projected.
+	 * Find-only on purpose: tagging is a side effect of reading/generating an image, and a missing world
+	 * Tags group is a world-initialization problem, not something a tag write should repair.
+	 */
+	public static BaseRecord findWorldTagsGroup(BaseRecord user, BaseRecord target) {
+		if(user == null || target == null || !target.hasField(FieldNames.FIELD_GROUP_ID)) {
+			return null;
+		}
+		String groupPath = target.hasField(FieldNames.FIELD_GROUP_PATH) ? target.get(FieldNames.FIELD_GROUP_PATH) : null;
+		if(groupPath == null) {
+			Long groupId = target.get(FieldNames.FIELD_GROUP_ID);
+			if(groupId != null && groupId > 0L) {
+				try {
+					BaseRecord grp = IOSystem.getActiveContext().getReader().read(ModelNames.MODEL_GROUP, groupId);
+					if(grp != null) {
+						groupPath = grp.get(FieldNames.FIELD_PATH);
+					}
+				}
+				catch(Exception e) {
+					logger.warn("findWorldTagsGroup: could not read group " + groupId + ": " + e.getMessage());
+				}
+			}
+		}
+		String tagsPath = worldTagsPath(groupPath);
+		if(tagsPath == null) {
+			return null;
+		}
+		long orgId = user.get(FieldNames.FIELD_ORGANIZATION_ID);
+		return IOSystem.getActiveContext().getPathUtil().findPath(user, ModelNames.MODEL_GROUP, tagsPath, GroupEnumType.DATA.toString(), orgId);
+	}
+
+	/**
+	 * Get or create a tag where it belongs relative to {@code target}: the containing world's Tags group
+	 * when there is one, otherwise {@code ~/Tags} (unchanged legacy behavior, via {@link #getCreateTag(BaseRecord, String, String)}).
+	 * <p>
+	 * A tag created in a world group is created through {@code AccessPoint.create} as {@code user}, so
+	 * PBAC decides whether this caller may add to the shared group (the {@code ~/Tags} branch is the
+	 * caller's own home and keeps its existing write path). If the create is denied, it logs and falls back to
+	 * {@code ~/Tags}, so a reader who may tag an image but not write the world still gets a tag.
+	 */
+	public static BaseRecord getCreateContextTag(BaseRecord user, String name, String type, BaseRecord target) {
+		BaseRecord worldTags = findWorldTagsGroup(user, target);
+		if(worldTags != null) {
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_TAG, FieldNames.FIELD_GROUP_ID, worldTags.get(FieldNames.FIELD_ID));
+			q.field(FieldNames.FIELD_NAME, name);
+			q.field(FieldNames.FIELD_TYPE, type);
+			BaseRecord rec = IOSystem.getActiveContext().getSearch().findRecord(q);
+			if(rec != null) {
+				return rec;
+			}
+			try {
+				ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, worldTags.get(FieldNames.FIELD_PATH));
+				plist.parameter(FieldNames.FIELD_NAME, name);
+				BaseRecord ntag = IOSystem.getActiveContext().getFactory().newInstance(ModelNames.MODEL_TAG, user, null, plist);
+				ntag.set(FieldNames.FIELD_TYPE, type);
+				BaseRecord created = IOSystem.getActiveContext().getAccessPoint().create(user, ntag);
+				if(created != null) {
+					return created;
+				}
+				logger.warn("getCreateContextTag: not permitted to create tag '" + name + "' in " + worldTags.get(FieldNames.FIELD_PATH) + "; using ~/Tags");
+			}
+			catch(FactoryException | FieldException | ValueException | ModelNotFoundException e) {
+				logger.error(e);
+			}
+		}
+		return getCreateTag(user, name, type);
+	}
+
+	/**
+	 * Delete a tag AND its membership rows. A plain {@code AccessPoint.delete} of a {@code data.tag} removes
+	 * the tag row only: {@code DBWriter.delete} does not clear the tag's own participations
+	 * ({@code participationId = tag.id}), so they are left orphaned. The authorized delete runs first and
+	 * decides everything; the participation cleanup (which is not PBAC-gated) runs only after it succeeded.
+	 * @return the number of membership rows removed, or -1 when the tag was not deleted (not a tag, or denied).
+	 */
+	public static int deleteTag(BaseRecord user, BaseRecord tag) {
+		if(user == null || tag == null || !ModelNames.MODEL_TAG.equals(tag.getSchema())) {
+			return -1;
+		}
+		if(!IOSystem.getActiveContext().getAccessPoint().delete(user, tag)) {
+			return -1;
+		}
+		return IOSystem.getActiveContext().getMemberUtil().deleteMembers(tag, null);
+	}
+
 	public static BaseRecord getCreateTag(BaseRecord user, String name, String type, BaseRecord group) {
 		Query q = QueryUtil.createQuery(ModelNames.MODEL_TAG, FieldNames.FIELD_GROUP_ID, group.get(FieldNames.FIELD_ID));
 		q.field(FieldNames.FIELD_NAME, name);

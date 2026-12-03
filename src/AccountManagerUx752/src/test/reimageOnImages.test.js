@@ -37,6 +37,7 @@ vi.mock('../core/am7client.js', () => ({
         base: () => 'https://localhost:8443/rest',
         member: vi.fn().mockResolvedValue(true),
         applyImageTags: vi.fn(async () => { seq.push('applyImageTags'); return true; }),
+        resolveTag: vi.fn(async (t, oid, name) => ({ objectId: 'tag-' + name })),
         getFull: vi.fn(async () => ({ objectId: 'img-1', attributes: [{ name: 'seed', value: '42' }] })),
         patchAttribute: vi.fn(async (o, name) => { seq.push('patchAttribute:' + name); return true; }),
         newQuery: () => ({ field: vi.fn(), range: vi.fn() })

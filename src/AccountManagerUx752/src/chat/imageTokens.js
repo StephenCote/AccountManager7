@@ -235,7 +235,7 @@ async function generateImageForTags(character, tags, options) {
         // Tag with sharing context
         let sharingTag = targetLevel === "NONE" ? "nude" :
                         targetLevel === "BASE" ? "intimate" : "public";
-        let stag = await getOrCreateSharingTag(sharingTag, "data.data");
+        let stag = await getOrCreateSharingTag(sharingTag, "data.data", image);
         if (stag) {
             await am7client.member("data.tag", stag.objectId, null, "data.data", image.objectId, true);
         }
@@ -243,7 +243,7 @@ async function generateImageForTags(character, tags, options) {
         // Apply user-specified tags
         for (let tagName of tags) {
             if (tagName !== sharingTag) {
-                let t = await getOrCreateSharingTag(tagName, "data.data");
+                let t = await getOrCreateSharingTag(tagName, "data.data", image);
                 if (t) {
                     await am7client.member("data.tag", t.objectId, null, "data.data", image.objectId, true);
                 }
@@ -251,7 +251,7 @@ async function generateImageForTags(character, tags, options) {
         }
 
         // Apply character name tag
-        let nameTag = await getOrCreateSharingTag(charName, "data.data");
+        let nameTag = await getOrCreateSharingTag(charName, "data.data", image);
         if (nameTag) {
             await am7client.member("data.tag", nameTag.objectId, null, "data.data", image.objectId, true);
         }

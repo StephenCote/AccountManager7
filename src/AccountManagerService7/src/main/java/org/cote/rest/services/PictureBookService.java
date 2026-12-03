@@ -3345,6 +3345,73 @@ public class PictureBookService {
         }
     }
 
+    /**
+     * POST /{bookObjectId}/scene
+     * Body (optional): { afterSceneObjectId?, title? }. Adds a blank, user-authored scene to an existing
+     * PictureBook, seated after {@code afterSceneObjectId} (appended when absent), and reindexes the book.
+     * 201 with {sceneObjectId, sceneIndex, name, title, created}. 403 unless the caller may update the book;
+     * 404 book / after-scene outside the book; 409 on a ChapBook; 400 bad body. Facade-only
+     * ({@link PbServiceFacade#addScene}).
+     */
+    @RolesAllowed({"admin", "user"})
+    @POST
+    @Path("/{bookObjectId:[0-9A-Za-z\\-]+}/scene")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response addScene(@PathParam("bookObjectId") String bookObjectId, String json, @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        Map<String, Object> body = bodyMap(json);
+        if (body == null) return malformedBody();
+        Object after = body.get("afterSceneObjectId");
+        Object title = body.get("title");
+        if ((after != null && !(after instanceof String)) || (title != null && !(title instanceof String))) {
+            return errorResponse(400, "afterSceneObjectId and title must be strings when present");
+        }
+        try {
+            return Response.status(201)
+                .entity(JSONUtil.exportObject(PbServiceFacade.addScene(user, bookObjectId, (String) after, (String) title)))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+    }
+
+    /**
+     * PUT /{bookObjectId}/scene/{sceneObjectId}/characters
+     * Body: { characterObjectIds: [ ... ] } - the scene's whole cast (an empty list clears it). Updates the
+     * scene roster and, when the scene has a composition, its actor rows, and marks the scene's node STALE.
+     * 200 with {sceneObjectId, characters, added, removed, actorsAdded, actorsRemoved, compositionUpdated,
+     * nodeStale}. 403 unless the caller may update the book; 404 book / scene / a character not of this book;
+     * 400 bad body. Facade-only ({@link PbServiceFacade#setSceneCharacters}).
+     */
+    @RolesAllowed({"admin", "user"})
+    @PUT
+    @Path("/{bookObjectId:[0-9A-Za-z\\-]+}/scene/{sceneObjectId:[0-9A-Za-z\\-]+}/characters")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setSceneCharacters(@PathParam("bookObjectId") String bookObjectId,
+            @PathParam("sceneObjectId") String sceneObjectId, String json, @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        Map<String, Object> body = bodyMap(json);
+        if (body == null) return malformedBody();
+        Object ids = body.get("characterObjectIds");
+        if (!(ids instanceof List)) {
+            return errorResponse(400, "characterObjectIds must be an array of strings");
+        }
+        List<String> oids = new ArrayList<>();
+        for (Object o : (List<?>) ids) {
+            if (!(o instanceof String)) return errorResponse(400, "characterObjectIds must be an array of strings");
+            oids.add((String) o);
+        }
+        try {
+            return Response.status(200)
+                .entity(JSONUtil.exportObject(PbServiceFacade.setSceneCharacters(user, bookObjectId, sceneObjectId, oids)))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+    }
+
     // ----- Health check + self-heal (transport only; PbHealthUtil owns every check and repair) -----
 
     /** The optional {@code codes} string array from a heal/purge body, or null when absent (= all codes). */

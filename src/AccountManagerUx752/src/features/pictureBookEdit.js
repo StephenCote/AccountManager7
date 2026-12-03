@@ -21,12 +21,14 @@ import { renderChatConfigControl } from '../components/pbChatConfig.js';
 import { summarizeHealth } from '../workflows/pictureBookWorkflow.js';
 import { editLink, editRoute, readRoute, ensureSelection } from '../workflows/bookWorkspaceNav.js';
 import { pbBookApi } from './pictureBook.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 import { styleSection, loadStyleStatus } from './pictureBookStyle.js';
 import { canvasSection } from './pictureBookWorkflow.js';
 import * as locationsMod from './pictureBookLocations.js';
 import * as reviewMod from './pictureBookReview.js';
 import * as composeMod from './pictureBookCompose.js';
 import * as charactersMod from '../workflows/pictureBookCharacters.js';
+import { openAddSceneDialog, openSceneCastDialog, openSceneLocationDialog } from '../workflows/sceneAuthoring.js';
 
 const st = function () { return pbBookApi.state(); };
 
@@ -229,6 +231,14 @@ function sceneLinkRow(ctx, scene, rec) {
             onclick: function (e) { e.preventDefault(); guardedRoute(editLink('pb', ctx.bookObjectId, { type: 'character', id: c.objectId })); }
         }, c.name || 'Character'));
     });
+    if (scene && scene.objectId) {
+        links.push(m('button', {
+            key: 'cast', type: 'button', 'data-testid': 'pb-page-edit-cast',
+            class: 'text-xs px-2 py-0.5 rounded-full border border-dashed border-indigo-300 text-indigo-700 dark:border-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30',
+            title: 'Choose which of the book’s characters are in this scene',
+            onclick: function () { openCast(ctx, scene, rec); }
+        }, [m('span', { class: 'material-symbols-outlined', style: 'font-size:14px;vertical-align:middle' }, 'group'), chars.length ? ' Edit cast' : ' Add characters']));
+    }
     if (scene && scene.locationObjectId) {
         links.push(m('a', {
             key: 'loc',
@@ -238,7 +248,63 @@ function sceneLinkRow(ctx, scene, rec) {
             onclick: function (e) { e.preventDefault(); guardedRoute(editLink('pb', ctx.bookObjectId, { type: 'location', id: scene.locationObjectId })); }
         }, 'Edit location'));
     }
+    if (scene && scene.objectId) {
+        links.push(m('button', {
+            key: 'setloc', type: 'button', 'data-testid': 'pb-page-set-location',
+            class: 'text-xs px-2 py-0.5 rounded-full border border-dashed border-teal-300 text-teal-700 dark:border-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30',
+            title: 'Point this scene at a location from the book’s Locations library',
+            onclick: function () { openLocation(ctx, scene); }
+        }, [m('span', { class: 'material-symbols-outlined', style: 'font-size:14px;vertical-align:middle' }, 'place'),
+            scene.locationName ? ' ' + scene.locationName + (scene.locationVariantName ? ' / ' + scene.locationVariantName : '') : ' Set location']));
+    }
     return links;
+}
+
+// ── Scene authoring: add a scene, cast, location (sceneAuthoring.js dialogs; server re-read after each) ──
+
+function openCast(ctx, scene, rec) {
+    openSceneCastDialog({
+        bookObjectId: ctx.bookObjectId,
+        scene: { objectId: scene.objectId, title: scene.title },
+        current: rec && Array.isArray(rec.characters) ? rec.characters : [],
+        onDone: async function (r) {
+            am7client.clearCache('olio.pb.scene', true);
+            await loadSceneRec(scene.objectId, true);
+            let api = composeApi();
+            if (r && r.compositionUpdated && api && api.reloadScene) await api.reloadScene(scene.objectId);
+            await pbBookApi.refresh();
+        }
+    });
+}
+
+function openLocation(ctx, scene) {
+    openSceneLocationDialog({
+        bookObjectId: ctx.bookObjectId,
+        scene: { objectId: scene.objectId, title: scene.title, locationObjectId: scene.locationObjectId, locationVariantObjectId: scene.locationVariantObjectId },
+        onOpenLocations: function () { ctx.go('locations'); },
+        onDone: async function () {
+            am7client.clearCache('olio.pb.scene', true);
+            await pbBookApi.refresh();
+        }
+    });
+}
+
+function openAddScene(ctx) {
+    let sel = selectedScene(ctx);
+    openAddSceneDialog({
+        bookObjectId: ctx.bookObjectId,
+        after: sel.scene ? { objectId: sel.scene.objectId, title: sel.scene.title, number: sel.index + 1 } : null,
+        onDone: async function (r) {
+            am7client.clearCache('olio.pb.scene', true);
+            await pbBookApi.refresh();
+            // Land on the new scene's Story tab: a new scene is blank until its text is written.
+            if (r && r.sceneObjectId) ctx.select(r.sceneObjectId, { tab: 'story' });
+        }
+    });
+}
+
+function addSceneButton(ctx) {
+    return btn({ label: 'Add scene', icon: 'add', size: 'sm', onclick: function () { openAddScene(ctx); }, attrs: { 'data-testid': 'pb-scenes-add' } });
 }
 
 function tabButton(ctx, tab, label, icon) {
@@ -320,7 +386,7 @@ function renderRenderTab(ctx, sel) {
     let imgUrl = pbBookApi.imageUrl(scene);
     let c = pbBookApi.sceneChip(scene);
     return m('div', { class: 'max-w-3xl', 'data-testid': 'pb-render-tab' }, [
-        imgUrl ? m('img', { src: imgUrl, class: 'w-full rounded mb-3', style: 'max-height:45vh;object-fit:contain;', 'data-testid': 'pb-render-tab-image' })
+        imgUrl ? m('img', Object.assign({ src: imgUrl, class: 'w-full rounded mb-3 cursor-pointer', style: 'max-height:45vh;object-fit:contain;', 'data-testid': 'pb-render-tab-image' }, imageViewAttrs(imgUrl, scene.title || ('Scene ' + (sel.index + 1)))))
             : m('div', { class: 'w-full rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center mb-3', style: 'height:180px' }, m('span', { class: 'material-symbols-outlined text-gray-400 text-4xl' }, 'image')),
         m('div', { class: 'flex flex-wrap items-center gap-2 mb-2' }, [
             m('button', {
@@ -397,14 +463,14 @@ export const scenesSection = {
         return {
             title: 'Scenes',
             meta: [metaText(s.pages.length + ' scene' + (s.pages.length !== 1 ? 's' : ''))],
-            actions: api && api.toolbarActions ? api.toolbarActions(ctx) : [],
+            actions: [addSceneButton(ctx)].concat(api && api.toolbarActions ? api.toolbarActions(ctx) : []),
             refresh: { testid: 'pb-scenes-refresh', onclick: pbBookApi.refresh }
         };
     },
     body: function (ctx) {
         let s = st();
         let block = stateBlock({ loading: s.loading && !s.pages.length, error: s.error, empty: !s.loading && !s.pages.length,
-            loadingText: 'Loading scenes…', emptyText: 'This book has no scene pages yet — they are created when scenes first render (Render section).',
+            loadingText: 'Loading scenes…', emptyText: 'This book has no scene pages yet — they are created when scenes first render (Render section), or use Add scene above to write one yourself.',
             testids: { empty: 'pb-scenes-empty' } });
         if (block) return block;
         let sel = syncScene(ctx);

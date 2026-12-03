@@ -204,7 +204,7 @@ async function reimageApparel(entity, inst) {
                             images.forEach(function (img) { if (img.objectId) page.clearContextObject(img.objectId); });
 
                             if (cinst.entity.style === 'selfie') {
-                                let selfieTag = await getOrCreateSharingTag('selfie', 'data.data');
+                                let selfieTag = await getOrCreateSharingTag('selfie', 'data.data', images[0]);
                                 if (selfieTag) {
                                     for (let img of images) {
                                         await am7client.member('data.tag', selfieTag.objectId, null, 'data.data', img.objectId, true);

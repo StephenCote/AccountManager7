@@ -32,6 +32,7 @@ import { stateBlock, dirtyMark } from '../components/bookUi.js';
 import { registerDirty, guardDirty, guardedRoute } from '../components/dirtyGuard.js';
 import { setActivity, clearActivity } from '../workflows/bookActivity.js';
 import { editRoute, editLink, readRoute } from '../workflows/bookWorkspaceNav.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 
 // ── REST base ─────────────────────────────────────────────────────────
 
@@ -4752,12 +4753,12 @@ function renderSceneCard(scene, idx) {
                 disabled: scene._saving || roleWarning,
                 oninput: function (e) { scene.sdPrompt = e.target.value; markSceneDirty(scene, 'sdPrompt'); m.redraw(); }
             }),
-            reviewSceneImageUrls[oid] ? m('img', {
-                class: 'cb-scene-image mt-2 rounded border border-gray-200 dark:border-gray-700 max-h-40 object-cover',
+            reviewSceneImageUrls[oid] ? m('img', Object.assign({
+                class: 'cb-scene-image mt-2 rounded border border-gray-200 dark:border-gray-700 max-h-40 object-cover cursor-pointer hover:opacity-80',
                 'data-scene-oid': oid,
                 src: reviewSceneImageUrls[oid],
                 alt: 'Page ' + (idx + 1) + ' image'
-            }) : null,
+            }, imageViewAttrs(reviewSceneImageUrls[oid], 'Page ' + (idx + 1)))) : null,
             m('div', { class: 'flex items-center gap-2 mt-1' }, [
                 // One way to commit: the card's Save (cb-page-save) saves the prompt with the page's other edits, and
                 // Re-render saves any pending edits before it renders. (The separate "Save prompt" button is gone.)

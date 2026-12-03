@@ -34,7 +34,20 @@ const socialSharingMap = {
     'UNKNOWN': null
 };
 
-async function getOrCreateSharingTag(tagName, objectType) {
+/**
+ * Get or create the tag `tagName` (of tag type `objectType`).
+ * Pass `target` — the record the tag is about to be applied to ({objectId}, optionally with its model
+ * under am7model.jsonModelKey; default data.data) — and the SERVER picks the group: the Tags group of the
+ * world the target lives in (a PictureBook character's portrait → that book world's Tags), else ~/Tags.
+ * Without a target this keeps the legacy behavior: any readable tag of that name/type, else a new one in ~/Tags.
+ */
+async function getOrCreateSharingTag(tagName, objectType, target) {
+    if (target && target.objectId) {
+        let targetType = target[am7model.jsonModelKey] || 'data.data';
+        let tag = await am7client.resolveTag(targetType, target.objectId, tagName, objectType);
+        if (tag && tag.objectId) return tag;
+        console.warn('resolveTag failed for "' + tagName + '" on ' + targetType + '/' + target.objectId + '; falling back to ~/Tags');
+    }
     let q = am7client.newQuery('data.tag');
     q.field('name', tagName);
     q.field('type', objectType);
@@ -56,7 +69,7 @@ async function getOrCreateSharingTag(tagName, objectType) {
 async function applySharingTag(image, wearLevelName) {
     let ctx = socialSharingMap[wearLevelName];
     if (!ctx) return;
-    let tag = await getOrCreateSharingTag(ctx, 'data.data');
+    let tag = await getOrCreateSharingTag(ctx, 'data.data', image);
     if (!tag) return;
     await am7client.member('data.tag', tag.objectId, null, 'data.data', image.objectId, true);
 }
@@ -93,13 +106,13 @@ async function tagImage(x, inst, isCharPerson, wearLevel, cinst) {
     page.toast('info', 'Auto-tagging ' + (x.name || 'image') + '...', 5000);
     await am7client.applyImageTags(x.objectId);
     if (isCharPerson) {
-        let nameTag = await getOrCreateSharingTag(inst.api.name(), inst.model.name);
+        let nameTag = await getOrCreateSharingTag(inst.api.name(), inst.model.name, x);
         if (nameTag) await am7client.member('data.tag', nameTag.objectId, null, 'data.data', x.objectId, true);
-        let imageNameTag = await getOrCreateSharingTag(inst.api.name(), 'data.data');
+        let imageNameTag = await getOrCreateSharingTag(inst.api.name(), 'data.data', x);
         if (imageNameTag) await am7client.member('data.tag', imageNameTag.objectId, null, 'data.data', x.objectId, true);
     }
     if (cinst.entity.style === 'selfie') {
-        let selfieTag = await getOrCreateSharingTag('selfie', 'data.data');
+        let selfieTag = await getOrCreateSharingTag('selfie', 'data.data', x);
         if (selfieTag) await am7client.member('data.tag', selfieTag.objectId, null, 'data.data', x.objectId, true);
     }
 }
@@ -583,9 +596,9 @@ async function createApparelSequence(inst, cinst, am7olio) {
                 await am7client.patchAttribute(x, 'wearLevel', 'NUDE/' + nudeIdx);
                 await applySharingTag(x, 'NUDE');
                 await am7client.applyImageTags(x.objectId);
-                let nameTag = await getOrCreateSharingTag(inst.api.name(), inst.model.name);
+                let nameTag = await getOrCreateSharingTag(inst.api.name(), inst.model.name, x);
                 if (nameTag) await am7client.member('data.tag', nameTag.objectId, null, 'data.data', x.objectId, true);
-                let imageNameTag = await getOrCreateSharingTag(inst.api.name(), 'data.data');
+                let imageNameTag = await getOrCreateSharingTag(inst.api.name(), 'data.data', x);
                 if (imageNameTag) await am7client.member('data.tag', imageNameTag.objectId, null, 'data.data', x.objectId, true);
                 images.push(x);
             }
@@ -633,12 +646,12 @@ async function createApparelSequence(inst, cinst, am7olio) {
             await am7client.patchAttribute(x, 'wearLevel', lvls[i] + '/' + levelIndex);
             await applySharingTag(x, lvls[i]);
             await am7client.applyImageTags(x.objectId);
-            let nameTag = await getOrCreateSharingTag(inst.api.name(), inst.model.name);
+            let nameTag = await getOrCreateSharingTag(inst.api.name(), inst.model.name, x);
             if (nameTag) await am7client.member('data.tag', nameTag.objectId, null, 'data.data', x.objectId, true);
-            let imageNameTag = await getOrCreateSharingTag(inst.api.name(), 'data.data');
+            let imageNameTag = await getOrCreateSharingTag(inst.api.name(), 'data.data', x);
             if (imageNameTag) await am7client.member('data.tag', imageNameTag.objectId, null, 'data.data', x.objectId, true);
             if (cinst.entity.style === 'selfie') {
-                let selfieTag = await getOrCreateSharingTag('selfie', 'data.data');
+                let selfieTag = await getOrCreateSharingTag('selfie', 'data.data', x);
                 if (selfieTag) await am7client.member('data.tag', selfieTag.objectId, null, 'data.data', x.objectId, true);
             }
             images.push(x);

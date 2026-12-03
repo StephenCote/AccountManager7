@@ -17,6 +17,7 @@ import { dirtyMark } from '../components/bookUi.js';
 import { chip } from '../components/pageHeader.js';
 import { btn } from '../components/buttons.js';
 import { editLink, ensureSelection } from './bookWorkspaceNav.js';
+import { imageViewAttrs } from '../components/imageViewLink.js';
 
 /**
  * PictureBook "Manage Characters" workflow — review/edit extracted charPerson records for a book:
@@ -778,7 +779,7 @@ const WardrobeThumb = {
     },
     view: function (vnode) {
         return vnode.state.url
-            ? m('img', { 'data-testid': 'pb-wd-thumb', src: vnode.state.url, class: 'w-16 h-16 object-cover rounded border border-gray-200 dark:border-gray-700' })
+            ? m('img', Object.assign({ 'data-testid': 'pb-wd-thumb', src: vnode.state.url, class: 'w-16 h-16 object-cover rounded border border-gray-200 dark:border-gray-700 cursor-pointer hover:opacity-80' }, imageViewAttrs(vnode.state.url, 'Wardrobe reference')))
             : m('div', { 'data-testid': 'pb-wd-thumb-loading', class: 'w-16 h-16 rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center' },
                 m('span', { class: 'material-symbols-outlined text-gray-400' }, 'image'));
     }
@@ -1369,7 +1370,7 @@ const PortraitImage = {
     },
     view: function (vnode) {
         return vnode.state.url
-            ? m('img', { src: vnode.state.url, class: 'max-w-[200px] max-h-[200px] rounded' })
+            ? m('img', Object.assign({ 'data-testid': 'pb-char-portrait', src: vnode.state.url, class: 'max-w-[200px] max-h-[200px] rounded cursor-pointer hover:opacity-80' }, imageViewAttrs(vnode.state.url, 'Portrait')))
             : m('div', { class: 'text-sm text-gray-500' }, 'Loading portrait…');
     }
 };

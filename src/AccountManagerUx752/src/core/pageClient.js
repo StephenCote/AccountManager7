@@ -1189,7 +1189,8 @@ const page = {
     imageView: function(imageObj) {
         if (!imageObj) return;
         let org = am7client.dotPath(am7client.currentOrganization);
-        let fullUrl = applicationPath + "/media/" + org + "/data.data" + (imageObj.groupPath || "") + "/" + (imageObj.name || "");
+        /// `src`: an already-resolved full-size URL (PictureBook/ChapBook thumbnails, components/imageViewLink.js).
+        let fullUrl = imageObj.src || (applicationPath + "/media/" + org + "/data.data" + (imageObj.groupPath || "") + "/" + (imageObj.name || ""));
         Dialog.open({
             title: imageObj.name || 'Image',
             size: 'lg',

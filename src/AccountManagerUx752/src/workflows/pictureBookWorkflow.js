@@ -1617,6 +1617,40 @@ export async function rejectLocationProposal(pb2BookObjectId, proposalObjectId, 
 }
 
 /**
+ * POST /{book}/scene {afterSceneObjectId?, title?} — add a blank, user-authored scene to an existing PictureBook,
+ * seated after `afterSceneObjectId` (appended when null) and the book reindexed (PbServiceFacade.addScene).
+ * → {sceneObjectId, sceneIndex, name, title, created}. 403 not an editor, 404 book / after-scene, 409 ChapBook or a
+ * book still creating scene records lazily; the server's message is thrown verbatim.
+ */
+export async function addScene(pb2BookObjectId, afterSceneObjectId, title) {
+    let body = {};
+    if (afterSceneObjectId) body.afterSceneObjectId = String(afterSceneObjectId);
+    if (title != null && String(title).trim()) body.title = String(title).trim();
+    return await wfFetch('/' + pb2BookObjectId + '/scene', { method: 'POST', body: body }, 'addScene failed');
+}
+
+/**
+ * PUT /{book}/scene/{scene}/characters {characterObjectIds:[...]} — replace the scene's cast (an empty list clears it).
+ * The server updates the scene roster and, when the scene has a composition, its actor rows, and marks the scene
+ * stale (PbServiceFacade.setSceneCharacters).
+ * → {sceneObjectId, characters:[{objectId,name}], added, removed, actorsAdded, actorsRemoved, compositionUpdated, nodeStale}.
+ */
+export async function setSceneCharacters(pb2BookObjectId, sceneObjectId, characterObjectIds) {
+    let r = await wfFetch('/' + pb2BookObjectId + '/scene/' + sceneObjectId + '/characters',
+        { method: 'PUT', body: { characterObjectIds: (characterObjectIds || []).map(String) } }, 'setSceneCharacters failed');
+    r = r || {};
+    return Object.assign({}, r, {
+        characters: Array.isArray(r.characters) ? r.characters : [],
+        added: Array.isArray(r.added) ? r.added : [],
+        removed: Array.isArray(r.removed) ? r.removed : [],
+        actorsAdded: r.actorsAdded || 0,
+        actorsRemoved: r.actorsRemoved || 0,
+        compositionUpdated: !!r.compositionUpdated,
+        nodeStale: !!r.nodeStale
+    });
+}
+
+/**
  * PUT /{book}/scene/{scene}/location {locationObjectId?, variantObjectId?} — only non-null keys are sent; `{}` clears.
  * → {sceneObjectId, locationObjectId, locationName, variantObjectId, variantName, updated, nodeStale, pinned, nodeStatus}.
  * A pinned scene node is not a 409 here: the scene is repointed and `pinned:true` says Render will skip it.
