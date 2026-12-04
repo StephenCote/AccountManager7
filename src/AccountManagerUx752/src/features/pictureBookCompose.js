@@ -36,7 +36,7 @@ import { SdConfigPanel } from '../components/SdConfigPanel.js';
 import { PbPlanInspector } from '../components/PbPlanInspector.js';
 import { DEFAULT_CHAT_CONFIG_NAMES, withChatConfig, chatConfigLabel, resolveDefaultChatConfig, renderChatConfigControl } from '../components/pbChatConfig.js';
 import { applicationPath } from '../core/config.js';
-import { pollJob, listCharacters } from '../workflows/sceneExtractor.js';
+import { pollJob, listCharacters, loadPictureBook, castIdsFromScenes } from '../workflows/sceneExtractor.js';
 import { BTN, BTN_PRIMARY } from '../components/buttons.js';
 import { pageHeader } from '../components/pageHeader.js';
 import { INPUT, CHIP, WARN_CHIP, field, stateBlock, masterDetail } from '../components/bookUi.js';
@@ -1312,19 +1312,47 @@ function openComposeDialog() {
     });
 }
 
+/**
+ * Pure: the Add actor character options. A series chapter's /characters list is the WHOLE series cast (the series
+ * shares one world population), so with `chapterOnly` on and the chapter's cast read (castIds, from the book's
+ * scenes[].characters - the same source as Edit > Characters' "This chapter only"), only the characters this
+ * book's scenes name are offered, plus the current pick so the select never points at a hidden option.
+ */
+export function addActorOptions(list, castIds, chapterOnly, pickedObjectId) {
+    list = Array.isArray(list) ? list : [];
+    if (!chapterOnly || !castIds) return list;
+    return list.filter(function (c) { return castIds[c.objectId] || (pickedObjectId && c.objectId === pickedObjectId); });
+}
+
+/** Pure: offer the chapter filter only when it would actually narrow the list (some, but not all, are in the cast). */
+export function chapterFilterUseful(list, castIds) {
+    if (!castIds || !Array.isArray(list) || !list.length) return false;
+    let inCast = list.filter(function (c) { return castIds[c.objectId]; }).length;
+    return inCast > 0 && inCast < list.length;
+}
+
 async function openAddActorDialog() {
     if (!board || isChapBookPage()) return;
-    let st = { characterObjectId: '', description: '', role: 'supporting', loading: true, error: null };
+    let st = { characterObjectId: '', description: '', role: 'supporting', loading: true, error: null, chapterOnly: false, castIds: null };
     let list = characters;
     Dialog.open({
         title: 'Add actor',
         size: 'md',
         content: {
             view: function () {
+                let opts = addActorOptions(list, st.castIds, st.chapterOnly, st.characterObjectId);
+                let showFilter = chapterFilterUseful(list, st.castIds);
                 return m('div', { 'data-testid': 'pb-cmp-actor-add-dialog', class: 'space-y-3 text-sm' }, [
                     field('Character', m('select', { 'data-testid': 'pb-cmp-add-actor-character', class: INPUT, value: st.characterObjectId, onchange: function (e) { st.characterObjectId = e.target.value; } }, [
                         m('option', { value: '' }, st.loading ? '(loading characters…)' : '(unnamed — describe below)')
-                    ].concat(list.map(function (c) { return m('option', { value: c.objectId, selected: c.objectId === st.characterObjectId }, c.name || c.objectId); })))),
+                    ].concat(opts.map(function (c) { return m('option', { value: c.objectId, selected: c.objectId === st.characterObjectId }, c.name || c.objectId); })))),
+                    showFilter ? m('label', { class: 'flex items-center gap-2 text-xs' }, [
+                        m('input', { type: 'checkbox', 'data-testid': 'pb-cmp-add-actor-chapter-only', checked: st.chapterOnly, onchange: function (e) { st.chapterOnly = e.target.checked; } }),
+                        m('span', 'This chapter only'),
+                        m('span', { class: 'text-gray-500' }, st.chapterOnly
+                            ? '(' + opts.length + ' of ' + list.length + ' characters — the ones the scenes of this chapter name)'
+                            : '(' + list.length + ' series characters)')
+                    ]) : null,
                     field('Description (for an unnamed actor)', m('input', { 'data-testid': 'pb-cmp-add-actor-description', class: INPUT, value: st.description, placeholder: 'a passing fisherman', oninput: function (e) { st.description = e.target.value; } })),
                     field('Role', enumSelect('pb-cmp-add-actor-role', roleOptions(), st.role, function (v) { st.role = v; })),
                     st.error ? m('div', { class: 'text-xs text-red-600' }, st.error) : null
@@ -1351,12 +1379,16 @@ async function openAddActorDialog() {
             }
         ]
     });
+    // The chapter cast is read on every open (one GET), not cached with `characters`: a merge or delete in
+    // Edit > Characters rewrites scenes[].characters. A failure only hides the filter.
+    let castRead = loadPictureBook(bookObjectId).then(function (scenes) { st.castIds = castIdsFromScenes(scenes); }, function () { st.castIds = null; });
     try {
         if (!characters.length) characters = await listCharacters(bookObjectId);
         list = characters;
     } catch (e) {
         st.error = (e && e.message) || 'The book characters could not be listed';
     }
+    await castRead;
     st.loading = false;
     m.redraw();
 }

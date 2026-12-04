@@ -146,6 +146,7 @@ function wire(o) {
     // Those two reads are answered here (a described STORY book, so Quick start is allowed) and recorded apart, so
     // `calls` keeps the board's own request order that every test below asserts on.
     calls.gateReads = [];
+    calls.castReads = [];
     // am7client.search goes through m.request (XHR), not fetch, so the bookType read is stubbed on am7client itself.
     vi.spyOn(am7client, 'search').mockImplementation(async (q) => {
         if (q && q.entity && q.entity.type === 'olio.pb.book') {
@@ -159,6 +160,12 @@ function wire(o) {
         let url = String(u).replace(/^.*\/rest\//, '/rest/');
         let method = (init && init.method) || 'GET';
         let body = init && typeof init.body === 'string' ? JSON.parse(init.body) : null;
+        // The Add actor dialog reads the book's scenes (scenes[].characters) for its "This chapter only" filter;
+        // recorded apart like the gate reads, answered with o.scenes (default: no scenes, so no filter).
+        if (method === 'GET' && url === PB + '/scenes') {
+            calls.castReads.push({ url, method });
+            return jsonResponse(200, o.scenes || []);
+        }
         if (method === 'GET' && url === PB + '/style') {
             calls.gateReads.push({ url, method });
             return jsonResponse(200, o.style || { bookObjectId: BOOK, effective: { fields: { description: 'ink wash, muted palette' } } });
@@ -825,6 +832,63 @@ describe('actor rows', () => {
         expect(container.textContent).toContain('Pick a character or describe the actor');
         expect(calls.length).toBe(0);
         m.render(container, null);
+    });
+    it('Add actor offers "This chapter only" for a series chapter and narrows the list to the chapter cast', async () => {
+        seedBoard({ characters: [{ objectId: 'c1', name: 'Alice' }, { objectId: 'c2', name: 'Bob' }, { objectId: 'c3', name: 'Cara' }] });
+        let calls = wire({
+            scenes: [{ objectId: 's1', characters: ['c1'] }, { objectId: 's2', characters: [{ objectId: 'c3' }] }],
+            route: (method, url) => method === 'POST' && url === PB + '/composition/comp-1/actor' ? jsonResponse(201, editResultWire({ actorObjectId: 'a2', created: true, actor: actorWire({ objectId: 'a2', characterObjectId: 'c3', characterName: 'Cara' }) })) : null
+        });
+        one(view(), 'pb-cmp-actor-add').attrs.onclick();
+        let container = document.createElement('div');
+        m.render(container, Dialog.loadDialogs());
+        await waitFor(() => { m.render(container, Dialog.loadDialogs()); return container.querySelector('[data-testid=pb-cmp-add-actor-chapter-only]'); });
+        expect(calls.castReads.map(c => c.method + ' ' + c.url)).toEqual(['GET ' + PB + '/scenes']);
+        let opts = () => Array.from(container.querySelector('[data-testid=pb-cmp-add-actor-character]').options).map(o => o.value);
+        let box = container.querySelector('[data-testid=pb-cmp-add-actor-chapter-only]');
+        expect(box.checked).toBe(false);
+        expect(opts()).toEqual(['', 'c1', 'c2', 'c3']);
+        box.checked = true;
+        box.dispatchEvent(new Event('change'));
+        m.render(container, Dialog.loadDialogs());
+        expect(opts()).toEqual(['', 'c1', 'c3']);
+        let sel = container.querySelector('[data-testid=pb-cmp-add-actor-character]');
+        sel.value = 'c3';
+        sel.dispatchEvent(new Event('change'));
+        container.querySelector('[data-testid=pb-cmp-add-actor-submit]').click();
+        await settled(calls);
+        expect(seqOf(calls)[0]).toBe('POST ' + PB + '/composition/comp-1/actor');
+        expect(calls[0].body).toEqual({ characterObjectId: 'c3', role: 'supporting' });
+        m.render(container, null);
+    });
+    it('Add actor hides the chapter filter when every character is in the cast, or the scenes read fails', async () => {
+        seedBoard({ characters: [{ objectId: 'c1', name: 'Alice' }, { objectId: 'c2', name: 'Bob' }] });
+        wire({ scenes: [{ objectId: 's1', characters: ['c1', 'c2'] }] });
+        one(view(), 'pb-cmp-actor-add').attrs.onclick();
+        let container = document.createElement('div');
+        m.render(container, Dialog.loadDialogs());
+        await waitFor(() => { m.render(container, Dialog.loadDialogs()); return !container.textContent.includes('loading characters'); });
+        expect(container.querySelector('[data-testid=pb-cmp-add-actor-chapter-only]')).toBe(null);
+        m.render(container, null);
+        Dialog.close();
+    });
+});
+
+describe('Add actor chapter filter helpers', () => {
+    it('addActorOptions keeps the cast plus the current pick, and is a no-op when off or unread', () => {
+        let list = [{ objectId: 'a' }, { objectId: 'b' }, { objectId: 'c' }];
+        let cast = { a: true };
+        expect(cmp.addActorOptions(list, cast, false, '').map(c => c.objectId)).toEqual(['a', 'b', 'c']);
+        expect(cmp.addActorOptions(list, null, true, '').map(c => c.objectId)).toEqual(['a', 'b', 'c']);
+        expect(cmp.addActorOptions(list, cast, true, '').map(c => c.objectId)).toEqual(['a']);
+        expect(cmp.addActorOptions(list, cast, true, 'c').map(c => c.objectId)).toEqual(['a', 'c']);
+    });
+    it('chapterFilterUseful only when the cast is a non-empty strict subset', () => {
+        let list = [{ objectId: 'a' }, { objectId: 'b' }];
+        expect(cmp.chapterFilterUseful(list, null)).toBe(false);
+        expect(cmp.chapterFilterUseful(list, {})).toBe(false);
+        expect(cmp.chapterFilterUseful(list, { a: true, b: true })).toBe(false);
+        expect(cmp.chapterFilterUseful(list, { a: true })).toBe(true);
     });
 });
 

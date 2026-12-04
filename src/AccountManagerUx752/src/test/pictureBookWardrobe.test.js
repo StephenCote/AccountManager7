@@ -14,6 +14,7 @@ import m from 'mithril';
 import { Dialog } from '../components/dialogCore.js';
 import { page } from '../core/pageClient.js';
 import { am7client } from '../core/am7client.js';
+import { am7model } from '../core/model.js';
 
 const BOOK = 'book-1';
 const PB = '/rest/olio/picture-book/' + BOOK;
@@ -485,3 +486,46 @@ describe('Pin scene tags — POST /{book}/wardrobe/migrate-scene-tags, then re-r
         expect(page.toast).toHaveBeenCalledWith('warning', 'scene 7: two actors named Alice');
     });
 });
+
+// ─────────────────── one apparel list in the detail (Wardrobe replaces "Apparel") ───────────────────
+
+describe('character detail — Wardrobe and Apparel are not both listed', () => {
+    function detailWith(entity) {
+        pbc.__setPbCharStateForTest({ selectedInst: { entity: Object.assign({ objectId: 'c1', name: 'Alice' }, entity || {}) } });
+        return pbc.__pbCharRenderDetailForTest();
+    }
+    it('with the Wardrobe shown, the generic Apparel list is not rendered and Generate New Outfit sits on the Wardrobe', () => {
+        seedLoaded([entryWire()]);
+        let v = detailWith({ store: { apparel: [{ objectId: 'ap1', name: 'Day dress', inuse: true }] } });
+        expect(byTestId(v, 'pb-wd').length).toBe(1);
+        expect(byTestId(v, 'pbchar-apparel').length).toBe(0);
+        expect(textOf(one(v, 'pb-wd-outfit-builder'))).toBe('Generate New Outfit');
+        expect(byTestId(v, 'pb-wd-tag').length).toBe(1);
+    });
+    it('without the Wardrobe (not standalone / workspace), the Apparel list is still the one shown', () => {
+        pbc.__setPbCharStateForTest({ standalone: false });
+        let v = detailWith({ store: { apparel: [{ objectId: 'ap1', name: 'Day dress', inuse: true }] } });
+        expect(byTestId(v, 'pb-wd').length).toBe(0);
+        expect(byTestId(v, 'pbchar-apparel').length).toBe(1);
+        expect(textOf(v)).toContain('Day dress');
+    });
+    it('the Wardrobe entry Tag sends the legacy scene tag for that apparel and re-reads the wardrobe', async () => {
+        seedLoaded([entryWire()]);
+        let calls = wire({ route: (method, url) => method === 'PUT' && /\/character\/c1\/apparel\/ap1\/scene-tag$/.test(url) ? jsonResponse(200, { tagged: true }) : (method === 'GET' && /\/characters$/.test(url) ? jsonResponse(200, []) : null) });
+        // tagApparel re-opens the detail (selectCharacter: getFull, then the one wardrobe read).
+        vi.spyOn(am7client, 'getFull').mockResolvedValue({ objectId: 'c1', name: 'Alice' });
+        vi.spyOn(am7model, 'prepareInstance').mockImplementation((entity) => ({ entity }));
+        let v = detailWith();
+        let entry = one(v, 'pb-wd-entry-ap1');
+        one(entry, 'pb-wd-tag-input').attrs.oninput({ target: { value: '3' } });
+        one(pbc.__pbCharRenderDetailForTest(), 'pb-wd-tag').attrs.onclick();
+        // The button does not return tagApparel's promise: wait for the re-read it ends with.
+        let until = Date.now() + 2000;
+        while (!calls.some(c => c.method === 'GET' && c.url === PB + '/character/c1/wardrobe') && Date.now() < until) await new Promise(r => setTimeout(r, 2));
+        let tag = calls.find(c => c.method === 'PUT' && /scene-tag$/.test(c.url));
+        expect(tag && tag.body).toEqual({ sceneIndex: 3 });
+        expect(calls.some(c => c.method === 'GET' && c.url === PB + '/character/c1/wardrobe')).toBe(true);
+        expect(page.toast).toHaveBeenCalledWith('success', 'Apparel tagged for scene 3');
+    });
+});
+

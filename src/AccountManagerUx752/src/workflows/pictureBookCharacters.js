@@ -4,7 +4,7 @@ import { am7model } from '../core/model.js';
 import { page } from '../core/pageClient.js';
 import { Dialog } from '../components/dialogCore.js';
 import { renderRange } from '../components/formFieldRenderers.js';
-import { listCharacters, tagApparelSceneIndex, mergeCharacters, deleteCharacter, resolveImageUrl, pollJob, loadPictureBook } from './sceneExtractor.js';
+import { listCharacters, tagApparelSceneIndex, mergeCharacters, deleteCharacter, resolveImageUrl, pollJob, loadPictureBook, castIdsFromScenes } from './sceneExtractor.js';
 import {
     getAffectedBy, bookPages, renderScene, unpinNode, isPinnedRefusal,
     getStyle, normalizeStyle, styleHasDescription, renderGate, isStyleRequiredRefusal, isChapBookType,
@@ -148,17 +148,6 @@ function resetState() {
     unregisterDirty(DIRTY_KEY);
 }
 
-/** Pure: the charPerson objectIds named by a scene list's `characters` arrays, as a lookup. */
-function castIdsFromScenes(scenes) {
-    let ids = {};
-    (Array.isArray(scenes) ? scenes : []).forEach(function (s) {
-        (s && Array.isArray(s.characters) ? s.characters : []).forEach(function (c) {
-            let id = typeof c === 'string' ? c : (c && c.objectId);
-            if (id) ids[id] = true;
-        });
-    });
-    return ids;
-}
 
 /**
  * Read this book's scenes and collect the characters they name. Re-read on force (after a merge / delete / refresh).
@@ -827,6 +816,17 @@ function renderWardrobeEntry(e) {
                 title: 'Render a reference image of this outfit on the character (a job; the image lands in the apparel gallery)',
                 onclick: function () { doRenderReference(e); }
             }, run ? 'Rendering…' : (e.referenceObjectId ? 'Re-render reference' : 'Render reference')),
+            m('div', { class: 'flex items-center gap-1' }, [
+                m('input', {
+                    type: 'number', min: '0', placeholder: 'scene #',
+                    'data-testid': 'pb-wd-tag-input',
+                    class: 'text-field-compact w-16',
+                    title: 'Legacy scene tag: "Pin scene tags to actors" pins this outfit onto the actor of that scene',
+                    value: sceneTagInputs[e.objectId] || '',
+                    oninput: function (ev) { sceneTagInputs[e.objectId] = ev.target.value; }
+                }),
+                m('button', { 'data-testid': 'pb-wd-tag', class: 'btn btn-sm', disabled: !!wardrobeBusy, onclick: function () { tagApparel(e.objectId); } }, 'Tag')
+            ]),
             m('a', {
                 href: '#', class: 'text-xs text-blue-600 dark:text-blue-400 hover:underline text-center',
                 onclick: function (ev) { ev.preventDefault(); openInNewTab('olio.apparel', e.objectId); }
@@ -890,7 +890,10 @@ function renderWardrobePanel() {
         ]);
     }
     return m('div', { 'data-testid': 'pb-wd', class: 'p-2 rounded border border-gray-200 dark:border-gray-700' }, [
-        m('div', { class: 'font-medium mb-1' }, 'Wardrobe'),
+        m('div', { class: 'flex items-center justify-between mb-1' }, [
+            m('div', { class: 'font-medium' }, 'Wardrobe'),
+            m('button', { 'data-testid': 'pb-wd-outfit-builder', class: 'btn btn-sm', disabled: !!wardrobeBusy, onclick: doOutfitBuilder }, 'Generate New Outfit')
+        ]),
         body
     ]);
 }
@@ -1420,6 +1423,7 @@ function renderDetail() {
     if (!selectedInst) {
         return m('div', { class: 'text-sm text-gray-500 p-4' }, 'Loading…');
     }
+    let wardrobePanel = renderWardrobePanel();
     return m('div', { class: 'flex flex-col gap-4 p-4' }, [
         m('div', { class: 'flex items-start justify-between gap-4' }, [
             editingIdentity ? renderIdentityEditor() : m('div', { class: 'min-w-0' }, [
@@ -1455,7 +1459,7 @@ function renderDetail() {
             ])
         ]),
         renderAffectedPanel(),
-        renderWardrobePanel(),
+        wardrobePanel,
         m('div', [
             m('div', { class: 'font-medium mb-1' }, 'Portrait'),
             renderPortraitPanel()
@@ -1467,7 +1471,10 @@ function renderDetail() {
             ]),
             renderStatisticsPanel()
         ]),
-        m('div', [
+        // The Wardrobe panel and this list read the same store.apparel; when the Wardrobe is shown (V3) it carries
+        // everything this list did (Open, the legacy scene tag, Generate New Outfit, in-use as "Default"), so the
+        // list is shown only where the Wardrobe is not.
+        wardrobePanel ? null : m('div', { 'data-testid': 'pbchar-apparel' }, [
             m('div', { class: 'flex items-center justify-between mb-1' }, [
                 m('div', { class: 'font-medium' }, 'Apparel'),
                 m('button', { class: 'btn', onclick: doOutfitBuilder }, 'Generate New Outfit')
@@ -1749,6 +1756,7 @@ export const __pbCharSetDefaultForTest = doSetDefault;
 export const __pbCharRenderReferenceForTest = doRenderReference;
 export const __pbCharMigrateSceneTagsForTest = doMigrateSceneTags;
 export const __pbCharDoReimageForTest = doReimage;
+export const __pbCharRenderDetailForTest = renderDetail;
 export const __pbCharMergeSelectedForTest = doMergeSelected;
 export const __pbCharDeleteSelectedForTest = doDeleteSelected;
 export const __pbCharSaveStatDraftForTest = saveStatDraft;

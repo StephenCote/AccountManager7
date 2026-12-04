@@ -402,6 +402,22 @@ async function loadPictureBook(bookObjectId) {
 }
 
 /**
+ * Pure: the charPerson objectIds named by a scene list's `characters` arrays (loadPictureBook's rows), as a
+ * lookup. The book meta's scenes[].characters is the source of truth for "who is in this book/chapter" - see
+ * pictureBookCharacters.loadChapterCast. Entries may be ids or {objectId} maps.
+ */
+function castIdsFromScenes(scenes) {
+    let ids = {};
+    (Array.isArray(scenes) ? scenes : []).forEach(function (s) {
+        (s && Array.isArray(s.characters) ? s.characters : []).forEach(function (c) {
+            let id = typeof c === 'string' ? c : (c && c.objectId);
+            if (id) ids[id] = true;
+        });
+    });
+    return ids;
+}
+
+/**
  * Load the book's stored olio.sd.config (GET /{bookObjectId}/settings; written server-side by the
  * V3 render / book settings). Returns null if the book has none.
  * @param {string} bookObjectId - book group objectId
@@ -768,6 +784,7 @@ export {
     cancelPictureBook,
     regenerateBlurb,
     loadPictureBook,
+    castIdsFromScenes,
     getBookSdConfig,
     reorderScenes,
     setSceneStatus,
