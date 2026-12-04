@@ -1850,7 +1850,7 @@ function renderCanvas() {
     return m('section', { 'data-testid': 'pb-cmp-canvas-section', class: 'border rounded dark:border-gray-700 p-2 mb-3' }, [
         m('div', { class: 'flex items-center gap-2 mb-1' }, [m('h3', { class: 'text-sm font-semibold' }, 'Placement'),
             m('span', { class: 'text-[11px] text-gray-500' }, 'Drag a box to move it, then Save its row. Boxes are fractions of the page (' + (plan && plan.canvas && plan.canvas.width ? plan.canvas.width + '×' + plan.canvas.height : '4:3') + ').')]),
-        m('div', { 'data-testid': 'pb-cmp-canvas', class: 'relative w-full bg-gray-100 dark:bg-gray-800 border border-dashed border-gray-300 dark:border-gray-600 rounded overflow-hidden', style: { aspectRatio: String(aspect), touchAction: 'none' } },
+        m('div', { 'data-testid': 'pb-cmp-canvas', class: 'relative isolate w-full bg-gray-100 dark:bg-gray-800 border border-dashed border-gray-300 dark:border-gray-600 rounded overflow-hidden', style: { aspectRatio: String(aspect), touchAction: 'none' } },
             board.actors.map(function (a) { return canvasBox('actor', a, edits.actors[a.objectId], actorLabel(a)); })
                 .concat(board.elements.map(function (el) { return canvasBox('element', el, edits.elements[el.objectId], el.description || el.elementType || 'element'); })))
     ]);

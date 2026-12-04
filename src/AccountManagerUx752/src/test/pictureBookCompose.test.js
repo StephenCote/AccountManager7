@@ -535,6 +535,10 @@ describe('canvas', () => {
         seedBoard({ plan: null });
         let v = view();
         expect(one(v, 'pb-cmp-canvas').attrs.style.aspectRatio).toBe(String(4 / 3));
+        // Boxes carry z-index up to 1000 (1000 - depth); the canvas must be its own stacking context or the
+        // front-most box paints over every dialog (Dialog z-index is 40 + 10 * depth) - the Add actor modal did.
+        let ca = one(v, 'pb-cmp-canvas').attrs;
+        expect(String(ca.className || ca.class || '').split(' ')).toContain('isolate');
         expect(textOf(one(v, 'pb-cmp-canvas-section'))).toContain('(4:3)');
     });
     it('dragging moves the row draft (not the persisted row) and marks the box moved until Save', () => {
