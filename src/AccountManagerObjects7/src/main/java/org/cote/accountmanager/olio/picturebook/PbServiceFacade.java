@@ -3329,13 +3329,13 @@ public class PbServiceFacade {
 	 * Read a series' style: {@code GET /series/{seriesObjectId}/style}. Find-only - never creates a style, a group
 	 * or an FK. Gate order: 401 → 400 → 404 (absent, or not readable by the caller). Every value in the DTO comes
 	 * from reads made as the caller ({@link PbStyleResolver#resolveSeries}, per-chapter {@code readBook} /
-	 * {@code readStyle}); the olio-principal read only proves existence. Who can read the series row: a universe
-	 * Reader can while the series has NO style; once {@code series.style} is set, PBAC follows that reference
-	 * (followReference) to a style in the series world's Book group, so only callers entitled to the series world
-	 * can read the row and everyone else gets this route's 404 (measured 2026-12-04, {@code TestPbSeriesStyle}
-	 * case05). A universe Reader on a style-less series sees the identity, {@code canEdit:false} and
-	 * {@code chapters: []}. The {@code truncatedAt} = series-style branch is kept for the race of a style that becomes
-	 * unreadable between the row read and the style read. Shape: {@code {seriesObjectId, seriesName, seriesTitle, canEdit, own,
+	 * {@code readStyle}); the olio-principal read only proves existence. Who can read the series row: any universe
+	 * Reader, whether or not a style is set - {@code olio.pb.series.style} is {@code followReference: false}
+	 * (Stephen, 2026-12-04), so PBAC no longer requires read on the style to read the row. The style is authorized
+	 * on its own read inside the resolver: a universe Reader not entitled to the series world gets 200 with the
+	 * series identity, {@code canEdit:false}, {@code chapters: []}, an empty chain, no effective values from the
+	 * series style, {@code truncatedAt} = the series style's objectId and {@code truncatedModel} =
+	 * {@code olio.pb.style}; a caller with no universe role gets 404 ({@code TestPbSeriesStyle} case05). Shape: {@code {seriesObjectId, seriesName, seriesTitle, canEdit, own,
 	 * styleGroupId, effective:{fields, taskModels, taskModelSources, qualityPreset, pageFormat, sdConfigName,
 	 * sources, origins}, chain:[{objectId, name, scope, locked, origin}], lockedBy, truncatedAt, truncatedModel,
 	 * cycleDetected, complete, chapters:[{bookObjectId, name, slug, chapter, ownStyleObjectId, ownLocked,

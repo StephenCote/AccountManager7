@@ -35,7 +35,8 @@
 			"baseModel": "olio.pb.style",
 			"type": "model",
 			"foreign": true,
-			"description": "V3 §4: a SERIES-scope style inherited by the chapter books of this series (§4.1). Null when the series declares none."
+			"followReference": false,
+			"description": "V3 §4: a SERIES-scope style inherited by the chapter books of this series (§4.1). Null when the series declares none. followReference false (2026-12-04, Stephen): reading the series row must not require read on its style (a universe Reader not entitled to the series world must still see the series); the style is authorized on its own read (PbStyleUtil.readStyle), and the row carries only the FK stub."
 		},
 		{
 			"name": "bookCount",

@@ -373,40 +373,57 @@ public class TestPbSeriesStyle extends BaseTest {
 		assertEquals(404, status(() -> PbServiceFacade.listSeriesBooks(owner, "00000000-0000-0000-0000-000000000000")));
 	}
 
-	/// MEASURED (PBAC trace, 2026-12-04): once series.style is set, the stranger (universe Reader, not entitled to the
-	/// series) can no longer read the series ROW at all - PolicyUtil follows the non-null `style` reference
-	/// (followReference) and the style sits in the series world's Book group, which only the series role pair can
-	/// read: `generic.policy.rule.onerequired ... olio.pb.style ... worlds.<slug>.book = false` -> AUDIT DENY on
-	/// olio.pb.series. So the stranger's GET is the same non-disclosing 404 as noRole's. The stranger's 200 (identity,
-	/// no chapters, canEdit false) is real only while the series has no style, asserted below with the FK cleared as a
-	/// labelled fixture step and restored in finally.
+	/// olio.pb.series.style is `followReference: false` (Stephen, 2026-12-04). Before that change PolicyUtil followed
+	/// the non-null `style` ref on every series-row read, and the style sits in the series world's Book group, which
+	/// only the series role pair can read - so once a style was set, a universe Reader not entitled to the series got
+	/// AUDIT DENY on the ROW itself (getSeriesStyle 404, readSeries / findSeriesBySlug null). Now the row is
+	/// authorized on its own, and the style is authorized on its own read (PbStyleUtil.readStyle in the resolver):
+	/// the stranger sees the series identity and a chain truncated AT the series style, with none of its values.
 	@Test
 	public void case05StrangerSeesIdentityOnlyNoRoleIs404() throws Exception {
 		BaseRecord s = ensureSeriesStyle();
-		assertEquals("stranger GET with a series style set: the followed style ref makes the row unreadable", 404,
-			status(() -> PbServiceFacade.getSeriesStyle(stranger, seriesOid)));
-		fixtureSetSeriesStyle(null);
-		try {
-			Map<String, Object> dto = PbServiceFacade.getSeriesStyle(stranger, seriesOid);
-			assertEquals(seriesOid, dto.get("seriesObjectId"));
-			assertEquals(Boolean.FALSE, dto.get("canEdit"));
-			assertNull("no own style", dto.get("own"));
-			assertNull("no style group disclosed to a non-editor", dto.get("styleGroupId"));
-			assertTrue("no chapters visible", list(dto, "chapters").isEmpty());
-			for(Map<String, Object> hop : list(dto, "chain")) {
-				assertEquals("only library hops can appear for a style-less series", "LIBRARY", hop.get("origin"));
-			}
-		}
-		finally {
-			fixtureSetSeriesStyle(s);
-		}
-		assertEquals(404, status(() -> PbServiceFacade.getSeriesStyle(noRole, seriesOid)));
+		String styleOid = s.get(FieldNames.FIELD_OBJECT_ID);
+		String seriesDescription = fields(PbServiceFacade.getSeriesStyle(owner, seriesOid)).get(FieldNames.FIELD_DESCRIPTION) + "";
+		assertEquals("fixture: the series style is set", styleOid, rawSeriesStyleOid());
+
+		/// Regression (failed before followReference:false): the series row itself is readable to the stranger
+		/// while a series style is set.
+		assertNotNull("readSeries as the universe-Reader stranger with a series style set",
+			PbSeriesUtil.readSeries(stranger, seriesOid, orgId));
+		BaseRecord bySlug = PbSeriesUtil.findSeriesBySlug(stranger, seriesSlug, orgId);
+		assertNotNull("findSeriesBySlug as the universe-Reader stranger with a series style set", bySlug);
+		assertEquals(seriesOid, bySlug.get(FieldNames.FIELD_OBJECT_ID));
+		/// ...while the style is still refused on its own read.
+		assertNull("the style itself is still unreadable to the stranger", PbStyleUtil.readStyle(stranger, styleOid, orgId));
+
+		Map<String, Object> dto = PbServiceFacade.getSeriesStyle(stranger, seriesOid);
+		assertEquals(seriesOid, dto.get("seriesObjectId"));
+		assertNotNull("series identity: name", dto.get("seriesName"));
+		assertEquals(Boolean.FALSE, dto.get("canEdit"));
+		assertNull("no own style disclosed", dto.get("own"));
+		assertNull("no style group disclosed to a non-editor", dto.get("styleGroupId"));
+		assertTrue("no chapters visible", list(dto, "chapters").isEmpty());
+		assertEquals("truncated AT the series style", styleOid, dto.get("truncatedAt"));
+		assertEquals("truncated on an olio.pb.style", OlioModelNames.MODEL_PB_STYLE, dto.get("truncatedModel"));
+		assertEquals(Boolean.FALSE, dto.get("complete"));
+		assertTrue("no hop walked past the truncation: " + dto.get("chain"), list(dto, "chain").isEmpty());
+		Map<String, Object> eff = fields(dto);
+		assertNotEquals("no series-style value leaks: " + eff, seriesDescription, String.valueOf(eff.get(FieldNames.FIELD_DESCRIPTION)));
+		/// The Java map carries every style field key; all are null (absent on the wire, NON_EMPTY).
+		assertTrue("no effective field values at all from a chain truncated at its first hop: " + eff,
+			eff.values().stream().allMatch(v -> v == null));
+		assertTrue("no field sourced from the series: " + dto.get("effective"), ((Map<?, ?>) ((Map<?, ?>) dto.get("effective")).get("origins")).isEmpty());
+
+		assertEquals("noRole control (no universe role): 404", 404, status(() -> PbServiceFacade.getSeriesStyle(noRole, seriesOid)));
+		assertNull("noRole cannot read the series row", PbSeriesUtil.readSeries(noRole, seriesOid, orgId));
 		assertEquals(404, status(() -> PbServiceFacade.getSeriesStyle(owner, "00000000-0000-0000-0000-000000000000")));
 		assertEquals(400, status(() -> PbServiceFacade.getSeriesStyle(owner, " ")));
 		assertEquals(401, status(() -> PbServiceFacade.getSeriesStyle(null, seriesOid)));
 	}
 
-	/// Refusals in gate order, and nothing is created or re-pointed.
+	/// Refusals in gate order, and nothing is created, re-pointed or patched. With followReference:false the stranger
+	/// can read the series row whether or not a style is set, so its PUT and lock are the 403 (entitlement before body
+	/// validation) in both states; noRole cannot read the row and gets the non-disclosing 404.
 	@Test
 	public void case06StrangerAndNoRoleWritesRefused() throws Exception {
 		BaseRecord styleRec = ensureSeriesStyle();
@@ -414,13 +431,24 @@ public class TestPbSeriesStyle extends BaseTest {
 		long gid = seriesGroupId();
 		int count = rawStyleCount(gid);
 		Map<String, Object> b = body(FieldNames.FIELD_DESCRIPTION, "hijack");
-		/// Series row readable to the stranger only while it has no style (case05): there the stranger's PUT and lock are
-		/// the 403 - entitlement before body validation - and the refused first PUT creates nothing and sets no FK.
+		String descBefore = fields(PbServiceFacade.getSeriesStyle(owner, seriesOid)).get(FieldNames.FIELD_DESCRIPTION) + "";
+		Object lockedBefore = PbStyleUtil.readStyle(owner, styleBefore, orgId).get(OlioFieldNames.FIELD_PB_LOCKED);
+
+		/// Style set.
+		assertEquals("stranger PUT 403 (readable, not entitled)", 403, status(() -> PbServiceFacade.putSeriesStyle(stranger, seriesOid, b)));
+		assertEquals("stranger PUT with a bad body is still 403 (403 before 400)", 403,
+			status(() -> PbServiceFacade.putSeriesStyle(stranger, seriesOid, body("nope", "x"))));
+		assertEquals("stranger lock 403", 403, status(() -> PbServiceFacade.lockSeriesStyle(stranger, seriesOid, true)));
+		assertEquals("stranger unlock 403", 403, status(() -> PbServiceFacade.lockSeriesStyle(stranger, seriesOid, false)));
+		assertEquals("stranger clear on a chapter it cannot read is 404", 404, status(() -> PbServiceFacade.clearStyleOverride(stranger, chapterA, java.util.Arrays.asList(FieldNames.FIELD_DESCRIPTION))));
+		assertEquals("noRole PUT 404 (not readable)", 404, status(() -> PbServiceFacade.putSeriesStyle(noRole, seriesOid, b)));
+		assertEquals(404, status(() -> PbServiceFacade.lockSeriesStyle(noRole, seriesOid, true)));
+		assertEquals(404, status(() -> PbServiceFacade.clearStyleOverride(noRole, chapterA, java.util.Arrays.asList(FieldNames.FIELD_DESCRIPTION))));
+
+		/// Style cleared (labelled fixture step): the refused first PUT creates nothing and sets no FK.
 		fixtureSetSeriesStyle(null);
 		try {
-			assertEquals("stranger PUT 403 (readable, not entitled)", 403, status(() -> PbServiceFacade.putSeriesStyle(stranger, seriesOid, b)));
-			assertEquals("stranger PUT with a bad body is still 403 (403 before 400)", 403,
-				status(() -> PbServiceFacade.putSeriesStyle(stranger, seriesOid, body("nope", "x"))));
+			assertEquals("stranger first PUT 403", 403, status(() -> PbServiceFacade.putSeriesStyle(stranger, seriesOid, b)));
 			assertEquals(403, status(() -> PbServiceFacade.lockSeriesStyle(stranger, seriesOid, true)));
 			assertNull("the refused first PUT set no FK", rawSeriesStyleOid());
 			assertEquals("the refused first PUT created no style", count, rawStyleCount(gid));
@@ -428,17 +456,14 @@ public class TestPbSeriesStyle extends BaseTest {
 		finally {
 			fixtureSetSeriesStyle(styleRec);
 		}
-		assertEquals("stranger PUT with the style set: row unreadable -> 404", 404, status(() -> PbServiceFacade.putSeriesStyle(stranger, seriesOid, b)));
-		assertEquals("noRole PUT 404 (not readable)", 404, status(() -> PbServiceFacade.putSeriesStyle(noRole, seriesOid, b)));
-		assertEquals(404, status(() -> PbServiceFacade.lockSeriesStyle(stranger, seriesOid, true)));
-		assertEquals(404, status(() -> PbServiceFacade.lockSeriesStyle(noRole, seriesOid, true)));
-		assertEquals("stranger clear on a chapter it cannot read is 404", 404, status(() -> PbServiceFacade.clearStyleOverride(stranger, chapterA, null)));
-		assertEquals(404, status(() -> PbServiceFacade.clearStyleOverride(noRole, chapterA, null)));
+
 		assertEquals("owner bad body 400", 400, status(() -> PbServiceFacade.putSeriesStyle(owner, seriesOid, body("nope", "x"))));
 		assertEquals("owner empty body 400", 400, status(() -> PbServiceFacade.putSeriesStyle(owner, seriesOid, body())));
 		assertEquals("series.style unchanged (uncached raw re-read)", styleBefore, rawSeriesStyleOid());
 		assertEquals("nothing created in the series group", count, rawStyleCount(gid));
-		assertEquals("Series look A", fields(PbServiceFacade.getSeriesStyle(owner, seriesOid)).get(FieldNames.FIELD_DESCRIPTION));
+		BaseRecord after = PbStyleUtil.readStyle(owner, styleBefore, orgId);
+		assertEquals("lock flag unchanged", lockedBefore, after.get(OlioFieldNames.FIELD_PB_LOCKED));
+		assertEquals("series description unchanged", descBefore, fields(PbServiceFacade.getSeriesStyle(owner, seriesOid)).get(FieldNames.FIELD_DESCRIPTION) + "");
 	}
 
 	/// A locked series style blocks chapter and series PUTs; clearing a chapter override is still allowed; an own lock blocks clear.

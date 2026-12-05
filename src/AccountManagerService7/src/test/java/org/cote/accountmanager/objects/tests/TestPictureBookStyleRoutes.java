@@ -287,8 +287,8 @@ public class TestPictureBookStyleRoutes extends BaseTest {
 		assertEquals("Book not found", errorText(r));
 	}
 
-	/// GET before any PUT: 200, no own style, an empty chain, complete, and the §29 defaults in effect
-	/// (STANDARD quality, SQUARE page). own/chain/lockedBy are absent on the wire (NON_EMPTY), never present.
+	/// GET before any PUT: 200, no own style, an empty chain, complete, and the defaults in effect
+	/// (DRAFT quality since 2026-11-16 - PbStyleResolver.defaultQualityPreset - and a SQUARE page). own/chain/lockedBy are absent on the wire (NON_EMPTY), never present.
 	@Test
 	public void TestGetBeforeAnyPutIsEmptyAndComplete() throws Exception {
 		BaseRecord book = createBareBook();
@@ -302,7 +302,9 @@ public class TestPictureBookStyleRoutes extends BaseTest {
 			assertNull("lockedBy must be null/absent", dto.get("lockedBy"));
 			assertNull("truncatedAt must be null/absent", dto.get("truncatedAt"));
 			Map<String, Object> eff = map(dto, "effective");
-			assertEquals("STANDARD", eff.get("qualityPreset"));
+			/// DRAFT, not STANDARD: Stephen changed the unset-preset fallback on 2026-11-16 (commit 10cb8f117) to the
+			/// resource's defaultPreset - see PbStyleResolver.defaultQualityPreset() / qualityPresets.json.
+			assertEquals("DRAFT", eff.get("qualityPreset"));
 			assertEquals("SQUARE", eff.get("pageFormat"));
 			assertTrue("no task pins in effect: " + eff, effectiveTaskModels(dto).isEmpty());
 			assertTrue("no sources for a style-less book: " + eff, sources(dto).isEmpty());

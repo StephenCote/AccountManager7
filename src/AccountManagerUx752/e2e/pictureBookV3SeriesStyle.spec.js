@@ -18,10 +18,18 @@
  *   5. Lock the series (UI) → This chapter on chapter 2 shows the series-locked banner naming the series → editing
  *      palette and Save surfaces the server 409 verbatim → back to Series (dirty guard → Discard) → Unlock (REST: own
  *      style unlocked).
- *   6. Negative: a second non-admin user (ensureIso42001TestUser, no grants on this series) is refused GET / PUT /
- *      lock of the series style and the clear on chapter 1 (403 or 404, never 200), and the series style is unchanged.
+ *   6. Negative, two refused callers, statuses pinned exactly; the owner's series style is unchanged afterwards:
+ *      a. ensureIso42001TestUser: no universe role (not a member of ~/Roles/Olio/Books/Reader) → 404 on GET / PUT / lock
+ *         of the series style and on POST /{ch1}/style/clear.
+ *      b. e2etest_serstyreader (ensureSharedTestUser({name})): made a universe Reader by creating its own series as
+ *         itself, not entitled to this series → GET 200 identity-only (canEdit false, no own / styleGroupId, no chain or
+ *         chapters, complete false, truncatedAt = the series style objectId, truncatedModel olio.pb.style, and no
+ *         series-style or chapter value anywhere in the body); PUT 403; lock 403; clear on the owner's chapter 404.
  *
- * STATUS: written against the backend contract briefed 2026-12-04 while the endpoints were being built; NOT yet run.
+ * STATUS: run 2026-12-04 on the am7test Docker stack (PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443, --workers=1
+ *   --retries=0): 4 passed, before and after the olio.pb.series.style followReference:false redeploy (test 6 as above
+ *   was added after it). Empty lists are omitted from the JSON body (JSONUtil Include.NON_EMPTY), so test 6b treats an
+ *   absent chain / chapters as [].
  *
  * Run:
  *   cd src/AccountManagerUx752
@@ -49,6 +57,7 @@ function upper(v) { return (v == null ? null : String(v).toUpperCase()); }
 
 let shared = null;
 let stranger = null;
+let reader = null;
 
 function credentialOf(who) {
     if (!who) throw new Error('login before the beforeAll provisioned the test users');
@@ -143,6 +152,7 @@ test.describe('PictureBook V3 — series style', () => {
     test.beforeAll(async ({ request }) => {
         shared = await ensureSharedTestUser(request);
         stranger = await ensureIso42001TestUser(request);
+        reader = await ensureSharedTestUser(request, { name: 'e2etest_serstyreader' });
         await login(request);
         const ts = Date.now().toString(36);
         fx.seriesSlug = 'series-style-' + ts;
@@ -268,7 +278,19 @@ test.describe('PictureBook V3 — series style', () => {
         expect(unlocked.own.locked).toBeFalsy();
     });
 
-    test('6. a stranger (second non-admin user, no grants) is refused the series style routes and the clear', async ({ request }) => {
+    test('6. refused callers: a no-universe-role user is 404 everywhere; a universe Reader who is not series-entitled gets identity-only 200 and 403/404 on writes', async ({ request }) => {
+        // Owner's view first: the series style's objectId and values, to compare against after the refusals.
+        await login(request);
+        const before = await getOk(request, PB_ROOT + '/series/' + seriesOid + '/style', 'GET /series/{id}/style as owner (before)');
+        expect(before.own && before.own.fields && before.own.fields.description).toBe(SERIES_LOOK);
+        const seriesStyleOid = before.own.objectId || (before.chain && before.chain[0] && before.chain[0].objectId);
+        expect(seriesStyleOid, 'owner sees the series style objectId').toBeTruthy();
+        await logout(request);
+
+        // (a) e2etest_iso42001 holds NO universe role (checked 2026-12-04, read-only on am7test: its only role
+        //     memberships are AccountUsers, Approvers, Requesters, RequestUpdaters, the ISO42001* roles and its home
+        //     role; the universe ~/Roles/Olio/Books/Reader role has exactly two members, both system.user, and it is not
+        //     one). PBAC denies the series row outright: 404 on every route.
         await loginAs(request, stranger);
         const g = await call(request, 'get', PB_ROOT + '/series/' + seriesOid + '/style');
         const p = await call(request, 'put', PB_ROOT + '/series/' + seriesOid + '/style', { description: 'stranger was here' });
@@ -276,12 +298,46 @@ test.describe('PictureBook V3 — series style', () => {
         const c = await call(request, 'post', PB_ROOT + '/' + fx.ch1 + '/style/clear', {});
         console.log('[series-style-stranger] ' + JSON.stringify({ get: g.status, put: p.status, lock: l.status, clear: c.status }));
         for (const [label, r] of [['GET', g], ['PUT', p], ['lock', l], ['clear', c]]) {
-            expect([403, 404], 'stranger ' + label + ': HTTP ' + r.status + ' ' + r.text.slice(0, 200)).toContain(r.status);
+            expect(r.status, 'no-universe-role ' + label + ': ' + r.text.slice(0, 200)).toBe(404);
         }
         await logout(request);
+
+        // (b) a universe Reader who is not entitled to THIS series. Creating its own series (POST /series, as itself)
+        //     is what enrols a creator in the universe Reader role, so the precondition is established here, not assumed.
+        await loginAs(request, reader);
+        await createSeries(request, 'serstyreader-' + Date.now().toString(36), 'Series Style Reader Probe');
+        const rg = await call(request, 'get', PB_ROOT + '/series/' + seriesOid + '/style');
+        const rp = await call(request, 'put', PB_ROOT + '/series/' + seriesOid + '/style', { description: 'reader was here' });
+        const rl = await call(request, 'post', PB_ROOT + '/series/' + seriesOid + '/style/lock', { locked: true });
+        const rc = await call(request, 'post', PB_ROOT + '/' + fx.ch1 + '/style/clear', {});
+        console.log('[series-style-reader] ' + JSON.stringify({ get: rg.status, put: rp.status, lock: rl.status, clear: rc.status }));
+        expect(rg.status, 'universe Reader GET: ' + rg.text.slice(0, 300)).toBe(200);
+        const v = rg.json;
+        expect(v.seriesObjectId).toBe(seriesOid);
+        expect(v.canEdit).toBe(false);
+        expect(v.own == null, 'no own style for a non-entitled reader: ' + JSON.stringify(v.own)).toBe(true);
+        expect(v.styleGroupId == null, 'styleGroupId withheld').toBe(true);
+        // The JSON mapper is Include.NON_EMPTY (JSONUtil.java), so the empty chain / chapters lists are omitted from the
+        // body rather than sent as []: absent and [] are the same answer here. Anything non-empty fails.
+        expect(v.chain === undefined ? [] : v.chain).toEqual([]);
+        expect(v.chapters === undefined ? [] : v.chapters).toEqual([]);
+        expect(v.complete).toBe(false);
+        expect(v.truncatedModel).toBe('olio.pb.style');
+        expect(v.truncatedAt, 'truncated at the series style it cannot read').toBe(seriesStyleOid);
+        const ef = (v.effective && v.effective.fields) || {};
+        for (const k of ['description', 'palette', 'negative', 'exclusions']) {
+            expect(ef[k], 'effective.fields.' + k + ' must not carry series-style values').toBeFalsy();
+        }
+        expect(rg.text, 'no series-style value anywhere in the body').not.toContain(SERIES_LOOK);
+        expect(rg.text, 'no chapter-own value anywhere in the body').not.toContain(CH1_LOOK);
+        expect(rp.status, 'universe Reader PUT: ' + rp.text.slice(0, 200)).toBe(403);
+        expect(rl.status, 'universe Reader lock: ' + rl.text.slice(0, 200)).toBe(403);
+        expect(rc.status, 'universe Reader clear on the owner\'s chapter: ' + rc.text.slice(0, 200)).toBe(404);
+        await logout(request);
+
         await login(request);
-        const ser = await getOk(request, PB_ROOT + '/series/' + seriesOid + '/style', 'GET /series/{id}/style as owner');
-        expect(ser.own.fields.description, 'the stranger changed nothing').toBe(SERIES_LOOK);
+        const ser = await getOk(request, PB_ROOT + '/series/' + seriesOid + '/style', 'GET /series/{id}/style as owner (after)');
+        expect(ser.own.fields.description, 'the refused callers changed nothing').toBe(SERIES_LOOK);
         expect(ser.own.locked).toBeFalsy();
         await logout(request);
     });
