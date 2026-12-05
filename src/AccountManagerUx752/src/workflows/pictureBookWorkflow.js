@@ -1020,9 +1020,18 @@ export const STYLE_PAGE_FORMATS = ['PORTRAIT_PAGE', 'LANDSCAPE_PAGE', 'SQUARE', 
 export const STYLE_QUALITY_PRESETS = ['DRAFT', 'STANDARD', 'FINAL'];
 export const STYLE_TASKS = ['portrait', 'location', 'sceneDirect', 'inpaint', 'harmonize', 'upscale'];
 
-/** GET /{book}/style → the style DTO (own + effective + chain). */
-export function getStyle(pb2BookObjectId) {
-    return wfFetch('/' + pb2BookObjectId + '/style', { method: 'GET' }, 'Could not load the book style');
+/**
+ * GET /{book}/style → the style DTO (own + effective + chain). opts.fresh: a re-read after a write — the browser
+ * HTTP cache is bypassed (cache:'no-store') so the read cannot be served from before the write.
+ */
+export function getStyle(pb2BookObjectId, opts) {
+    return wfFetch('/' + pb2BookObjectId + '/style', freshGet(opts), 'Could not load the book style');
+}
+
+function freshGet(opts) {
+    let o = { method: 'GET' };
+    if (opts && opts.fresh) o.cache = 'no-store';
+    return o;
 }
 
 /** PUT /{book}/style with a SPARSE body (only the keys being changed; JSON null clears a field). */
@@ -1033,6 +1042,36 @@ export function putStyle(pb2BookObjectId, body) {
 /** POST /{book}/style/lock {locked} — 404 when the book has no style of its own yet. */
 export function lockStyle(pb2BookObjectId, locked) {
     return wfFetch('/' + pb2BookObjectId + '/style/lock', { method: 'POST', body: { locked: !!locked } }, 'Could not change the style lock');
+}
+
+// ── Series-level style (a chapter's series style) ──────────────────────
+
+/** GET /series/{series}/style → the series style DTO (normalizeSeriesStyle). opts.fresh as getStyle. */
+export function getSeriesStyle(seriesObjectId, opts) {
+    return wfFetch('/series/' + seriesObjectId + '/style', freshGet(opts), 'Could not load the series style');
+}
+
+/**
+ * PUT /series/{series}/style with a SPARSE body (the keys the book PUT accepts; JSON null clears) → the series DTO
+ * plus affectedLockedChapters [{bookObjectId, name}]. 403 not entitled, 400 validation, 404, 409 locked.
+ */
+export function putSeriesStyle(seriesObjectId, body) {
+    return wfFetch('/series/' + seriesObjectId + '/style', { method: 'PUT', body: body || {} }, 'Could not save the series style');
+}
+
+/** POST /series/{series}/style/lock {locked} → the series DTO. */
+export function lockSeriesStyle(seriesObjectId, locked) {
+    return wfFetch('/series/' + seriesObjectId + '/style/lock', { method: 'POST', body: { locked: !!locked } }, 'Could not change the series style lock');
+}
+
+/**
+ * POST /{book}/style/clear {fields?} — clears a chapter's own overrides (fields absent = all of them) → the book
+ * style DTO plus `previous` (the cleared own values, photoreal excluded) for an Undo through the ordinary putStyle.
+ * 409 only when the chapter's own style is locked.
+ */
+export function clearStyleOverride(pb2BookObjectId, fields) {
+    let body = Array.isArray(fields) && fields.length ? { fields: fields.slice() } : {};
+    return wfFetch('/' + pb2BookObjectId + '/style/clear', { method: 'POST', body: body }, 'Could not clear the chapter style override');
 }
 
 /** POST /{book}/scene/{scene}/plan {preset?, promptOverride?, raw?, model?} → the illustration plan (not persisted). */
@@ -1070,27 +1109,79 @@ export async function listModelsForTask(task) {
  */
 export function normalizeStyle(dto) {
     let d = dto && typeof dto === 'object' ? dto : {};
-    let eff = d.effective && typeof d.effective === 'object' ? d.effective : {};
-    let own = d.own && typeof d.own === 'object' ? d.own : null;
-    return {
+    return Object.assign({
         bookObjectId: d.bookObjectId || null,
-        own: own ? Object.assign({}, own, { fields: own.fields && typeof own.fields === 'object' ? own.fields : {} }) : null,
+        // the chapter's series (null for a standalone book) and that series' own style, when it has one
+        seriesObjectId: d.seriesObjectId || null,
+        seriesStyleObjectId: d.seriesStyleObjectId || null
+    }, normalizeStyleCore(d));
+}
+
+function upperOrNull(v) { return v == null || v === '' ? null : String(v).toUpperCase(); }
+function objOr(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+
+/** What the book and series style DTOs share: own, effective (+ origins), chain (+ origin), lock and truncation flags. */
+function normalizeStyleCore(d) {
+    let eff = objOr(d.effective);
+    let own = d.own && typeof d.own === 'object' ? d.own : null;
+    let origins = {};
+    let rawOrigins = objOr(eff.origins);
+    Object.keys(rawOrigins).forEach(function (k) { origins[k] = upperOrNull(rawOrigins[k]); });
+    return {
+        own: own ? Object.assign({}, own, { fields: objOr(own.fields) }) : null,
         effective: {
-            fields: eff.fields && typeof eff.fields === 'object' ? eff.fields : {},
-            taskModels: eff.taskModels && typeof eff.taskModels === 'object' ? eff.taskModels : {},
-            taskModelSources: eff.taskModelSources && typeof eff.taskModelSources === 'object' ? eff.taskModelSources : {},
-            sources: eff.sources && typeof eff.sources === 'object' ? eff.sources : {},
+            fields: objOr(eff.fields),
+            taskModels: objOr(eff.taskModels),
+            taskModelSources: objOr(eff.taskModelSources),
+            sources: objOr(eff.sources),
+            // field → 'BOOK' | 'SERIES' | 'LIBRARY' (the wire may send any case)
+            origins: origins,
             sdConfigName: eff.sdConfigName || null,
-            qualityPreset: eff.qualityPreset ? String(eff.qualityPreset).toUpperCase() : null,
-            pageFormat: eff.pageFormat ? String(eff.pageFormat).toUpperCase() : null
+            qualityPreset: upperOrNull(eff.qualityPreset),
+            pageFormat: upperOrNull(eff.pageFormat)
         },
-        chain: Array.isArray(d.chain) ? d.chain : [],
+        // chain[].origin (BOOK / SERIES / LIBRARY) is separate from chain[].scope, which is left as sent
+        chain: Array.isArray(d.chain) ? d.chain.map(function (h) {
+            return h && typeof h === 'object' ? Object.assign({}, h, { origin: upperOrNull(h.origin) }) : h;
+        }) : [],
         lockedBy: d.lockedBy || null,
         truncatedAt: d.truncatedAt != null ? d.truncatedAt : null,
         truncatedModel: d.truncatedModel || null,
         cycleDetected: !!d.cycleDetected,
         complete: d.complete !== false
     };
+}
+
+/**
+ * Normalize GET / PUT / lock /series/{series}/style: the same core as normalizeStyle (so the editor's field renderers
+ * read it unchanged) plus the series identity, canEdit, the style group for a series-owned sd.config, the chapter
+ * override rows and — on a PUT response — affectedLockedChapters. Pure.
+ */
+export function normalizeSeriesStyle(dto) {
+    let d = dto && typeof dto === 'object' ? dto : {};
+    return Object.assign({
+        seriesObjectId: d.seriesObjectId || null,
+        seriesName: d.seriesName || null,
+        canEdit: d.canEdit === true,
+        styleGroupId: d.styleGroupId != null ? d.styleGroupId : null,
+        chapters: Array.isArray(d.chapters) ? d.chapters.filter(function (c) { return c && typeof c === 'object'; }).map(function (c) {
+            return {
+                bookObjectId: c.bookObjectId || null,
+                name: c.name || null,
+                slug: c.slug || null,
+                chapter: c.chapter != null ? c.chapter : null,
+                ownStyleObjectId: c.ownStyleObjectId || null,
+                ownLocked: !!c.ownLocked,
+                ownUnreadable: !!c.ownUnreadable,
+                overrides: Array.isArray(c.overrides) ? c.overrides.slice() : [],
+                taskModelOverrides: Array.isArray(c.taskModelOverrides) ? c.taskModelOverrides.slice() : [],
+                parent: c.parent != null ? c.parent : null,
+                photorealPinned: !!c.photorealPinned
+            };
+        }) : [],
+        chaptersTruncated: !!d.chaptersTruncated,
+        affectedLockedChapters: Array.isArray(d.affectedLockedChapters) ? d.affectedLockedChapters.filter(function (c) { return c && typeof c === 'object'; }) : []
+    }, normalizeStyleCore(d));
 }
 
 /**

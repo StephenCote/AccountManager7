@@ -24,9 +24,11 @@ import { SdConfigPanel } from '../components/SdConfigPanel.js';
 import { am7sd } from '../components/sdConfig.js';
 import { BTN, BTN_PRIMARY } from '../components/buttons.js';
 import { pageHeader, chip, metaText } from '../components/pageHeader.js';
-import { registerDirty, unregisterDirty } from '../components/dirtyGuard.js';
+import { registerDirty, unregisterDirty, guardDirty, anyDirty } from '../components/dirtyGuard.js';
+import { Dialog } from '../components/dialogCore.js';
 import {
     getStyle, putStyle, lockStyle, listModelsForTask, normalizeStyle,
+    getSeriesStyle, putSeriesStyle, lockSeriesStyle, clearStyleOverride, normalizeSeriesStyle,
     STYLE_PAGE_FORMATS, STYLE_QUALITY_PRESETS, STYLE_TASKS
 } from '../workflows/pictureBookWorkflow.js';
 
@@ -43,6 +45,22 @@ let book = null;           // olio.pb.book /full (name, groupId, groupPath, sdCo
 let sd = { mode: 'none', oid: null, name: null, fromName: null, inst: null, loading: false, error: null, busy: false };
 let sdModels = [];
 let sdLoras = [];
+
+// Series mode (a chapter's "This chapter" / "Series" toggle; only offered when style.seriesObjectId is set). The
+// series DTO has the same own / effective / chain core as the book DTO, so the field renderers read whichever one is
+// active (activeStyle / activeDraft / activeSd) and Save / Lock / the SD section write to the matching routes.
+const SD_EMPTY = { mode: 'none', oid: null, name: null, fromName: null, inst: null, loading: false, error: null, busy: false };
+let mode = 'chapter';      // 'chapter' | 'series'
+let series = null;         // normalizeSeriesStyle(dto)
+let seriesLoading = false;
+let seriesError = null;
+let seriesDraft = {};
+let seriesSaving = false;
+let seriesLockBusy = false;
+let seriesSeq = 0;
+let seriesSd = Object.assign({}, SD_EMPTY);
+let affectedLocked = [];   // affectedLockedChapters of the last series save
+let clearBusy = null;      // bookObjectId of the chapter whose override is being cleared / restored
 
 export const TEXT_FIELDS = ['description', 'exclusions', 'palette'];
 export const SD_CREATE_EXCLUDE = ['narration', 'id', 'objectId', 'ownerId', 'name', 'groupId', 'organizationId', 'groupPath', 'organizationPath', 'urn'];
@@ -184,6 +202,88 @@ export function sdCreateBody(source, name, bookRec) {
     return body;
 }
 
+/** The group a series-owned sd.config is created in: the series DTO's styleGroupId (sdCreateBody's bookRec slot). */
+export function seriesSdGroup(seriesSt) {
+    return seriesSt && seriesSt.styleGroupId != null ? { groupId: seriesSt.styleGroupId } : null;
+}
+
+function upperOf(v) { return v == null || v === '' ? null : String(v).toUpperCase(); }
+
+/**
+ * The per-field source tag, generalised from "Inherited from <hop>". srcOid is the supplying hop (effective.sources /
+ * taskModelSources), origin the server's BOOK | SERIES | LIBRARY for it (effective.origins, else the hop's own
+ * chain[].origin). view is 'chapter' (st = the book DTO) or 'series' (st = the series DTO).
+ *   chapter: own → "From this chapter" (no tag on a standalone book, as before); SERIES → "Inherited from series";
+ *            LIBRARY → "From library"; a parent of the chapter's own style → "From this chapter via parent X".
+ *   series:  own → "From series"; a parent of the series style → "From series via parent X"; LIBRARY → "From library via parent X".
+ * "via parent X" is added whenever the supplying hop is not the primary hop of its origin (the chapter's own style,
+ * the series style). No origin from the server → the original "Inherited from <hop>" (own → no tag).
+ * Returns {text, inherited, origin} or null.
+ */
+export function sourceTag(st, srcOid, origin, view) {
+    if (!st || !srcOid) return null;
+    let own = !!(st.own && st.own.objectId === srcOid);
+    let hop = (st.chain || []).find(function (h) { return h && h.objectId === srcOid; });
+    let org = upperOf(origin) || (hop ? upperOf(hop.origin) : null);
+    if (!org) return own ? null : { text: 'Inherited from ' + hopName(st, srcOid), inherited: true, origin: null };
+    let via = ' via parent ' + hopName(st, srcOid);
+    if (view === 'series') {
+        if (org === 'SERIES') return own ? { text: 'From series', inherited: false, origin: org } : { text: 'From series' + via, inherited: true, origin: org };
+        if (org === 'LIBRARY') return { text: 'From library' + (own ? '' : via), inherited: !own, origin: org };
+        return { text: 'From this chapter' + (own ? '' : via), inherited: !own, origin: org };
+    }
+    if (org === 'BOOK') {
+        if (own) return st.seriesObjectId ? { text: 'From this chapter', inherited: false, origin: org } : null;
+        return { text: 'From this chapter' + via, inherited: true, origin: org };
+    }
+    if (org === 'SERIES') {
+        let primary = st.seriesStyleObjectId;
+        return { text: 'Inherited from series' + (primary && primary !== srcOid ? via : ''), inherited: true, origin: org };
+    }
+    if (org === 'LIBRARY') return { text: 'From library' + (own ? '' : via), inherited: !own, origin: org };
+    return own ? null : { text: 'Inherited from ' + hopName(st, srcOid), inherited: true, origin: org };
+}
+
+/** sourceTag for a style field (effective.sources + effective.origins). */
+export function fieldSourceTag(st, key, view) {
+    if (!st || !st.effective) return null;
+    let src = st.effective.sources ? st.effective.sources[key] : null;
+    let origin = st.effective.origins ? st.effective.origins[key] : null;
+    return sourceTag(st, src, origin, view);
+}
+
+/** sourceTag for a task model (taskModelSources; the origin is the supplying hop's chain[].origin). */
+export function taskModelSourceTag(st, task, view) {
+    if (!st || !st.effective || !st.effective.taskModelSources) return null;
+    return sourceTag(st, st.effective.taskModelSources[task], null, view);
+}
+
+/**
+ * A chapter's own style pins photoreal (a server limitation: an own style always carries photoreal), so in chapter
+ * mode the series value never reaches it. True only for a chapter of a series that has a style of its own.
+ */
+export function photorealPinned(st) {
+    return !!(st && st.seriesObjectId && st.own);
+}
+
+/**
+ * The book PUT that restores a cleared override from POST /{book}/style/clear's `previous`: the same sparse keys;
+ * an FK sent as a bare objectId string becomes {objectId}; photoreal is never restored (the clear excluded it).
+ * Null when there is nothing to restore.
+ */
+export function undoBodyFromPrevious(previous) {
+    if (!previous || typeof previous !== 'object') return null;
+    let body = {};
+    Object.keys(previous).forEach(function (k) {
+        if (k === 'photoreal') return;
+        let v = previous[k];
+        if (v === undefined) return;
+        if ((k === 'sdConfig' || k === 'parent') && typeof v === 'string') v = { objectId: v };
+        body[k] = v;
+    });
+    return Object.keys(body).length ? body : null;
+}
+
 /** Availability text for a task row from GET /olio/illustration/models?task=… (shown as received). */
 export function taskAvailability(info) {
     if (!info) return { text: '', unavailable: false, deploymentDefault: null };
@@ -279,7 +379,7 @@ export function applyPreset(styleValue, fill) {
 // after a pick it returns to it, and after a reload nothing claims a preset was chosen. Picking the same preset
 // again re-rolls its camera / artist / era details (applyPreset draws fresh picks on every call).
 function renderPresetField() {
-    let locked = isLocked();
+    let locked = fieldsDisabled();
     return m('div', { class: 'mb-3' }, [
         m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, ['Fill from preset',
             m('span', { class: 'ml-2 text-[11px] font-normal text-gray-400' }, 'fills Description, Photoreal and Exclusions — edit before saving; pick again for new details. The preset itself is not saved.')]),
@@ -318,10 +418,79 @@ export async function loadStyle() {
         error = (e && e.message) || 'Failed to load the book style';
     }
     loading = false;
+    if (!style || !style.seriesObjectId) mode = 'chapter';
     m.redraw();
     if (style) {
         loadBook(seq);
         loadTaskInfo(seq);
+        if (mode === 'series') loadSeries();
+    }
+}
+
+/** Re-read the chapter's style after a write elsewhere (series save, override clear): fresh, no inventory re-probe. */
+async function reloadChapterStyle() {
+    if (!bookObjectId) return;
+    let seq = loadSeq;
+    try {
+        let dto = await getStyle(bookObjectId, { fresh: true });
+        if (seq !== loadSeq) return;
+        style = normalizeStyle(dto);
+        draft = {};
+        error = null;
+    } catch (e) {
+        if (seq !== loadSeq) return;
+        page.toast('error', (e && e.message) || 'Failed to reload the book style');
+    }
+    m.redraw();
+    if (style) await loadSdSection(seq);
+}
+
+/** GET /series/{series}/style (fresh) for the chapter's series; the series SD section follows. */
+export async function loadSeries() {
+    let sid = style && style.seriesObjectId;
+    if (!sid) return;
+    let seq = ++seriesSeq;
+    seriesLoading = true;
+    seriesError = null;
+    m.redraw();
+    try {
+        let dto = await getSeriesStyle(sid, { fresh: true });
+        if (seq !== seriesSeq) return;
+        series = normalizeSeriesStyle(dto);
+        seriesDraft = {};
+    } catch (e) {
+        if (seq !== seriesSeq) return;
+        series = null;
+        seriesError = (e && e.message) || 'Failed to load the series style';
+    }
+    seriesLoading = false;
+    m.redraw();
+    if (series) await loadSdSection(seq, 'series');
+}
+
+/**
+ * Switch the Style section between "This chapter" and "Series". A dirty draft goes through the dirty guard (Save /
+ * Discard / Stay); Stay or a failed Save keeps the current mode. The target is re-read fresh on every switch, since a
+ * write in the other mode may have changed it. Returns true when the mode changed.
+ */
+export async function setStyleMode(next) {
+    next = next === 'series' ? 'series' : 'chapter';
+    if (next === mode) return false;
+    if (next === 'series' && !(style && style.seriesObjectId)) return false;
+    let go = async function () {
+        mode = next;
+        affectedLocked = [];
+        if (next === 'series') await loadSeries();
+        else await reloadChapterStyle();
+    };
+    // The workspace section registers the draft with the guard; a host that did not (the bare route, the wizard)
+    // gets the same question through a registration that lasts only for this switch.
+    let temp = styleIsDirty() && !anyDirty(['pb-style']);
+    if (temp) registerDirty('pb-style', dirtySource);
+    try {
+        return await guardDirty(go, ['pb-style']);
+    } finally {
+        if (temp) unregisterDirty('pb-style');
     }
 }
 
@@ -377,32 +546,40 @@ async function loadTaskInfo(seq) {
     m.redraw();
 }
 
-async function loadSdSection(seq) {
-    let mode = sdConfigMode(style, book);
-    let oid = style && style.effective && style.effective.fields ? style.effective.fields.sdConfig : null;
-    sd = { mode: mode, oid: oid || null, name: style && style.effective ? style.effective.sdConfigName : null,
-        fromName: mode === 'inherited' ? inheritedFrom(style, 'sdConfig') : null, inst: null, loading: mode === 'own', error: null, busy: false };
-    if (mode === 'book') {
-        sd.oid = book.sdConfig.objectId || null;
-        sd.name = book.sdConfig.name || null;
+/** which: 'series' builds seriesSd from the series DTO (no book record, so never 'book' mode); else sd from the book style. */
+async function loadSdSection(seq, which) {
+    let forSeries = which === 'series';
+    let st = forSeries ? series : style;
+    let rec0 = forSeries ? null : book;
+    let stale = function () { return forSeries ? seq !== seriesSeq : seq !== loadSeq; };
+    let sdMode = sdConfigMode(st, rec0);
+    let oid = st && st.effective && st.effective.fields ? st.effective.fields.sdConfig : null;
+    let tag = sdMode === 'inherited' ? fieldSourceTag(st, 'sdConfig', forSeries ? 'series' : 'chapter') : null;
+    let s = { mode: sdMode, oid: oid || null, name: st && st.effective ? st.effective.sdConfigName : null,
+        fromName: sdMode === 'inherited' ? inheritedFrom(st, 'sdConfig') : null, fromTag: tag ? tag.text : null,
+        inst: null, loading: sdMode === 'own', error: null, busy: false };
+    if (forSeries) seriesSd = s; else sd = s;
+    if (sdMode === 'book') {
+        s.oid = rec0.sdConfig.objectId || null;
+        s.name = rec0.sdConfig.name || null;
     }
-    if (mode !== 'own') return;
+    if (sdMode !== 'own') return;
     m.redraw();
     try {
         let rec = await am7client.getFull('olio.sd.config', oid);
-        if (seq !== loadSeq) return;
+        if (stale()) return;
         if (!rec || !rec.objectId) throw new Error('The style\'s render settings (' + oid + ') could not be read');
         if (!rec[am7model.jsonModelKey]) rec[am7model.jsonModelKey] = 'olio.sd.config';
         let inst = am7model.prepareInstance(rec, am7model.forms.sdConfig);
         inst.resetChanges();
-        sd.inst = inst;
-        sd.name = rec.name || sd.name;
+        s.inst = inst;
+        s.name = rec.name || s.name;
         ensureSdLists();
     } catch (e) {
-        if (seq !== loadSeq) return;
-        sd.error = (e && e.message) || 'Could not load the render settings';
+        if (stale()) return;
+        s.error = (e && e.message) || 'Could not load the render settings';
     }
-    sd.loading = false;
+    s.loading = false;
     m.redraw();
 }
 
@@ -411,13 +588,23 @@ function ensureSdLists() {
     if (!sdLoras.length) am7sd.fetchLoras().then(function (list) { sdLoras = list || []; m.redraw(); }).catch(function () {});
 }
 
+function inSeriesMode() { return mode === 'series'; }
+function activeStyle() { return inSeriesMode() ? series : style; }
+function activeDraft() { return inSeriesMode() ? seriesDraft : draft; }
+function activeSd() { return inSeriesMode() ? seriesSd : sd; }
+function activeView() { return inSeriesMode() ? 'series' : 'chapter'; }
+/** Series mode: the server says whether this user may edit the series style (it still decides on every write). */
+function canEditActive() { return !inSeriesMode() || !!(series && series.canEdit); }
+const NO_EDIT_TITLE = 'You are not entitled to edit this series\' style';
+
 function touch(key, value) {
-    draft[key] = value;
+    activeDraft()[key] = value;
 }
 
 function touchTaskModel(task, value) {
-    if (!draft.taskModels) draft.taskModels = {};
-    draft.taskModels[task] = value;
+    let d = activeDraft();
+    if (!d.taskModels) d.taskModels = {};
+    d.taskModels[task] = value;
 }
 
 /** Returns true when the style was written (or there was nothing to write), false on failure — the dirty
@@ -460,78 +647,217 @@ export async function toggleLock() {
     m.redraw();
 }
 
+// ── Series style writes ────────────────────────────────────────────────
+
+/** PUT /series/{series}/style with the sparse series draft. Same contract as saveStyle (true = written or nothing to write). */
+export async function saveSeriesStyle() {
+    if (seriesSaving || !series || !series.seriesObjectId) return false;
+    let body = buildStylePut(seriesDraft);
+    if (!body) { page.toast('warn', 'Nothing to save'); return true; }
+    seriesSaving = true;
+    m.redraw();
+    let ok = false;
+    try {
+        let dto = await putSeriesStyle(series.seriesObjectId, body);
+        series = normalizeSeriesStyle(dto);
+        seriesDraft = {};
+        affectedLocked = series.affectedLockedChapters.slice();
+        page.toast('success', 'Series style saved');
+        if (affectedLocked.length) page.toast('warn', affectedLockedText(affectedLocked));
+        ok = true;
+        await loadSdSection(seriesSeq, 'series');
+    } catch (e) {
+        page.toast('error', (e && e.message) || 'Save failed');
+    }
+    seriesSaving = false;
+    m.redraw();
+    return ok;
+}
+
+export function affectedLockedText(list) {
+    let names = (list || []).map(function (c) { return c.name || c.bookObjectId; }).filter(Boolean);
+    return 'The series style changed, but ' + (names.length === 1 ? 'this chapter has' : 'these chapters have') + ' a locked style of their own: ' + names.join(', ');
+}
+
+/** POST /series/{series}/style/lock {locked:!own.locked}. */
+export async function toggleSeriesLock() {
+    if (seriesLockBusy || !series || !series.own || !series.seriesObjectId) return;
+    seriesLockBusy = true;
+    m.redraw();
+    let next = !series.own.locked;
+    try {
+        let dto = await lockSeriesStyle(series.seriesObjectId, next);
+        series = normalizeSeriesStyle(dto);
+        page.toast('success', next ? 'Series style locked' : 'Series style unlocked');
+    } catch (e) {
+        page.toast('error', (e && e.message) || 'Lock change failed');
+    }
+    seriesLockBusy = false;
+    m.redraw();
+}
+
+function chapterLabel(ch) { return (ch && (ch.name || ch.slug || ch.bookObjectId)) || 'this chapter'; }
+
+function chapterOverrideList(ch) {
+    let out = (ch.overrides || []).slice();
+    (ch.taskModelOverrides || []).forEach(function (t) { out.push(t + ' model'); });
+    return out;
+}
+
+/**
+ * Clear one chapter's override: confirm naming the chapter → POST /{chapter}/style/clear → re-read the series DTO →
+ * a toast whose Undo re-PUTs `previous` to that chapter's book style. The server's 409 (the chapter's own style is
+ * locked) / 403 is shown verbatim.
+ */
+export async function clearChapterOverride(ch) {
+    if (!ch || !ch.bookObjectId || clearBusy) return false;
+    let label = chapterLabel(ch);
+    let fields = chapterOverrideList(ch);
+    let ok = await Dialog.confirm({
+        title: 'Clear chapter override',
+        message: 'Clear the style override of "' + label + '"' + (fields.length ? ' (' + fields.join(', ') + ')' : '') + '? The chapter then inherits these from the series.',
+        confirmLabel: 'Clear override',
+        confirmIcon: 'backspace',
+        destructive: true
+    });
+    if (!ok) return false;
+    clearBusy = ch.bookObjectId;
+    m.redraw();
+    let done = false;
+    try {
+        let dto = await clearStyleOverride(ch.bookObjectId);
+        let undoBody = undoBodyFromPrevious(dto && dto.previous);
+        if (ch.bookObjectId === bookObjectId && dto) style = normalizeStyle(dto);
+        await loadSeries();
+        page.toast('success', 'Cleared the style override of ' + label, 10000, undoBody ? {
+            action: { label: 'Undo', testid: 'pb2-series-style-undo', onclick: function () { undoClearOverride(ch, undoBody); } }
+        } : undefined);
+        done = true;
+    } catch (e) {
+        page.toast('error', (e && e.message) || 'Could not clear the override');
+    }
+    clearBusy = null;
+    m.redraw();
+    return done;
+}
+
+/** Undo of clearChapterOverride: the ordinary book PUT of the cleared values, then a fresh series read. */
+export async function undoClearOverride(ch, body) {
+    if (!ch || !ch.bookObjectId || !body) return false;
+    clearBusy = ch.bookObjectId;
+    m.redraw();
+    let done = false;
+    try {
+        let dto = await putStyle(ch.bookObjectId, body);
+        if (ch.bookObjectId === bookObjectId && dto) style = normalizeStyle(dto);
+        await loadSeries();
+        page.toast('success', 'Restored the style override of ' + chapterLabel(ch));
+        done = true;
+    } catch (e) {
+        page.toast('error', (e && e.message) || 'Could not restore the override');
+    }
+    clearBusy = null;
+    m.redraw();
+    return done;
+}
+
+/** The PUT behind the SD buttons, to whichever style is active; the response replaces that style and its SD section. */
+async function putActiveStyle(body) {
+    if (inSeriesMode()) {
+        let dto = await putSeriesStyle(series.seriesObjectId, body);
+        series = normalizeSeriesStyle(dto);
+        seriesDraft = {};
+        return;
+    }
+    let dto = await putStyle(bookObjectId, body);
+    style = normalizeStyle(dto);
+    draft = {};
+}
+
+function reloadActiveSd() { return inSeriesMode() ? loadSdSection(seriesSeq, 'series') : loadSdSection(loadSeq); }
+
 /** PATCH the style-owned sd.config with the panel's changes only. */
 export async function saveSdConfig() {
-    if (sd.busy || !sd.inst) return;
-    let body = sdPatchBody(sd.inst);
+    let s = activeSd();
+    if (s.busy || !s.inst) return;
+    let body = sdPatchBody(s.inst);
     if (!body) { page.toast('warn', 'No render-setting changes to save'); return; }
-    sd.busy = true;
+    s.busy = true;
     m.redraw();
     try {
         let ok = await page.patchObject(body);
         if (ok !== true) throw new Error('The server did not accept the render-settings change' + (ok && ok.error ? ': ' + ok.error : ''));
-        sd.inst.resetChanges();
+        s.inst.resetChanges();
         page.toast('success', 'Render settings saved');
     } catch (e) {
         page.toast('error', (e && e.message) || 'Render settings save failed');
     }
-    sd.busy = false;
+    s.busy = false;
     m.redraw();
 }
 
 function sdName(suffix) {
-    let base = (book && (book.slug || book.name)) || (style && style.own && style.own.name) || bookObjectId;
+    let base = inSeriesMode()
+        ? ((series && (series.seriesName || (series.own && series.own.name) || series.seriesObjectId)) || 'series')
+        : ((book && (book.slug || book.name)) || (style && style.own && style.own.name) || bookObjectId);
     return base + '-' + suffix + '-' + Date.now().toString(36);
 }
 
-/** Create a style-owned sd.config (from the template, or copied from `source`) in the book's group, then point the style at it. */
+/**
+ * Create a style-owned sd.config (from the template, or copied from `source`), then point the active style at it.
+ * Chapter mode: in the book's group. Series mode: in the series DTO's styleGroupId.
+ */
 export async function createSdConfig(source) {
-    if (sd.busy || !bookObjectId) return;
-    sd.busy = true;
+    let s = activeSd();
+    let forSeries = inSeriesMode();
+    if (s.busy || (forSeries ? !series : !bookObjectId)) return;
+    s.busy = true;
     m.redraw();
     try {
-        if (!book || book.groupId == null) throw new Error('The book record could not be read, so its group is unknown');
+        let target = forSeries ? seriesSdGroup(series) : book;
+        if (forSeries && !target) throw new Error('The series style group is unknown (the server sent no styleGroupId)');
+        if (!forSeries && (!book || book.groupId == null)) throw new Error('The book record could not be read, so its group is unknown');
         let src = source;
         if (!src) {
             src = await am7sd.buildEntity();
             if (!src) throw new Error('No SD config template available');
         }
-        let body = sdCreateBody(src, sdName(source ? 'style-override' : 'style-sd'), book);
+        let body = sdCreateBody(src, sdName(source ? 'style-override' : 'style-sd'), target);
         let created = await page.createObject(body);
         if (!created || !created.objectId) throw new Error('The server returned no record for the new render settings (validation failed on the server; see the server log)');
-        let dto = await putStyle(bookObjectId, { sdConfig: { objectId: created.objectId } });
-        style = normalizeStyle(dto);
-        draft = {};
-        page.toast('success', source ? 'Book override created' : 'Render settings created');
-        await loadSdSection(loadSeq);
+        await putActiveStyle({ sdConfig: { objectId: created.objectId } });
+        page.toast('success', source ? (forSeries ? 'Series override created' : 'Book override created') : 'Render settings created');
+        await reloadActiveSd();
     } catch (e) {
         page.toast('error', (e && e.message) || 'Could not create the render settings');
     }
-    sd.busy = false;
+    s.busy = false;
     m.redraw();
 }
 
-/** Copy the inherited sd.config into a book-owned one. */
+/** Copy the inherited sd.config into one owned by the active style. */
 export async function createSdOverride() {
-    if (sd.busy || !sd.oid) return;
-    sd.busy = true;
+    let s = activeSd();
+    if (s.busy || !s.oid) return;
+    s.busy = true;
     m.redraw();
     let rec = null;
     try {
-        rec = await am7client.getFull('olio.sd.config', sd.oid);
-        if (!rec || !rec.objectId) throw new Error('The inherited render settings (' + sd.oid + ') could not be read');
+        rec = await am7client.getFull('olio.sd.config', s.oid);
+        if (!rec || !rec.objectId) throw new Error('The inherited render settings (' + s.oid + ') could not be read');
     } catch (e) {
         page.toast('error', (e && e.message) || 'Could not read the inherited render settings');
-        sd.busy = false;
+        s.busy = false;
         m.redraw();
         return;
     }
-    sd.busy = false;
+    s.busy = false;
     await createSdConfig(rec);
 }
 
-/** Point the style at the book record's existing render settings. */
+/** Point the style at the book record's existing render settings (chapter mode only: the series has no book record). */
 export async function useBookSdConfig() {
+    if (inSeriesMode()) return;
     if (sd.busy || !book || !book.sdConfig || !book.sdConfig.objectId) return;
     sd.busy = true;
     m.redraw();
@@ -547,44 +873,62 @@ export async function useBookSdConfig() {
     m.redraw();
 }
 
-/** Clear the style's own sdConfig (PUT {sdConfig:null}); the record itself is left in place. */
+/** Clear the active style's own sdConfig (PUT {sdConfig:null}); the record itself is left in place. */
 export async function unlinkSdConfig() {
-    if (sd.busy || !bookObjectId) return;
-    sd.busy = true;
+    let s = activeSd();
+    if (s.busy || (inSeriesMode() ? !series : !bookObjectId)) return;
+    s.busy = true;
     m.redraw();
     try {
-        let dto = await putStyle(bookObjectId, { sdConfig: null });
-        style = normalizeStyle(dto);
+        let dto = inSeriesMode() ? await putSeriesStyle(series.seriesObjectId, { sdConfig: null }) : await putStyle(bookObjectId, { sdConfig: null });
+        if (inSeriesMode()) series = normalizeSeriesStyle(dto); else style = normalizeStyle(dto);
         page.toast('success', 'Render settings unlinked');
-        await loadSdSection(loadSeq);
+        await reloadActiveSd();
     } catch (e) {
         page.toast('error', (e && e.message) || 'Could not unlink the render settings');
     }
-    sd.busy = false;
+    s.busy = false;
     m.redraw();
 }
 
 // ── Rendering ──────────────────────────────────────────────────────────
 
+const ORIGIN_LABEL = { BOOK: 'chapter', SERIES: 'series', LIBRARY: 'library' };
 const INPUT = 'w-full text-sm px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60';
 
-function isLocked() { return !!(style && style.own && style.own.locked); }
+function isLocked() { let st = activeStyle(); return !!(st && st.own && st.own.locked); }
+
+/** Inputs are read-only under the active style's own lock, and in series mode when the user may not edit the series. */
+function fieldsDisabled() { return isLocked() || !canEditActive(); }
 
 function inheritedTag(name, testid) {
     if (!name) return null;
     return m('span', { 'data-testid': testid, class: 'ml-2 text-[11px] text-blue-700 dark:text-blue-300' }, 'Inherited from ' + name);
 }
 
+/**
+ * The generalised source tag (sourceTag): testid pb2-style-inherited-<key> when the value comes from another hop,
+ * pb2-style-source-<key> when the active style sets it itself; data-origin carries the server's origin.
+ */
+function sourceTagEl(tag, key) {
+    if (!tag) return null;
+    return m('span', { 'data-testid': (tag.inherited ? 'pb2-style-inherited-' : 'pb2-style-source-') + key, 'data-origin': tag.origin || '',
+        class: 'ml-2 text-[11px] ' + (tag.inherited ? 'text-blue-700 dark:text-blue-300' : 'text-gray-500 dark:text-gray-400') }, tag.text);
+}
+
+function fieldTag(key) { return sourceTagEl(fieldSourceTag(activeStyle(), key, activeView()), key); }
+
 function dirtyMark(key) {
-    return draft && Object.prototype.hasOwnProperty.call(draft, key)
+    let d = activeDraft();
+    return d && Object.prototype.hasOwnProperty.call(d, key)
         ? m('span', { 'data-testid': 'pb2-style-dirty-' + key, class: 'ml-1 text-amber-600', title: 'Unsaved change' }, '•') : null;
 }
 
 function textField(key, label, rows) {
-    let v = draftValue(draft, style, key);
-    let locked = isLocked();
+    let v = draftValue(activeDraft(), activeStyle(), key);
+    let locked = fieldsDisabled();
     return m('div', { class: 'mb-3' }, [
-        m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, [label, dirtyMark(key), inheritedTag(inheritedFrom(style, key), 'pb2-style-inherited-' + key),
+        m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, [label, dirtyMark(key), fieldTag(key),
             m('span', { class: 'flex-1' }),
             m('button', { 'data-testid': 'pb2-style-clear-' + key, class: 'text-[11px] text-gray-400 hover:text-red-500 disabled:opacity-30', disabled: locked, title: 'Clear (the parent value, if any, applies again)', onclick: function () { touch(key, null); } }, 'clear')]),
         rows > 1
@@ -594,39 +938,62 @@ function textField(key, label, rows) {
 }
 
 function selectField(key, label, options) {
-    let v = draftValue(draft, style, key);
+    let v = draftValue(activeDraft(), activeStyle(), key);
     let cur = v ? String(v).toUpperCase() : '';
     return m('div', { class: 'mb-3' }, [
-        m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, [label, dirtyMark(key), inheritedTag(inheritedFrom(style, key), 'pb2-style-inherited-' + key)]),
-        m('select', { 'data-testid': 'pb2-style-' + key, class: INPUT, disabled: isLocked(), value: cur, onchange: function (e) { touch(key, e.target.value); } },
+        m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, [label, dirtyMark(key), fieldTag(key)]),
+        m('select', { 'data-testid': 'pb2-style-' + key, class: INPUT, disabled: fieldsDisabled(), value: cur, onchange: function (e) { touch(key, e.target.value); } },
             options.map(function (o) { return m('option', { value: o, selected: o === cur }, o); }))
     ]);
 }
 
 function numberField(key, label) {
-    let v = draftValue(draft, style, key);
+    let v = draftValue(activeDraft(), activeStyle(), key);
     return m('div', { class: 'mb-3' }, [
-        m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, [label, dirtyMark(key), inheritedTag(inheritedFrom(style, key), 'pb2-style-inherited-' + key)]),
-        m('input', { 'data-testid': 'pb2-style-' + key, class: INPUT, type: 'number', min: 0, step: 8, disabled: isLocked(), value: v == null || v === 0 ? '' : v, oninput: function (e) { touch(key, e.target.value); } })
+        m('div', { class: 'flex items-center text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, [label, dirtyMark(key), fieldTag(key)]),
+        m('input', { 'data-testid': 'pb2-style-' + key, class: INPUT, type: 'number', min: 0, step: 8, disabled: fieldsDisabled(), value: v == null || v === 0 ? '' : v, oninput: function (e) { touch(key, e.target.value); } })
+    ]);
+}
+
+/**
+ * Photoreal. In chapter mode on a chapter with a style of its own the value is pinned by that style (a server
+ * limitation), so it is labelled as such — never as something the user chose — with a one-line note.
+ */
+function renderPhotorealField() {
+    let st = activeStyle();
+    let d = activeDraft();
+    let pinned = !inSeriesMode() && photorealPinned(st);
+    let tag = pinned
+        ? m('span', { 'data-testid': 'pb2-style-photoreal-pinned', class: 'ml-2 text-[11px] text-gray-500 dark:text-gray-400' }, 'Pinned by this chapter\'s style')
+        : fieldTag('photoreal');
+    return m('div', { class: 'mb-3' }, [
+        m('label', { class: 'flex items-center gap-2 text-xs' }, [
+            m('input', { 'data-testid': 'pb2-style-photoreal', type: 'checkbox', disabled: fieldsDisabled(), checked: !!draftValue(d, st, 'photoreal'), onchange: function (e) { touch('photoreal', e.target.checked); } }),
+            'Photoreal', dirtyMark('photoreal'), tag
+        ]),
+        pinned ? m('div', { 'data-testid': 'pb2-style-photoreal-pinned-note', class: 'mt-0.5 text-[11px] text-gray-400' },
+            'A chapter that has a style of its own always carries its own photoreal value, so the series value does not apply here.') : null
     ]);
 }
 
 function renderTaskModels() {
+    let st = activeStyle();
+    let d = activeDraft();
     return m('div', { 'data-testid': 'pb2-style-task-models', class: 'mb-3' }, [
         m('div', { class: 'text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, 'Models by task'),
         m('table', { class: 'w-full text-xs' }, [
             m('thead', m('tr', { class: 'text-left text-gray-500' }, [m('th', { class: 'py-1' }, 'Task'), m('th', 'Model'), m('th', 'Availability')])),
             m('tbody', STYLE_TASKS.map(function (task) {
-                let v = draftTaskModel(draft, style, task);
+                let v = draftTaskModel(d, st, task);
                 let info = taskInfo[task];
                 let av = taskAvailability(info);
-                let dirty = draft.taskModels && Object.prototype.hasOwnProperty.call(draft.taskModels, task);
+                let dirty = d.taskModels && Object.prototype.hasOwnProperty.call(d.taskModels, task);
                 let listed = av.models && av.models.length ? av.models.map(function (x) { return typeof x === 'string' ? x : (x && x.listedName) || ''; }).filter(Boolean) : [];
                 return m('tr', { 'data-task': task, class: 'border-t border-gray-100 dark:border-gray-700 align-top' }, [
                     m('td', { class: 'py-1 pr-2 font-medium whitespace-nowrap' }, [task, dirty ? m('span', { 'data-testid': 'pb2-style-dirty-taskModels-' + task, class: 'ml-1 text-amber-600' }, '•') : null,
-                        inheritedTag(taskModelInheritedFrom(style, task), 'pb2-style-inherited-taskModels-' + task)]),
+                        sourceTagEl(taskModelSourceTag(st, task, activeView()), 'taskModels-' + task)]),
                     m('td', { class: 'py-1 pr-2' }, [
-                        m('input', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, type: 'text', list: 'pb2-style-models-' + task, placeholder: 'default', disabled: isLocked(),
+                        m('input', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, type: 'text', list: 'pb2-style-models-' + task, placeholder: 'default', disabled: fieldsDisabled(),
                             value: v == null ? '' : v, oninput: function (e) { touchTaskModel(task, e.target.value); } }),
                         listed.length ? m('datalist', { id: 'pb2-style-models-' + task }, listed.map(function (n) { return m('option', { value: n }); })) : null
                     ]),
@@ -642,22 +1009,27 @@ function renderTaskModels() {
 }
 
 function renderChain() {
+    let style = activeStyle();
     if (!style) return null;
     let own = style.own;
+    let ownLabel = inSeriesMode() ? '(this series)' : '(this book)';
     return m('div', { 'data-testid': 'pb2-style-chain', class: 'mb-4 text-xs' }, [
         m('div', { class: 'font-medium text-gray-600 dark:text-gray-300 mb-1' }, 'Resolution chain'),
         style.chain.length
             ? m('ol', { class: 'space-y-0.5' }, style.chain.map(function (h, i) {
                 let isOwn = own && own.objectId === h.objectId;
-                return m('li', { 'data-testid': 'pb2-style-hop', 'data-own': isOwn ? '1' : '0', class: 'flex items-center gap-2' }, [
+                return m('li', { 'data-testid': 'pb2-style-hop', 'data-own': isOwn ? '1' : '0', 'data-origin': h.origin || '', class: 'flex items-center gap-2' }, [
                     m('span', { class: 'text-gray-400' }, (i + 1) + '.'),
                     m('span', { class: isOwn ? 'font-semibold' : '' }, h.name || h.objectId),
                     m('span', { class: 'px-1.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300' }, h.scope || ''),
+                    h.origin ? m('span', { 'data-testid': 'pb2-style-hop-origin', class: 'text-[11px] text-gray-500' }, ORIGIN_LABEL[h.origin] || h.origin) : null,
                     h.locked ? m('span', { class: 'material-symbols-outlined text-sm text-amber-600', title: 'locked' }, 'lock') : null,
-                    isOwn ? m('span', { class: 'text-gray-400' }, '(this book)') : null
+                    isOwn ? m('span', { class: 'text-gray-400' }, ownLabel) : null
                 ]);
             }))
-            : m('div', { class: 'text-gray-400 italic' }, 'No style of its own yet — defaults apply. Save any field to create one.'),
+            : m('div', { class: 'text-gray-400 italic' }, inSeriesMode()
+                ? 'The series has no style of its own yet — defaults apply. Save any field to create one.'
+                : 'No style of its own yet — defaults apply. Save any field to create one.'),
         style.cycleDetected ? m('div', { 'data-testid': 'pb2-style-cycle', class: 'mt-1 text-amber-700 dark:text-amber-400' }, 'The parent chain contains a cycle; resolution stopped where it repeated.') : null,
         style.truncatedAt != null || style.truncatedModel ? m('div', { 'data-testid': 'pb2-style-truncated', class: 'mt-1 text-amber-700 dark:text-amber-400' },
             'The chain was truncated' + (style.truncatedAt != null ? ' at hop ' + style.truncatedAt : '') + (style.truncatedModel ? ' (' + style.truncatedModel + ')' : '') + '.') : null,
@@ -666,7 +1038,9 @@ function renderChain() {
 }
 
 function renderSdSection() {
-    let locked = isLocked();
+    let locked = fieldsDisabled();
+    let sd = activeSd();
+    let ser = inSeriesMode();
     let head = m('div', { class: 'flex items-center gap-2 text-xs font-medium text-gray-600 dark:text-gray-300 mb-1' }, ['Render settings (SD config)', dirtyMark('sdConfig')]);
     let body;
     if (sd.loading) {
@@ -675,7 +1049,7 @@ function renderSdSection() {
         body = m('div', { 'data-testid': 'pb2-style-sd-error', class: 'text-xs text-red-500' }, sd.error);
     } else if (sd.mode === 'own') {
         body = [
-            m('div', { 'data-testid': 'pb2-style-sd-own', class: 'text-xs text-gray-600 dark:text-gray-300 mb-2' }, ['This book\'s own: ', m('span', { class: 'font-medium' }, sd.name || sd.oid),
+            m('div', { 'data-testid': 'pb2-style-sd-own', class: 'text-xs text-gray-600 dark:text-gray-300 mb-2' }, [ser ? 'This series\' own: ' : 'This book\'s own: ', m('span', { class: 'font-medium' }, sd.name || sd.oid),
                 m('span', { class: 'text-gray-400 ml-2' }, 'Steps come from the quality preset above.')]),
             m('div', { 'data-testid': 'pb2-style-sd-style-note', class: 'text-xs text-gray-500 mb-2' }, 'Style is set by the Book Style description above, not by these render settings.'),
             sd.inst ? m('fieldset', { 'data-testid': 'pb2-style-sd-fields', disabled: locked, class: locked ? 'opacity-60' : '' },
@@ -688,9 +1062,12 @@ function renderSdSection() {
     } else if (sd.mode === 'inherited') {
         body = [
             m('div', { 'data-testid': 'pb2-style-sd-inherited', class: 'text-xs text-gray-600 dark:text-gray-300 mb-2' }, [
-                m('span', { class: 'font-medium' }, sd.name || sd.oid), inheritedTag(sd.fromName, 'pb2-style-inherited-sdConfig'), ' — read-only here.'
+                m('span', { class: 'font-medium' }, sd.name || sd.oid),
+                sd.fromTag ? m('span', { 'data-testid': 'pb2-style-inherited-sdConfig', class: 'ml-2 text-[11px] text-blue-700 dark:text-blue-300' }, sd.fromTag)
+                    : inheritedTag(sd.fromName, 'pb2-style-inherited-sdConfig'),
+                ' — read-only here.'
             ]),
-            m('button', { 'data-testid': 'pb2-style-sd-override', class: BTN, disabled: sd.busy || locked, onclick: createSdOverride }, 'Create book override')
+            m('button', { 'data-testid': 'pb2-style-sd-override', class: BTN, disabled: sd.busy || locked, onclick: createSdOverride }, ser ? 'Create series override' : 'Create book override')
         ];
     } else if (sd.mode === 'book') {
         body = [
@@ -702,7 +1079,9 @@ function renderSdSection() {
         ];
     } else {
         body = [
-            m('div', { 'data-testid': 'pb2-style-sd-none', class: 'text-xs text-gray-500 mb-2' }, 'No render settings in the style chain or on the book; the deployment defaults apply.'),
+            m('div', { 'data-testid': 'pb2-style-sd-none', class: 'text-xs text-gray-500 mb-2' }, ser
+                ? 'No render settings in the series style chain; the deployment defaults apply. Created render settings go in the series style group.'
+                : 'No render settings in the style chain or on the book; the deployment defaults apply.'),
             m('button', { 'data-testid': 'pb2-style-sd-create', class: BTN, disabled: sd.busy || locked, onclick: function () { createSdConfig(null); } }, 'Create render settings')
         ];
     }
@@ -714,6 +1093,7 @@ function renderSdSection() {
  * (that would route away from under the wizard dialog).
  */
 export function renderStyleHeader(opts) {
+    if (inSeriesMode()) return renderSeriesHeader(opts);
     let embedded = !!(opts && opts.embedded);
     let own = style && style.own;
     let locked = isLocked();
@@ -743,28 +1123,135 @@ export function renderStyleHeader(opts) {
     });
 }
 
+/** Series mode header: the series name, its own lock, Save → PUT /series/{id}/style. Save / Lock disabled with a reason when !canEdit. */
+function renderSeriesHeader(opts) {
+    let embedded = !!(opts && opts.embedded);
+    let own = series && series.own;
+    let locked = isLocked();
+    let canEdit = canEditActive();
+    let dirty = !!(seriesDraft && Object.keys(seriesDraft).length);
+    return pageHeader({
+        bar: !!(opts && opts.bar),
+        back: embedded ? null : { testid: 'pb2-style-back', title: 'Back to book', onclick: function () { m.route.set('/picture-book/v2/' + bookObjectId); } },
+        title: 'Series style',
+        meta: [
+            series && series.seriesName ? metaText(series.seriesName, { 'data-testid': 'pb2-series-style-name' }) : null,
+            own ? metaText(own.name, { 'data-testid': 'pb2-style-own-name' }) : null,
+            locked ? chip('Locked' + (series.lockedBy ? ' by ' + hopName(series, series.lockedBy) : ''), 'amber', { 'data-testid': 'pb2-style-locked' }) : null
+        ],
+        refresh: { testid: 'pb2-style-refresh', disabled: seriesLoading, onclick: function () { loadSeries(); } },
+        actions: [m('button', {
+            'data-testid': 'pb2-style-lock',
+            class: BTN,
+            disabled: seriesLockBusy || !own || !canEdit,
+            title: !canEdit ? NO_EDIT_TITLE : (own ? (locked ? 'Unlock the series style' : 'Lock the series style against edits') : 'The series has no style of its own to lock; save a field first'),
+            onclick: toggleSeriesLock
+        }, [m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' }, locked ? 'lock_open' : 'lock'), locked ? 'Unlock' : 'Lock']),
+        m('button', {
+            'data-testid': 'pb2-style-save',
+            class: BTN_PRIMARY,
+            disabled: seriesSaving || !dirty || locked || !canEdit,
+            title: !canEdit ? NO_EDIT_TITLE : undefined,
+            onclick: saveSeriesStyle
+        }, seriesSaving ? 'Saving…' : 'Save')]
+    });
+}
+
+/** "This chapter" / "Series" — only for a chapter of a series (style.seriesObjectId). */
+function renderModeToggle() {
+    if (!style || !style.seriesObjectId) return null;
+    let btn = function (value, label, testid) {
+        let active = mode === value;
+        return m('button', {
+            'data-testid': testid, 'aria-pressed': active ? 'true' : 'false', 'data-active': active ? '1' : '0', type: 'button',
+            class: 'px-3 py-1 text-xs ' + (active ? 'bg-blue-600 text-white' : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700'),
+            onclick: function () { setStyleMode(value); }
+        }, label);
+    };
+    return m('div', { 'data-testid': 'pb2-style-scope', class: 'mb-3 flex items-center gap-2 text-xs' }, [
+        m('span', { class: 'text-gray-500' }, 'Edit the style of'),
+        m('div', { class: 'inline-flex rounded border border-gray-300 dark:border-gray-600 overflow-hidden' }, [
+            btn('chapter', 'This chapter', 'pb2-style-scope-chapter'),
+            btn('series', 'Series', 'pb2-style-scope-series')
+        ])
+    ]);
+}
+
+/** Chapter mode: the chapter's style resolves through a locked series style → name it (the server refuses edits with a 409). */
+function seriesLockedBy(st) {
+    if (!st || !st.seriesObjectId || !st.lockedBy) return null;
+    if (st.own && st.own.objectId === st.lockedBy) return null;
+    let hop = (st.chain || []).find(function (h) { return h && h.objectId === st.lockedBy; });
+    if (st.lockedBy === st.seriesStyleObjectId || (hop && hop.origin === 'SERIES')) return hopName(st, st.lockedBy);
+    return null;
+}
+
+/** Series mode: one row per chapter with its own overrides, and Clear override. */
+function renderOverridesPanel() {
+    if (!series) return null;
+    let rows = series.chapters;
+    return m('div', { 'data-testid': 'pb2-series-style-overrides', class: 'mb-4 p-3 rounded border border-gray-200 dark:border-gray-700 text-xs' }, [
+        m('div', { class: 'font-medium text-gray-600 dark:text-gray-300 mb-1' }, 'Chapter overrides'),
+        rows.length ? m('ul', { class: 'space-y-1' }, rows.map(function (ch) {
+            let list = chapterOverrideList(ch);
+            let busy = clearBusy === ch.bookObjectId;
+            return m('li', { 'data-testid': 'pb2-series-style-override-row', 'data-book': ch.bookObjectId || '', class: 'flex flex-wrap items-center gap-2 py-1 border-t border-gray-100 dark:border-gray-700' }, [
+                m('span', { class: 'font-medium' }, (ch.chapter != null ? ch.chapter + '. ' : '') + chapterLabel(ch)),
+                ch.ownLocked ? m('span', { 'data-testid': 'pb2-series-style-override-locked', class: 'material-symbols-outlined text-sm text-amber-600', title: 'This chapter\'s own style is locked' }, 'lock') : null,
+                list.length
+                    ? list.map(function (f) { return m('span', { 'data-testid': 'pb2-series-style-override-chip', class: 'px-1.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200' }, f); })
+                    : (ch.ownStyleObjectId ? m('span', { class: 'text-gray-400' }, 'no overridden fields') : m('span', { class: 'text-gray-400' }, 'inherits the series style')),
+                ch.photorealPinned ? m('span', { 'data-testid': 'pb2-series-style-photoreal-pinned', class: 'text-gray-500', title: 'A chapter that has a style of its own always carries its own photoreal value' }, 'photoreal pinned by its own style') : null,
+                ch.ownUnreadable ? m('span', { 'data-testid': 'pb2-series-style-own-unreadable', class: 'text-amber-700 dark:text-amber-400' }, 'its own style could not be read') : null,
+                ch.parent ? m('span', { class: 'text-gray-500' }, 'parent: ' + (typeof ch.parent === 'object' ? (ch.parent.name || ch.parent.objectId) : ch.parent)) : null,
+                m('span', { class: 'flex-1' }),
+                list.length ? m('button', { 'data-testid': 'pb2-series-style-clear-override', 'data-book': ch.bookObjectId || '', class: BTN, disabled: !!clearBusy,
+                    title: 'Remove this chapter\'s own values so it inherits them from the series', onclick: function () { clearChapterOverride(ch); } }, busy ? 'Clearing…' : 'Clear override') : null
+            ]);
+        })) : m('div', { class: 'text-gray-400 italic' }, 'No chapters.'),
+        series.chaptersTruncated ? m('div', { 'data-testid': 'pb2-series-style-chapters-truncated', class: 'mt-1 text-amber-700 dark:text-amber-400' },
+            'Only the first ' + rows.length + ' chapters are listed; the series has more.') : null
+    ]);
+}
+
 export function renderStyleBody() {
     if (loading && !style) return m('div', { class: 'text-sm text-gray-500 text-center py-12' }, 'Loading book style...');
     if (error) return m('div', { 'data-testid': 'pb2-style-error', class: 'text-red-500 text-sm text-center py-12' }, error);
     if (!style) return null;
-    let pf = draftValue(draft, style, 'pageFormat');
+    if (inSeriesMode() && !series) {
+        return m('div', { class: 'max-w-3xl mx-auto w-full' }, [
+            renderModeToggle(),
+            seriesError ? m('div', { 'data-testid': 'pb2-series-style-error', class: 'text-red-500 text-sm text-center py-12' }, seriesError)
+                : m('div', { class: 'text-sm text-gray-500 text-center py-12' }, 'Loading series style...')
+        ]);
+    }
+    let st = activeStyle();
+    let d = activeDraft();
+    let ser = inSeriesMode();
+    let pf = draftValue(d, st, 'pageFormat');
     let locked = isLocked();
+    let seriesLock = ser ? null : seriesLockedBy(style);
+    const BANNER = 'mb-3 text-xs px-3 py-2 rounded bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200';
     return m('div', { class: 'max-w-3xl mx-auto w-full' }, [
-        locked ? m('div', { 'data-testid': 'pb2-style-locked-banner', class: 'mb-3 text-xs px-3 py-2 rounded bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200' },
-            'This style is locked — unlock it before editing.') : null,
+        renderModeToggle(),
+        locked ? m('div', { 'data-testid': 'pb2-style-locked-banner', class: BANNER },
+            ser ? 'The series style is locked — unlock it before editing.' : 'This style is locked — unlock it before editing.') : null,
+        seriesLock ? m('div', { 'data-testid': 'pb2-style-series-locked-banner', class: BANNER },
+            'Locked by the series style ' + seriesLock + ' — the server refuses edits to this chapter\'s style until the series style is unlocked (switch to Series to unlock it).') : null,
+        ser && !canEditActive() ? m('div', { 'data-testid': 'pb2-series-style-no-edit', class: 'mb-3 text-xs px-3 py-2 rounded bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300' },
+            NO_EDIT_TITLE + '; the values are shown read-only.') : null,
+        ser && affectedLocked.length ? m('div', { 'data-testid': 'pb2-series-style-affected-locked', class: BANNER }, affectedLockedText(affectedLocked)) : null,
         renderChain(),
-        missingDescription(style, draft) ? m('div', { 'data-testid': 'pb2-style-no-description', class: 'mb-3 text-xs px-3 py-2 rounded bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200' },
-            'No style description: nothing tells the renderer what this book should look like, so every image picks its own look. Fill from a preset or write a description.') : null,
+        missingDescription(st, d) ? m('div', { 'data-testid': 'pb2-style-no-description', class: BANNER },
+            ser ? 'No series style description: chapters that do not set their own get no look from the series. Fill from a preset or write a description.'
+                : 'No style description: nothing tells the renderer what this book should look like, so every image picks its own look. Fill from a preset or write a description.') : null,
         m('div', { class: 'grid grid-cols-1 md:grid-cols-2 gap-x-6' }, [
             m('div', [
                 renderPresetField(),
                 textField('description', 'Description', 3),
                 textField('exclusions', 'Exclusions (negative)', 2),
                 textField('palette', 'Palette', 1),
-                m('label', { class: 'flex items-center gap-2 text-xs mb-3' }, [
-                    m('input', { 'data-testid': 'pb2-style-photoreal', type: 'checkbox', disabled: locked, checked: !!draftValue(draft, style, 'photoreal'), onchange: function (e) { touch('photoreal', e.target.checked); } }),
-                    'Photoreal', dirtyMark('photoreal'), inheritedTag(inheritedFrom(style, 'photoreal'), 'pb2-style-inherited-photoreal')
-                ])
+                renderPhotorealField()
             ]),
             m('div', [
                 selectField('qualityPreset', 'Quality preset', STYLE_QUALITY_PRESETS),
@@ -774,6 +1261,7 @@ export function renderStyleBody() {
         ]),
         renderTaskModels(),
         renderSdSection(),
+        ser ? renderOverridesPanel() : null,
         m('div', { 'data-testid': 'pb2-style-reference-images', class: 'mb-4 text-xs text-gray-400 italic' }, 'Reference images: no style-level reference-image routes exist yet (Phase 4).')
     ]);
 }
@@ -791,13 +1279,28 @@ export function initStyleEditor(id) {
         book = null;
         taskInfo = {};
         sd = { mode: 'none', oid: null, name: null, fromName: null, inst: null, loading: false, error: null, busy: false };
+        resetSeriesState();
     }
     if (bookObjectId) return loadStyle();
 }
 
+function resetSeriesState() {
+    mode = 'chapter';
+    series = null;
+    seriesLoading = false;
+    seriesError = null;
+    seriesDraft = {};
+    seriesSaving = false;
+    seriesLockBusy = false;
+    seriesSeq++;
+    seriesSd = Object.assign({}, SD_EMPTY);
+    affectedLocked = [];
+    clearBusy = null;
+}
+
 /** Read-only view of the editor's state for a host surface (the wizard's step-4 finish gate). */
 export function styleEditorState() {
-    return { bookObjectId, style, draft, loading, saving, error };
+    return { bookObjectId, style, draft, loading, saving, error, mode };
 }
 
 const styleView = {
@@ -814,7 +1317,16 @@ const styleView = {
 
 // ── Edit › Style (aiDocs/PictureBookUxConsistencyDesign.md §5.3) ───────
 
-function styleIsDirty() { return !!(draft && Object.keys(draft).length); }
+/** The active mode's draft (chapter draft, or the series draft in Series mode). */
+function styleIsDirty() { let d = activeDraft(); return !!(d && Object.keys(d).length); }
+
+/** The dirty-guard source for the Style section: label, save and discard follow the active mode. */
+const dirtySource = {
+    get label() { return inSeriesMode() ? 'Series style' : 'Book style'; },
+    isDirty: styleIsDirty,
+    save: function () { return inSeriesMode() ? saveSeriesStyle() : saveStyle(); },
+    discard: function () { if (inSeriesMode()) seriesDraft = {}; else draft = {}; }
+};
 
 /**
  * The workspace section adapter (components/bookWorkspace.js). The body is the editor as the wizard embeds it;
@@ -824,12 +1336,7 @@ function styleIsDirty() { return !!(draft && Object.keys(draft).length); }
 export const styleSection = {
     dirtyKeys: ['pb-style'],
     init: function (ctx) {
-        registerDirty('pb-style', {
-            label: 'Book style',
-            isDirty: styleIsDirty,
-            save: saveStyle,
-            discard: function () { draft = {}; }
-        });
+        registerDirty('pb-style', dirtySource);
         initStyleEditor(ctx.bookObjectId);
     },
     remove: function () { unregisterDirty('pb-style'); },
@@ -852,7 +1359,8 @@ export function loadStyleStatus(id) {
 // ── Test seams ─────────────────────────────────────────────────────────
 
 export function __styleStateForTest() {
-    return { bookObjectId, style, loading, error, draft, saving, lockBusy, taskInfo, book, sd, sdModels, sdLoras };
+    return { bookObjectId, style, loading, error, draft, saving, lockBusy, taskInfo, book, sd, sdModels, sdLoras,
+        mode, series, seriesLoading, seriesError, seriesDraft, seriesSaving, seriesLockBusy, seriesSd, affectedLocked, clearBusy };
 }
 
 export function __setStyleStateForTest(s) {
@@ -869,6 +1377,16 @@ export function __setStyleStateForTest(s) {
     if ('sd' in s) sd = Object.assign({ mode: 'none', oid: null, name: null, fromName: null, inst: null, loading: false, error: null, busy: false }, s.sd || {});
     if ('sdModels' in s) sdModels = s.sdModels || [];
     if ('sdLoras' in s) sdLoras = s.sdLoras || [];
+    if ('mode' in s) mode = s.mode === 'series' ? 'series' : 'chapter';
+    if ('series' in s) series = s.series;
+    if ('seriesLoading' in s) seriesLoading = s.seriesLoading;
+    if ('seriesError' in s) seriesError = s.seriesError;
+    if ('seriesDraft' in s) seriesDraft = s.seriesDraft || {};
+    if ('seriesSaving' in s) seriesSaving = s.seriesSaving;
+    if ('seriesLockBusy' in s) seriesLockBusy = s.seriesLockBusy;
+    if ('seriesSd' in s) seriesSd = Object.assign({}, SD_EMPTY, s.seriesSd || {});
+    if ('affectedLocked' in s) affectedLocked = s.affectedLocked || [];
+    if ('clearBusy' in s) clearBusy = s.clearBusy || null;
 }
 
 export const routes = {

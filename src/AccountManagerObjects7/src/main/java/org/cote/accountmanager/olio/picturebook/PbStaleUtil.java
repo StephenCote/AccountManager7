@@ -52,6 +52,21 @@ import org.cote.accountmanager.schema.type.PolicyResponseEnumType;
  * character editor, Console7, a second Service7 instance — are caught on the next scan after the TTL
  * expires, i.e. "the next time the book is viewed" plus at most {@code scanTtlMs}. {@code listStale}
  * always forces a fresh scan. There are no hooks in {@code AccessPoint.update} (layering).
+ * <p>
+ * <b>Style tier (series-level style, 2026-12-04).</b> A scan resolves the book's style chain (book → series →
+ * library) once. Every hop it read is added to {@link Scan#refKeys} as {@code olio.pb.style:<objectId>}, and the
+ * book's series as {@code olio.pb.series:<objectId>} (also when the series was unreadable or the chain truncated),
+ * so {@link #touch(String, String)} on a style or series edit drops every cached scan that depended on it -
+ * through {@code REF_INDEX}, which only cached scans populate. Those keys go into {@code refKeys} only, never
+ * {@code boundNodesByRef}: no node binds a style. A style or series write that lands <i>while</i> a scan is
+ * computing cannot be caught that way (the scan is not cached yet), so one bounded counter for the whole style
+ * tier ({@code STYLE_EPOCH}, bumped by {@code touch} for {@code olio.pb.style} and {@code olio.pb.series}) is
+ * captured before the resolve and {@link #put(Scan, long, long)} refuses to cache a scan that saw it move. It is
+ * one process-wide number, not a per-key map, so it is bounded; the price is that a style edit anywhere makes
+ * concurrently computing scans of unrelated books recompute on their next read. <b>Cross-JVM bound:</b> a style
+ * or series edit made by another JVM (Console7, a second Service7, the generic {@code PATCH /rest/model} seam on
+ * another node) bumps nothing here; it is seen after at most {@link #DEFAULT_SCAN_TTL_MS} (30 s TTL) plus the
+ * next forced read ({@code listStale} always forces).
  */
 public class PbStaleUtil {
 	public static final Logger logger = LogManager.getLogger(PbStaleUtil.class);
@@ -82,6 +97,17 @@ public class PbStaleUtil {
 	 * started before it.
 	 */
 	private static final ConcurrentHashMap<Long, Long> EPOCHS = new ConcurrentHashMap<>();
+	/**
+	 * One counter for the whole style tier ({@code olio.pb.style} + {@code olio.pb.series}): bumped by
+	 * {@link #touch(String, String)} for those models, captured by {@link #scan} before the style resolve, and
+	 * checked by {@link #put(Scan, long, long)}. Bounded by construction (a single number). See the class comment.
+	 */
+	private static final java.util.concurrent.atomic.AtomicLong STYLE_EPOCH = new java.util.concurrent.atomic.AtomicLong();
+	/**
+	 * Package-private test seam: run between the style resolve and the rest of {@code compute}, so a test can land
+	 * a style/series write exactly where the check-then-act race lives. Null in production.
+	 */
+	static volatile Runnable afterStyleResolveForTest;
 
 	private PbStaleUtil() {
 		/// static utility
@@ -256,12 +282,15 @@ public class PbStaleUtil {
 			}
 		}
 		long epoch = epochOf(wfId.longValue());
+		/// Captured before compute, i.e. before the style resolve inside it.
+		long styleEpoch = styleEpoch();
 		Scan fresh = compute(user, book, workflow, wfId.longValue(), now);
 		/// An incomplete scan is this user's partial view (unreadable refs skipped, marks not persisted);
 		/// caching it would serve that narrower view to a user who could see or persist more. A scan
-		/// overtaken by a write is cached by nobody; the next caller recomputes.
+		/// overtaken by a write - to the workflow or anywhere in the style tier - is cached by nobody; the
+		/// next caller recomputes.
 		if(fresh.complete) {
-			put(fresh, epoch);
+			put(fresh, epoch, styleEpoch);
 		}
 		return fresh;
 	}
@@ -303,6 +332,23 @@ public class PbStaleUtil {
 		/// that cycles - gives no usable hash, so every hashed node keeps its stored status, nothing is
 		/// persisted, and the synthetic undetermined key keeps the scan out of the cache.
 		PbStyleResolver.EffectiveStyle style = PbStyleResolver.resolve(user, book);
+		Runnable seam = afterStyleResolveForTest;
+		if(seam != null) {
+			seam.run();
+		}
+		/// Style-tier dependencies (refKeys only - no node binds a style): every hop read, plus the book's series
+		/// even when it was unreadable or the chain stopped before it, so a later touch on either drops this scan.
+		for(BaseRecord hop : style.chain()) {
+			String hopOid = hop.get(FieldNames.FIELD_OBJECT_ID);
+			if(hopOid != null) {
+				refKeys.add(refKey(OlioModelNames.MODEL_PB_STYLE, hopOid));
+			}
+		}
+		BaseRecord seriesRef = (book.hasField(OlioFieldNames.FIELD_PB_SERIES) ? book.get(OlioFieldNames.FIELD_PB_SERIES) : null);
+		String seriesOid = (seriesRef != null && seriesRef.hasField(FieldNames.FIELD_OBJECT_ID) ? seriesRef.get(FieldNames.FIELD_OBJECT_ID) : null);
+		if(seriesOid != null) {
+			refKeys.add(refKey(OlioModelNames.MODEL_PB_SERIES, seriesOid));
+		}
 		boolean styleComplete = style.isComplete();
 		if(!styleComplete) {
 			String truncModel = (style.truncatedModel() != null ? style.truncatedModel() : OlioModelNames.MODEL_PB_STYLE);
@@ -530,6 +576,10 @@ public class PbStaleUtil {
 		if(model == null || objectId == null) {
 			return;
 		}
+		if(OlioModelNames.MODEL_PB_STYLE.equals(model) || OlioModelNames.MODEL_PB_SERIES.equals(model)) {
+			/// Catches the scans still computing, which REF_INDEX cannot (only cached scans are indexed).
+			STYLE_EPOCH.incrementAndGet();
+		}
 		Set<Long> wfIds = REF_INDEX.get(refKey(model, objectId));
 		if(wfIds == null) {
 			return;
@@ -585,6 +635,22 @@ public class PbStaleUtil {
 	 */
 	static long epochOf(long workflowId) {
 		return EPOCHS.computeIfAbsent(Long.valueOf(workflowId), k -> 0L).longValue();
+	}
+
+	/** The style-tier counter a scan captures before its style resolve. */
+	static long styleEpoch() {
+		return STYLE_EPOCH.get();
+	}
+
+	/**
+	 * Cache {@code scan} unless the workflow was invalidated since {@code epoch} was captured, or any style/series
+	 * {@link #touch} landed since {@code styleEpoch} was captured.
+	 */
+	static synchronized boolean put(Scan scan, long epoch, long styleEpoch) {
+		if(STYLE_EPOCH.get() != styleEpoch) {
+			return false;
+		}
+		return put(scan, epoch);
 	}
 
 	/** Cache {@code scan} unless the workflow was invalidated since {@code epoch} was captured. */

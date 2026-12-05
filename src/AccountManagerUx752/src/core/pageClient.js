@@ -143,13 +143,17 @@ function clearToast() {
     m.redraw();
 }
 
-function addToast(type, msg, timeout) {
+// opts.action {label, onclick, testid}: one inline button on the toast (e.g. Undo). Clicking it dismisses the toast,
+// then runs onclick. Additive — every existing caller passes no opts and is unchanged.
+function addToast(type, msg, timeout, opts) {
     // An unknown type must degrade, not throw: loadToast runs inside every redraw, so one bad
     // type string ('warning') used to take down the whole app render.
     if (!toastConfig[type]) type = (type === 'warning') ? 'warn' : 'info';
+    let action = (opts && opts.action && typeof opts.action.onclick === 'function') ? opts.action : null;
     let dup = liveToasts().find((t) => t.type === type && t.message === msg);
     if (dup) {
         dup.count = (dup.count || 1) + 1;
+        if (action) dup.action = action;
         if (timeout) dup.expiry = timeout;
         armToastExpiry(dup);
         m.redraw();
@@ -166,7 +170,8 @@ function addToast(type, msg, timeout) {
         message: msg,
         visible: false,
         expiry: timeout || 5000,
-        count: 1
+        count: 1,
+        action: action
     };
     toast.push(nt);
     window.setTimeout(() => {
@@ -196,7 +201,12 @@ function loadToast() {
             m("div", { class: cfg.icoStyle + " ico-box" }, [
                 m("span", { class: "material-symbols-outlined", 'aria-hidden': 'true' }, cfg.ico)
             ]),
-            m("div", { class: "toast-text" }, t.message),
+            m("div", { class: "toast-text" }, t.action ? [t.message, m("button", {
+                type: "button",
+                'data-testid': t.action.testid || 'toast-action',
+                class: "ms-2 px-2 py-0.5 text-xs font-medium rounded border border-current hover:opacity-80",
+                onclick: () => { let a = t.action; burnToast(t); a.onclick(); }
+            }, t.action.label || 'Undo')] : t.message),
             (t.count > 1 ? m("span", { class: "toast-count", title: String(t.count) + " identical notifications" }, "\u00d7" + t.count) : null),
             closeBtn
         ]);

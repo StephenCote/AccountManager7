@@ -61,6 +61,19 @@ import org.cote.accountmanager.util.LibraryUtil;
  * <p>
  * The no-style fallbacks are {@link #defaultQualityPreset()} (the resource's {@code defaultPreset}) and
  * {@link #DEFAULT_PAGE_FORMAT} (156 l, preset fallback reversed 2026-11-16).
+ * <p>
+ * <b>Origin (series-level style, 2026-12-04).</b> Every hop carries an {@link Origin} decided by its
+ * <i>identity</i>, not by the walk segment that reached it: the organization's library root style and every
+ * hop of its {@code parent} chain are {@link Origin#LIBRARY}; otherwise the series style
+ * ({@code book.series.style}) and every hop of its chain are {@link Origin#SERIES} - even when the walk reached
+ * them through the chapter's own {@code parent} chain; every other hop is {@link Origin#BOOK} (the chapter's
+ * own style and its own parents). Library outranks series because the origin answers "where is this edited".
+ * Origin is independent of the stored {@code scope} column, which the DTOs report separately.
+ * <p>
+ * <b>Segments and joins.</b> The walk runs in segments (book chain, series chain, library chain). When a later
+ * segment reaches a hop an <i>earlier</i> segment already added (the series chain joining the chapter's chain,
+ * or the library root already reached as a parent), it stops quietly - that is a join, not a cycle. A hop
+ * revisited within the <i>current</i> segment is a cycle ({@link EffectiveStyle#cycleDetected()}).
  */
 public final class PbStyleResolver {
 	public static final Logger logger = LogManager.getLogger(PbStyleResolver.class);
@@ -120,6 +133,13 @@ public final class PbStyleResolver {
 		/// static utility
 	}
 
+	/** Where a hop of the chain comes from, by identity (see the class comment). */
+	public enum Origin {
+		BOOK,
+		SERIES,
+		LIBRARY
+	}
+
 	public static boolean isStyleField(String name) {
 		return name != null && STYLE_FIELDS.contains(name);
 	}
@@ -143,11 +163,15 @@ public final class PbStyleResolver {
 		private final String truncatedAt;
 		private final String truncatedModel;
 		private final boolean cycleDetected;
+		private final List<Origin> origins;
+		private final String seriesStyleKey;
 
 		private EffectiveStyle(List<BaseRecord> chain, Map<String, Object> values, Map<String, BaseRecord> sources,
 				Map<PbModelTaskEnumType, String> taskModels, Map<PbModelTaskEnumType, BaseRecord> taskModelSources,
 				BaseRecord sdConfig, BaseRecord sdConfigSource, BaseRecord lockedBy,
-				String truncatedAt, String truncatedModel, boolean cycleDetected) {
+				String truncatedAt, String truncatedModel, boolean cycleDetected, List<Origin> origins, String seriesStyleKey) {
+			this.origins = Collections.unmodifiableList(new ArrayList<>(origins));
+			this.seriesStyleKey = seriesStyleKey;
 			this.chain = Collections.unmodifiableList(new ArrayList<>(chain));
 			this.values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
 			this.sources = Collections.unmodifiableMap(new LinkedHashMap<>(sources));
@@ -203,6 +227,50 @@ public final class PbStyleResolver {
 
 		public boolean cycleDetected() { return cycleDetected; }
 
+		/** The {@link Origin} of each hop, parallel to {@link #chain()}. */
+		public List<Origin> origins() { return origins; }
+
+		/** The origin of {@code hop} (matched by identity against the chain), or null when it is not in the chain. */
+		public Origin origin(BaseRecord hop) {
+			String key = identity(hop);
+			if(key == null) {
+				return null;
+			}
+			String oid = (hop.hasField(FieldNames.FIELD_OBJECT_ID) ? hop.get(FieldNames.FIELD_OBJECT_ID) : null);
+			for(int i = 0; i < chain.size() && i < origins.size(); i++) {
+				BaseRecord c = chain.get(i);
+				if(key.equals(identity(c)) || (oid != null && oid.equals(c.get(FieldNames.FIELD_OBJECT_ID)))) {
+					return origins.get(i);
+				}
+			}
+			return null;
+		}
+
+		/** The origin of the hop that supplied {@link #value(String)}, or null when no hop sets it. */
+		public Origin fieldOrigin(String field) {
+			BaseRecord src = sources.get(field);
+			return (src != null ? origin(src) : null);
+		}
+
+		/** Field → origin of the hop that supplied it, for every resolved field (the keys of {@link #source(String)}). */
+		public Map<String, Origin> fieldOrigins() {
+			Map<String, Origin> out = new LinkedHashMap<>();
+			for(Map.Entry<String, BaseRecord> e : sources.entrySet()) {
+				Origin o = origin(e.getValue());
+				if(o != null) {
+					out.put(e.getKey(), o);
+				}
+			}
+			return out;
+		}
+
+		/**
+		 * Identity ({@code objectId}, or {@code id:<n>}) of the series style the walk was given - {@code book.series.style}
+		 * for {@link PbStyleResolver#resolve}, {@code series.style} for {@link PbStyleResolver#resolveSeries} - when the
+		 * series was read and names one; null otherwise. Reported even when the style itself could not be read.
+		 */
+		public String seriesStyleKey() { return seriesStyleKey; }
+
 		/** A complete chain: every hop readable, no cycle, within depth. Only a complete chain may be cached or persisted from. */
 		public boolean isComplete() { return truncatedAt == null && !cycleDetected; }
 
@@ -252,7 +320,7 @@ public final class PbStyleResolver {
 
 	private static final EffectiveStyle EMPTY = new EffectiveStyle(Collections.emptyList(), Collections.emptyMap(),
 		Collections.emptyMap(), new EnumMap<>(PbModelTaskEnumType.class), new EnumMap<>(PbModelTaskEnumType.class),
-		null, null, null, null, null, false);
+		null, null, null, null, null, false, Collections.emptyList(), null);
 
 	/** The empty chain: §29 fallbacks, nothing hashed, complete. What {@code resolve(user, null)} returns. */
 	public static EffectiveStyle empty() {
@@ -272,7 +340,7 @@ public final class PbStyleResolver {
 			return EMPTY;
 		}
 		long orgId = orgOf(book, user);
-		Walk w = new Walk(user, orgId);
+		Walk w = new Walk(user, orgId, Origin.BOOK);
 		try {
 			if(book.hasField(OlioFieldNames.FIELD_STYLE)) {
 				w.walk(book.get(OlioFieldNames.FIELD_STYLE));
@@ -285,11 +353,15 @@ public final class PbStyleResolver {
 						w.truncate(identity(seriesRef), OlioModelNames.MODEL_PB_SERIES);
 					}
 					else if(series.hasField(OlioFieldNames.FIELD_STYLE)) {
-						w.walk(series.get(OlioFieldNames.FIELD_STYLE));
+						BaseRecord seriesStyle = series.get(OlioFieldNames.FIELD_STYLE);
+						w.seriesStyleKey = identity(seriesStyle);
+						w.beginSegment();
+						w.walk(seriesStyle);
 					}
 				}
 			}
 			if(w.open()) {
+				w.beginSegment();
 				w.walkLibrary();
 			}
 		}
@@ -311,15 +383,49 @@ public final class PbStyleResolver {
 			return EMPTY;
 		}
 		long orgId = orgOf(style, user);
-		Walk w = new Walk(user, orgId);
+		Walk w = new Walk(user, orgId, Origin.BOOK);
 		try {
 			w.walk(style);
 			if(w.open()) {
+				w.beginSegment();
 				w.walkLibrary();
 			}
 		}
 		catch(RuntimeException e) {
 			logger.error("Style resolution failed for style " + style.get(FieldNames.FIELD_OBJECT_ID) + ": " + e.getMessage(), e);
+			w.truncate("error", OlioModelNames.MODEL_PB_STYLE);
+		}
+		return w.result();
+	}
+
+	/**
+	 * Resolve a series' own effective style as {@code user}: {@code series.style} → its {@code parent} chain → the
+	 * organization's LIBRARY style → its chain. Same contract as {@link #resolveFromStyle}: reads only (every hop
+	 * through {@link PbStyleUtil#readStyle} as the caller), writes nothing, never throws. A null user or series is
+	 * the empty chain; a series with no style resolves to the library chain alone. A series style the caller may
+	 * not read is a truncation at that style ({@link EffectiveStyle#truncatedAt()} = its identity), so a reader
+	 * who is not entitled to the series world sees no values. Series-chain hops are {@link Origin#SERIES}, library
+	 * hops {@link Origin#LIBRARY}. The series must have been read with {@link PbSeriesUtil#seriesRequest()}.
+	 */
+	public static EffectiveStyle resolveSeries(BaseRecord user, BaseRecord series) {
+		if(user == null || series == null) {
+			return EMPTY;
+		}
+		long orgId = orgOf(series, user);
+		Walk w = new Walk(user, orgId, Origin.SERIES);
+		try {
+			BaseRecord ref = (series.hasField(OlioFieldNames.FIELD_STYLE) ? series.get(OlioFieldNames.FIELD_STYLE) : null);
+			if(ref != null && identity(ref) != null) {
+				w.seriesStyleKey = identity(ref);
+				w.walk(ref);
+			}
+			if(w.open()) {
+				w.beginSegment();
+				w.walkLibrary();
+			}
+		}
+		catch(RuntimeException e) {
+			logger.error("Style resolution failed for series " + series.get(FieldNames.FIELD_OBJECT_ID) + ": " + e.getMessage(), e);
 			w.truncate("error", OlioModelNames.MODEL_PB_STYLE);
 		}
 		return w.result();
@@ -389,15 +495,38 @@ public final class PbStyleResolver {
 	private static final class Walk {
 		private final BaseRecord user;
 		private final long orgId;
+		private final Origin rootOrigin;
 		private final List<BaseRecord> chain = new ArrayList<>();
-		private final Set<String> visited = new LinkedHashSet<>();
+		/** Every key (identity, objectId and id:n) of every hop added, mapped to the segment that added it. */
+		private final Map<String, Integer> segmentByKey = new LinkedHashMap<>();
+		private int segment = 0;
 		private String truncatedAt;
 		private String truncatedModel;
 		private boolean cycle;
+		/** Identity of the series style this walk was given (null when none). */
+		String seriesStyleKey;
+		/** Identity of the library root style, once looked up. */
+		private String libraryRootKey;
+		private boolean libraryLooked;
 
-		Walk(BaseRecord user, long orgId) {
+		Walk(BaseRecord user, long orgId, Origin rootOrigin) {
 			this.user = user;
 			this.orgId = orgId;
+			this.rootOrigin = rootOrigin;
+		}
+
+		/** Start the next segment: a hop an earlier segment added is a quiet join from here on, not a cycle. */
+		void beginSegment() {
+			segment++;
+		}
+
+		/** True when {@code key} was added by an earlier segment (a join), false when by this one (a cycle); null when unseen. */
+		private Boolean seen(String key) {
+			Integer addedBy = (key != null ? segmentByKey.get(key) : null);
+			if(addedBy == null) {
+				return null;
+			}
+			return Boolean.valueOf(addedBy.intValue() < segment);
 		}
 
 		boolean open() {
@@ -419,8 +548,14 @@ public final class PbStyleResolver {
 				if(key == null) {
 					return;
 				}
-				if(visited.contains(key)) {
-					cycle = true;
+				Boolean joined = seen(key);
+				if(joined != null) {
+					/// An earlier segment already walked this hop (e.g. the chapter's own parent IS the series
+					/// style): everything from here is already in the chain - a join, not a cycle. Revisiting a
+					/// hop of this same segment is a cycle.
+					if(!joined.booleanValue()) {
+						cycle = true;
+					}
 					return;
 				}
 				if(chain.size() >= MAX_DEPTH) {
@@ -432,10 +567,24 @@ public final class PbStyleResolver {
 					truncate(key, OlioModelNames.MODEL_PB_STYLE);
 					return;
 				}
-				visited.add(key);
 				String oid = style.get(FieldNames.FIELD_OBJECT_ID);
+				if(oid != null && !oid.equals(key)) {
+					/// The reference carried only an id; check the objectId it resolved to as well.
+					Boolean j2 = seen(oid);
+					if(j2 != null) {
+						if(!j2.booleanValue()) {
+							cycle = true;
+						}
+						return;
+					}
+				}
+				Integer seg = Integer.valueOf(segment);
+				segmentByKey.put(key, seg);
 				if(oid != null) {
-					visited.add(oid);
+					segmentByKey.put(oid, seg);
+				}
+				if(style.get(FieldNames.FIELD_ID) != null) {
+					segmentByKey.putIfAbsent("id:" + ((Number) style.get(FieldNames.FIELD_ID)).longValue(), seg);
 				}
 				chain.add(style);
 				cur = (style.hasField(OlioFieldNames.FIELD_PB_PARENT) ? style.get(OlioFieldNames.FIELD_PB_PARENT) : null);
@@ -444,20 +593,86 @@ public final class PbStyleResolver {
 
 		void walkLibrary() {
 			BaseRecord ref = findLibraryStyleRef(user, orgId);
+			libraryLooked = true;
 			if(ref == null) {
 				return;
 			}
 			String key = identity(ref);
-			if(key != null && visited.contains(key)) {
+			libraryRootKey = key;
+			if(key != null && segmentByKey.containsKey(key)) {
 				/// Already in the chain through a parent reference - not a cycle, just reached.
 				return;
 			}
 			walk(ref);
 		}
 
+		/**
+		 * Origins by identity: the hops reachable from the library root through the chain's own {@code parent}
+		 * links are LIBRARY; the hops reachable from the series style are SERIES (library wins); the rest take the
+		 * walk's root origin. The library root is looked up here only when the walk never reached
+		 * {@link #walkLibrary()} and some hop is LIBRARY-scoped (a truncated chain that still holds library hops).
+		 */
+		private List<Origin> origins() {
+			Map<String, String> canon = new LinkedHashMap<>();
+			Map<String, String> parentOf = new LinkedHashMap<>();
+			boolean anyLibraryScope = false;
+			for(BaseRecord s : chain) {
+				String c = canonicalKey(s);
+				canon.put(c, c);
+				String id = identity(s);
+				if(id != null) {
+					canon.put(id, c);
+				}
+				if(s.get(FieldNames.FIELD_ID) != null) {
+					canon.put("id:" + ((Number) s.get(FieldNames.FIELD_ID)).longValue(), c);
+				}
+				BaseRecord p = (s.hasField(OlioFieldNames.FIELD_PB_PARENT) ? s.get(OlioFieldNames.FIELD_PB_PARENT) : null);
+				String pk = identity(p);
+				if(pk != null) {
+					parentOf.put(c, pk);
+				}
+				Object scope = (s.hasField(OlioFieldNames.FIELD_PB_SCOPE) ? s.get(OlioFieldNames.FIELD_PB_SCOPE) : null);
+				if(scope != null && PbStyleScopeEnumType.LIBRARY.name().equalsIgnoreCase(scope.toString())) {
+					anyLibraryScope = true;
+				}
+			}
+			if(!libraryLooked && libraryRootKey == null && anyLibraryScope) {
+				libraryLooked = true;
+				libraryRootKey = identity(findLibraryStyleRef(user, orgId));
+			}
+			Set<String> lib = follow(libraryRootKey, canon, parentOf);
+			Set<String> ser = follow(seriesStyleKey, canon, parentOf);
+			List<Origin> out = new ArrayList<>();
+			for(BaseRecord s : chain) {
+				String c = canonicalKey(s);
+				out.add(lib.contains(c) ? Origin.LIBRARY : (ser.contains(c) ? Origin.SERIES : rootOrigin));
+			}
+			return out;
+		}
+
+		private static Set<String> follow(String start, Map<String, String> canon, Map<String, String> parentOf) {
+			Set<String> out = new LinkedHashSet<>();
+			String cur = (start != null ? canon.get(start) : null);
+			while(cur != null && out.add(cur)) {
+				String p = parentOf.get(cur);
+				cur = (p != null ? canon.get(p) : null);
+			}
+			return out;
+		}
+
+		private static String canonicalKey(BaseRecord s) {
+			String oid = s.get(FieldNames.FIELD_OBJECT_ID);
+			return (oid != null ? oid : identity(s));
+		}
+
 		EffectiveStyle result() {
 			if(chain.isEmpty() && open()) {
-				return EMPTY;
+				if(seriesStyleKey == null) {
+					return EMPTY;
+				}
+				return new EffectiveStyle(chain, Collections.emptyMap(), Collections.emptyMap(),
+					new EnumMap<>(PbModelTaskEnumType.class), new EnumMap<>(PbModelTaskEnumType.class),
+					null, null, null, null, null, false, Collections.emptyList(), seriesStyleKey);
 			}
 			Map<String, Object> values = new LinkedHashMap<>();
 			Map<String, BaseRecord> sources = new LinkedHashMap<>();
@@ -532,7 +747,7 @@ public final class PbStyleResolver {
 				}
 			}
 			return new EffectiveStyle(chain, values, sources, taskModels, taskModelSources, sdConfig, sdConfigSource,
-				lockedBy, truncatedAt, truncatedModel, cycle);
+				lockedBy, truncatedAt, truncatedModel, cycle, origins(), seriesStyleKey);
 		}
 	}
 

@@ -2515,30 +2515,12 @@ public class PbServiceFacade {
 		/// chapter is a candidate regardless of the acting user's per-group grants; the per-chapter readBook
 		/// below is the real authorization boundary. Ascending by chapter ordinal, uncached so a
 		/// just-created chapter is visible. Only id/objectId/chapter are needed here.
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_BOOK, OlioFieldNames.FIELD_PB_SERIES, series);
-		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
-		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, OlioFieldNames.FIELD_PB_CHAPTER });
-		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_CHAPTER);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
-		q.setCache(false);
-		BaseRecord[] candidates = IOSystem.getActiveContext().getSearch().findRecords(q);
-
+		/// The authorization boundary is inside readableChapters: each candidate is read as the ACTING user. An
+		/// entitled caller (series Writer/Admin role on this chapter's Book group) gets the projected book; a
+		/// non-entitled caller gets null and the chapter is dropped - so the entitlement is load-bearing, not
+		/// decorative. Uncapped here (cap 0), as this route always was.
 		List<Map<String, Object>> out = new ArrayList<>();
-		if(candidates == null) {
-			return out;
-		}
-		for(BaseRecord cand : candidates) {
-			String candObjectId = cand.get(FieldNames.FIELD_OBJECT_ID);
-			if(candObjectId == null) {
-				continue;
-			}
-			/// The authorization boundary: read each chapter as the ACTING user. An entitled caller (series
-			/// Writer/Admin role on this chapter's Book group) gets the projected book; a non-entitled caller
-			/// gets null and the chapter is dropped - so the entitlement is load-bearing, not decorative.
-			BaseRecord book = PbBookUtil.readBook(user, candObjectId, orgId);
-			if(book == null) {
-				continue;
-			}
+		for(BaseRecord book : readableChapters(user, series, orgId, 0).books) {
 			Map<String, Object> dto = new LinkedHashMap<>();
 			dto.put("objectId", book.get(FieldNames.FIELD_OBJECT_ID));
 			dto.put("name", book.get(FieldNames.FIELD_NAME));
@@ -3050,11 +3032,13 @@ public class PbServiceFacade {
 	 * concurrent first PUTs cannot both create (the second sees the first's {@code book.style} and patches it)
 	 * and a PUT cannot slip between a concurrent lock's check and its write. In-process only: the generic
 	 * {@code PATCH /rest/model} seam and a second JVM are outside it (§6.C 161).
+	 * <p>
+	 * On a series chapter the write also holds the <b>series</b> stripe ({@link #underChapterStripes}), so a
+	 * chapter PUT and a series PUT/lock of its series are serialized: a series lock cannot land between this
+	 * PUT's lock check and its write.
 	 */
 	public static Map<String, Object> putStyle(BaseRecord user, String bookObjectId, Map<String, Object> body) {
-		synchronized(styleWriteLock(bookObjectId)) {
-			return putStyleLocked(user, bookObjectId, body);
-		}
+		return underChapterStripes(user, bookObjectId, () -> putStyleLocked(user, bookObjectId, body));
 	}
 
 	/// Striped so the table is bounded; an unrelated book on the same stripe waits for one short write.
@@ -3065,9 +3049,53 @@ public class PbServiceFacade {
 		}
 	}
 
-	private static Object styleWriteLock(String bookObjectId) {
-		int h = (bookObjectId == null ? 0 : bookObjectId.hashCode());
-		return STYLE_WRITE_LOCKS[Math.floorMod(h, STYLE_WRITE_LOCKS.length)];
+	private static int styleWriteSlot(String objectId) {
+		int h = (objectId == null ? 0 : objectId.trim().hashCode());
+		return Math.floorMod(h, STYLE_WRITE_LOCKS.length);
+	}
+
+	/** The stripe for a book or a series objectId - one table, so a book and a series key can collide (harmless: one short wait). */
+	private static Object styleWriteLock(String objectId) {
+		return STYLE_WRITE_LOCKS[styleWriteSlot(objectId)];
+	}
+
+	/**
+	 * Run {@code body} holding the stripes of {@code a} and (when non-null) {@code b}, always acquired in
+	 * ascending slot order and once when both keys land on the same slot - so no two callers can take the same
+	 * pair in opposite orders. A caller holding one stripe never takes a second outside this method.
+	 */
+	private static <T> T underStyleStripes(String a, String b, java.util.function.Supplier<T> body) {
+		int sa = styleWriteSlot(a);
+		if(b == null || styleWriteSlot(b) == sa) {
+			synchronized(STYLE_WRITE_LOCKS[sa]) {
+				return body.get();
+			}
+		}
+		int sb = styleWriteSlot(b);
+		Object first = STYLE_WRITE_LOCKS[Math.min(sa, sb)];
+		Object second = STYLE_WRITE_LOCKS[Math.max(sa, sb)];
+		synchronized(first) {
+			synchronized(second) {
+				return body.get();
+			}
+		}
+	}
+
+	/**
+	 * Chapter-path style writes ({@link #putStyle}, {@link #lockStyle}, {@link #clearStyleOverride}): the book's
+	 * stripe plus, for a series chapter, the series' stripe ({@link #underStyleStripes}). The series stripe is
+	 * derived from the {@link #requireBook} read made <b>before</b> locking (401/400/404 therefore precede any
+	 * lock, exactly the gate order the locked body repeats). A chapter's {@code series} FK is immutable - written
+	 * once by {@code PbBookUtil.createBook} - so it is deliberately not re-read inside the lock to re-derive the
+	 * stripe. Races this does NOT cover: an edit of the LIBRARY style (no library stripe exists), and an edit of a
+	 * style that is the locked {@code parent} of some other book (that book's stripe is not taken); both are
+	 * bounded by the next write's lock check, not prevented.
+	 */
+	private static <T> T underChapterStripes(BaseRecord user, String bookObjectId, java.util.function.Supplier<T> body) {
+		BaseRecord book = requireBook(user, bookObjectId);
+		String bookKey = book.get(FieldNames.FIELD_OBJECT_ID);
+		String seriesKey = fkObjectId(book, OlioFieldNames.FIELD_PB_SERIES, null);
+		return underStyleStripes(bookKey != null ? bookKey : bookObjectId, seriesKey, body);
 	}
 
 	private static Map<String, Object> putStyleLocked(BaseRecord user, String bookObjectId, Map<String, Object> body) {
@@ -3116,6 +3144,8 @@ public class PbServiceFacade {
 				throw new PictureBookException(500, "Failed to update style " + own.get(FieldNames.FIELD_NAME)
 					+ " - AccessPoint.update returned null (PBAC denial or validation failure; check the audit log)");
 			}
+			/// The style may be another book's parent: drop every cached scan whose chain read it.
+			PbStaleUtil.touch(OlioModelNames.MODEL_PB_STYLE, own.get(FieldNames.FIELD_OBJECT_ID));
 		}
 		PbStaleUtil.touchBook(user, book);
 		BaseRecord fresh = PbBookUtil.readBook(user, bookObjectId, orgId);
@@ -3133,9 +3163,7 @@ public class PbServiceFacade {
 	 * {@link #styleWriteLock} like {@link #putStyle}.
 	 */
 	public static Map<String, Object> lockStyle(BaseRecord user, String bookObjectId, boolean locked) {
-		synchronized(styleWriteLock(bookObjectId)) {
-			return lockStyleLocked(user, bookObjectId, locked);
-		}
+		return underChapterStripes(user, bookObjectId, () -> lockStyleLocked(user, bookObjectId, locked));
 	}
 
 	private static Map<String, Object> lockStyleLocked(BaseRecord user, String bookObjectId, boolean locked) {
@@ -3158,6 +3186,753 @@ public class PbServiceFacade {
 				+ " - AccessPoint.update returned null (PBAC denial or validation failure; check the audit log)");
 		}
 		return styleDto(user, book, PbStyleResolver.resolve(user, book));
+	}
+
+	// ─────────────────────────────── series style (series-level PictureBook style, 2026-12-04) ───────────────────────────────
+
+	/** The style-field names {@link #clearStyleOverride} clears when no list is given: every PUT field except {@code photoreal}. */
+	static final List<String> CLEARABLE_STYLE_FIELDS;
+	static {
+		List<String> f = new ArrayList<>(STYLE_PUT_FIELDS);
+		f.remove(OlioFieldNames.FIELD_PB_PHOTOREAL);
+		CLEARABLE_STYLE_FIELDS = Collections.unmodifiableList(f);
+	}
+
+	/** A series resolved for a series-style route: existence proven as the olio principal, the record itself read as the caller. */
+	private static final class SeriesRef {
+		/** The series row as the acting user read it - the only series data any DTO is built from. */
+		private BaseRecord series;
+		private String seriesObjectId;
+		private String seriesSlug;
+		/** {@code series.universe.name} from the existence read; null when the series has no world. */
+		private String worldSlug;
+		private long orgId;
+		private org.cote.accountmanager.io.OrganizationContext octx;
+	}
+
+	/**
+	 * The series, or a refusal: no principal 401 → blank id 400 → absent 404 (resolved as the olio principal, the
+	 * series row's owner, purely to establish existence) → not readable by the caller 404 (same body, so a
+	 * non-reader learns nothing). The slug is {@link PbSeriesUtil#seriesSlug} of the caller's read and must equal
+	 * the name of the series' shared world when it has one (500 otherwise - the role and group paths are keyed by
+	 * that slug).
+	 */
+	private static SeriesRef requireSeries(BaseRecord user, String seriesObjectId) {
+		if(user == null) {
+			throw new PictureBookException(401, "No authenticated principal");
+		}
+		if(seriesObjectId == null || seriesObjectId.trim().length() == 0) {
+			throw new PictureBookException(400, "A seriesObjectId is required");
+		}
+		String oid = seriesObjectId.trim();
+		long orgId = orgOf(user);
+		org.cote.accountmanager.io.OrganizationContext octx = IOSystem.getActiveContext().findOrganizationContext(user);
+		if(octx == null) {
+			throw new PictureBookException(500, "Failed to find an organization context");
+		}
+		BaseRecord olioUser = IOSystem.getActiveContext().getFactory().findUser(OlioContext.OLIO_USER_NAME, orgId);
+		if(olioUser == null) {
+			throw new PictureBookException(500, "No olio principal in organization " + orgId);
+		}
+		BaseRecord existing = PbSeriesUtil.readSeries(olioUser, oid, orgId);
+		if(existing == null) {
+			throw new PictureBookException(404, "Series not found: " + oid);
+		}
+		BaseRecord series = PbSeriesUtil.readSeries(user, oid, orgId);
+		if(series == null) {
+			throw new PictureBookException(404, "Series not found: " + oid);
+		}
+		String slug = PbSeriesUtil.seriesSlug(series);
+		if(slug == null || slug.isBlank()) {
+			throw new PictureBookException(500, "Series " + oid + " has no slug in its name");
+		}
+		BaseRecord world = (existing.hasField(OlioFieldNames.FIELD_PB_UNIVERSE) ? existing.get(OlioFieldNames.FIELD_PB_UNIVERSE) : null);
+		String worldSlug = (world != null && world.hasField(FieldNames.FIELD_NAME) ? (String) world.get(FieldNames.FIELD_NAME) : null);
+		if(worldSlug != null && !worldSlug.equals(slug)) {
+			throw new PictureBookException(500, "Series " + oid + " is named for slug '" + slug + "' but its shared world is '" + worldSlug + "'");
+		}
+		SeriesRef r = new SeriesRef();
+		r.series = series;
+		r.seriesObjectId = series.get(FieldNames.FIELD_OBJECT_ID);
+		r.seriesSlug = slug;
+		r.worldSlug = worldSlug;
+		r.orgId = orgId;
+		r.octx = octx;
+		return r;
+	}
+
+	/**
+	 * {@link #requireSeries} plus 403 unless the caller is entitled to the series
+	 * ({@link PbOlioContextUtil#isEntitledToSeries}: org admin or a member of the series Writer/Admin role), and
+	 * 500 when the series has no shared world (its style group lives in that world).
+	 */
+	private static SeriesRef requireSeriesUpdate(BaseRecord user, String seriesObjectId, String what) {
+		SeriesRef r = requireSeries(user, seriesObjectId);
+		if(!PbOlioContextUtil.isEntitledToSeries(user, r.octx, r.seriesSlug)) {
+			throw new PictureBookException(403, "Not authorized to " + what + " of this series");
+		}
+		if(r.worldSlug == null) {
+			throw new PictureBookException(500, "Series '" + r.seriesSlug + "' has no shared world to hold its style");
+		}
+		return r;
+	}
+
+	/** The chapters of a series the caller can read, ascending by ordinal, and whether the candidate cap cut the list. */
+	static final class ReadableChapters {
+		final List<BaseRecord> books = new ArrayList<>();
+		boolean truncated;
+	}
+
+	/**
+	 * The series' chapter books readable by {@code user}: candidates enumerated by the {@code series} FK RECORD
+	 * through the raw search (a bounded, internal enumeration - this series, never the org), each then read as
+	 * the acting user through {@link PbBookUtil#readBook} (the real authorization boundary; an unreadable chapter
+	 * is dropped). Ascending by {@code chapter}, uncached. {@code cap > 0} limits the candidates and sets
+	 * {@link ReadableChapters#truncated} when more exist; {@code cap <= 0} is uncapped (what
+	 * {@link #listSeriesBooks} uses, unchanged). See {@link #listSeriesBooks} for why the series FK only scopes.
+	 */
+	static ReadableChapters readableChapters(BaseRecord user, BaseRecord series, long orgId, int cap) {
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_BOOK, OlioFieldNames.FIELD_PB_SERIES, series);
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, OlioFieldNames.FIELD_PB_CHAPTER });
+		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_CHAPTER);
+		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		if(cap > 0) {
+			q.setRequestRange(0L, cap + 1);
+		}
+		q.setCache(false);
+		BaseRecord[] candidates = IOSystem.getActiveContext().getSearch().findRecords(q);
+		ReadableChapters out = new ReadableChapters();
+		if(candidates == null) {
+			return out;
+		}
+		int n = 0;
+		for(BaseRecord cand : candidates) {
+			if(cap > 0 && n >= cap) {
+				out.truncated = true;
+				break;
+			}
+			n++;
+			String candObjectId = cand.get(FieldNames.FIELD_OBJECT_ID);
+			if(candObjectId == null) {
+				continue;
+			}
+			BaseRecord book = PbBookUtil.readBook(user, candObjectId, orgId);
+			if(book != null) {
+				out.books.add(book);
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Read a series' style: {@code GET /series/{seriesObjectId}/style}. Find-only - never creates a style, a group
+	 * or an FK. Gate order: 401 → 400 → 404 (absent, or not readable by the caller). Every value in the DTO comes
+	 * from reads made as the caller ({@link PbStyleResolver#resolveSeries}, per-chapter {@code readBook} /
+	 * {@code readStyle}); the olio-principal read only proves existence. Who can read the series row: a universe
+	 * Reader can while the series has NO style; once {@code series.style} is set, PBAC follows that reference
+	 * (followReference) to a style in the series world's Book group, so only callers entitled to the series world
+	 * can read the row and everyone else gets this route's 404 (measured 2026-12-04, {@code TestPbSeriesStyle}
+	 * case05). A universe Reader on a style-less series sees the identity, {@code canEdit:false} and
+	 * {@code chapters: []}. The {@code truncatedAt} = series-style branch is kept for the race of a style that becomes
+	 * unreadable between the row read and the style read. Shape: {@code {seriesObjectId, seriesName, seriesTitle, canEdit, own,
+	 * styleGroupId, effective:{fields, taskModels, taskModelSources, qualityPreset, pageFormat, sdConfigName,
+	 * sources, origins}, chain:[{objectId, name, scope, locked, origin}], lockedBy, truncatedAt, truncatedModel,
+	 * cycleDetected, complete, chapters:[{bookObjectId, name, slug, chapter, ownStyleObjectId, ownLocked,
+	 * ownUnreadable, overrides[], taskModelOverrides[], parent, photorealPinned}], chaptersTruncated}}.
+	 * {@code canEdit} is informational (the write routes re-check); chapters are capped at
+	 * {@link #LIST_BOOKS_CANDIDATE_CAP} candidates.
+	 */
+	public static Map<String, Object> getSeriesStyle(BaseRecord user, String seriesObjectId) {
+		SeriesRef sr = requireSeries(user, seriesObjectId);
+		PbStyleResolver.EffectiveStyle es = PbStyleResolver.resolveSeries(user, sr.series);
+		ReadableChapters rc = readableChapters(user, sr.series, sr.orgId, LIST_BOOKS_CANDIDATE_CAP);
+		return seriesStyleDto(user, sr, es, rc);
+	}
+
+	/**
+	 * Create or update the series' own SERIES-scope style: {@code PUT /series/{seriesObjectId}/style}, under the
+	 * series' {@link #styleWriteLock stripe}. Gate order: 404 ({@link #requireSeries}) → 403
+	 * ({@link #requireSeriesUpdate}) → 400 (body: {@link #STYLE_PUT_FIELDS} and {@link #styleValue}, exactly as
+	 * {@link #putStyle}) → 409 when any hop of the series chain is locked → 409 when {@code series.style} is set but
+	 * unreadable → write.
+	 * <p>
+	 * {@code parent}: {@link #requireValidParent} (not itself, no cycle back, the resulting chain - series style +
+	 * parent chain + library chain - within {@link PbStyleResolver#MAX_DEPTH}) and the parent's scope must be
+	 * SERIES or LIBRARY (400). Chapters whose chain becomes truncated by the write are reported in
+	 * {@code chaptersNowTruncated} (readable chapters only).
+	 * <p>
+	 * Create (no series style yet): the group is {@code PbBookUtil.bookGroupPath(seriesSlug)} - the series world's
+	 * Book group - found with {@code findPath} only (500 when missing; never {@code makePath}). A readable style
+	 * named {@code <seriesSlug>-series-style} in that group is <b>adopted</b> only when its name matches exactly, its
+	 * {@code groupId} is that group, its scope is SERIES, the caller may update it, and it passes the same lock /
+	 * parent / depth validation as this PUT; otherwise a new style is created - suffixed like {@link #createOwnStyle}
+	 * when the name is taken - through {@code AccessPoint.create} as the caller. Then {@code series.style} is
+	 * written as the olio principal (see the comment at the write - a deliberate PBAC bypass). Update: a patch of
+	 * exactly the changed fields through {@code AccessPoint.update} as the caller, result asserted; the FK is never
+	 * re-pointed.
+	 * <p>
+	 * Response: the GET DTO plus {@code affectedLockedChapters[{bookObjectId, name}]} - readable chapters whose own
+	 * style is locked and whose effective values changed (before/after resolve as the caller; readable chapters
+	 * only, capped at {@link #LIST_BOOKS_CANDIDATE_CAP}) - and {@code chaptersNowTruncated}. Then the cached drift
+	 * scans that read the series or its style are dropped ({@code PbStaleUtil.touch}). <b>Cross-JVM bound:</b> the
+	 * stripe and the scan invalidation are in-process; a second Service7 or Console7 sees the change on its next
+	 * read after at most the 30 s scan TTL, and is not serialized against this write.
+	 */
+	public static Map<String, Object> putSeriesStyle(BaseRecord user, String seriesObjectId, Map<String, Object> body) {
+		synchronized(styleWriteLock(seriesObjectId)) {
+			return putSeriesStyleLocked(user, seriesObjectId, body);
+		}
+	}
+
+	private static Map<String, Object> putSeriesStyleLocked(BaseRecord user, String seriesObjectId, Map<String, Object> body) {
+		SeriesRef sr = requireSeriesUpdate(user, seriesObjectId, "edit the style");
+		if(body == null || body.isEmpty()) {
+			throw new PictureBookException(400, "A JSON object with at least one style field is required; accepted: " + STYLE_PUT_FIELDS);
+		}
+		for(String key : body.keySet()) {
+			if(!STYLE_PUT_FIELDS.contains(key)) {
+				throw new PictureBookException(400, "Unknown style field '" + key + "'; accepted: " + STYLE_PUT_FIELDS);
+			}
+		}
+		long orgId = sr.orgId;
+		Map<String, Object> values = new LinkedHashMap<>();
+		for(Map.Entry<String, Object> e : body.entrySet()) {
+			values.put(e.getKey(), styleValue(user, orgId, e.getKey(), e.getValue()));
+		}
+
+		PbStyleResolver.EffectiveStyle es = PbStyleResolver.resolveSeries(user, sr.series);
+		BaseRecord lockedBy = es.lockedBy();
+		if(lockedBy != null) {
+			throw new PictureBookException(409, "Style '" + lockedBy.get(FieldNames.FIELD_NAME) + "' ("
+				+ enumString(lockedBy, OlioFieldNames.FIELD_PB_SCOPE) + ", " + lockedBy.get(FieldNames.FIELD_OBJECT_ID)
+				+ ") is locked - unlock it before editing the series style");
+		}
+		BaseRecord own = ownStyleOf(sr.series, es, "series");
+		if(values.containsKey(OlioFieldNames.FIELD_PB_PARENT)) {
+			requireSeriesParent(user, own, (BaseRecord) values.get(OlioFieldNames.FIELD_PB_PARENT));
+		}
+
+		/// Before: every readable chapter's effective values, to report locked chapters whose look this write moves.
+		ReadableChapters rc = readableChapters(user, sr.series, orgId, LIST_BOOKS_CANDIDATE_CAP);
+		Map<String, String> beforeFp = new HashMap<>();
+		Map<String, Boolean> beforeComplete = new HashMap<>();
+		for(BaseRecord b : rc.books) {
+			PbStyleResolver.EffectiveStyle bes = PbStyleResolver.resolve(user, b);
+			beforeFp.put(b.get(FieldNames.FIELD_OBJECT_ID), styleFingerprint(bes));
+			beforeComplete.put(b.get(FieldNames.FIELD_OBJECT_ID), Boolean.valueOf(bes.isComplete()));
+		}
+
+		String styleOid;
+		String adopted = null;
+		if(own == null) {
+			CreatedOrAdopted ca = createOrAdoptSeriesStyle(user, sr, values);
+			styleOid = ca.style.get(FieldNames.FIELD_OBJECT_ID);
+			if(ca.adopted) {
+				adopted = styleOid;
+			}
+			writeSeriesStyleFk(user, sr, ca.style);
+		}
+		else {
+			styleOid = own.get(FieldNames.FIELD_OBJECT_ID);
+			patchStyleValues(user, own, values);
+		}
+		PbStaleUtil.touch(OlioModelNames.MODEL_PB_SERIES, sr.seriesObjectId);
+		PbStaleUtil.touch(OlioModelNames.MODEL_PB_STYLE, styleOid);
+
+		SeriesRef fresh = requireSeries(user, sr.seriesObjectId);
+		PbStyleResolver.EffectiveStyle after = PbStyleResolver.resolveSeries(user, fresh.series);
+		List<Map<String, Object>> affected = new ArrayList<>();
+		List<Map<String, Object>> nowTruncated = new ArrayList<>();
+		for(BaseRecord b : rc.books) {
+			String boid = b.get(FieldNames.FIELD_OBJECT_ID);
+			PbStyleResolver.EffectiveStyle aes = PbStyleResolver.resolve(user, b);
+			BaseRecord bown = ownStyleOrNull(b, aes);
+			boolean ownLocked = (bown != null && Boolean.TRUE.equals(bown.get(OlioFieldNames.FIELD_PB_LOCKED)));
+			if(ownLocked && !styleFingerprint(aes).equals(beforeFp.get(boid))) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("bookObjectId", boid);
+				m.put("name", b.get(FieldNames.FIELD_NAME));
+				affected.add(m);
+			}
+			if(Boolean.TRUE.equals(beforeComplete.get(boid)) && !aes.isComplete()) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("bookObjectId", boid);
+				m.put("name", b.get(FieldNames.FIELD_NAME));
+				m.put("truncatedAt", aes.truncatedAt());
+				m.put("cycleDetected", Boolean.valueOf(aes.cycleDetected()));
+				nowTruncated.add(m);
+			}
+		}
+		Map<String, Object> out = seriesStyleDto(user, fresh, after, rc);
+		out.put("affectedLockedChapters", affected);
+		out.put("chaptersNowTruncated", nowTruncated);
+		out.put("adoptedStyleObjectId", adopted);
+		return out;
+	}
+
+	/// What createOrAdoptSeriesStyle settled on: the style (re-read as the caller) and whether it pre-existed.
+	private static final class CreatedOrAdopted {
+		private final BaseRecord style;
+		private final boolean adopted;
+
+		private CreatedOrAdopted(BaseRecord style, boolean adopted) {
+			this.style = style;
+			this.adopted = adopted;
+		}
+	}
+
+	/**
+	 * Lock or unlock the series' own style: {@code POST /series/{seriesObjectId}/style/lock}, under the series'
+	 * stripe. Gate order: 404 → 403 → 409 when {@code series.style} is set but unreadable → 404 when the series has
+	 * no style → patch of {@code locked} alone as the caller, result asserted. No drift-scan touch: a lock changes
+	 * no value.
+	 */
+	public static Map<String, Object> lockSeriesStyle(BaseRecord user, String seriesObjectId, boolean locked) {
+		synchronized(styleWriteLock(seriesObjectId)) {
+			SeriesRef sr = requireSeriesUpdate(user, seriesObjectId, "lock the style");
+			PbStyleResolver.EffectiveStyle es = PbStyleResolver.resolveSeries(user, sr.series);
+			BaseRecord own = ownStyleOf(sr.series, es, "series");
+			if(own == null) {
+				throw new PictureBookException(404, "The series has no style to lock; PUT /series/{seriesObjectId}/style creates one");
+			}
+			BaseRecord patch = PbGraphUtil.patchOf(own, OlioModelNames.MODEL_PB_STYLE, OlioFieldNames.FIELD_PB_LOCKED);
+			try {
+				patch.set(OlioFieldNames.FIELD_PB_LOCKED, Boolean.valueOf(locked));
+			}
+			catch(Exception e) {
+				throw new PictureBookException(500, "Failed to assemble lock patch: " + e.getMessage());
+			}
+			if(IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
+				throw new PictureBookException(500, "Failed to persist locked=" + locked + " on series style " + own.get(FieldNames.FIELD_NAME)
+					+ " - AccessPoint.update returned null (PBAC denial or validation failure; check the audit log)");
+			}
+			SeriesRef fresh = requireSeries(user, sr.seriesObjectId);
+			return seriesStyleDto(user, fresh, PbStyleResolver.resolveSeries(user, fresh.series),
+				readableChapters(user, fresh.series, fresh.orgId, LIST_BOOKS_CANDIDATE_CAP));
+		}
+	}
+
+	/**
+	 * Clear fields of a chapter's OWN style so they inherit again: {@code POST /{bookObjectId}/style/clear}
+	 * {@code {fields?: [...]}}. Gate order: book 404 → {@link #requireBookUpdate} 403 → 400 for an empty list or a
+	 * field outside {@link #STYLE_PUT_FIELDS} → no own style: the unchanged DTO, no write and <b>no create</b> → 409
+	 * when the own style itself is locked (an inherited lock - series or library - does not block clearing an
+	 * override; Stephen 2026-12-04) → patch, as the caller, of exactly the requested fields the own style actually
+	 * sets ({@code styleValue(user, orgId, f, null)}), result asserted. {@code fields} null = every
+	 * {@link #CLEARABLE_STYLE_FIELDS} field ({@code STYLE_FIELDS} + {@code parent}; never {@code name}).
+	 * {@code photoreal} cannot be cleared - it is a boolean with no unset state - so it is left as stored and named
+	 * in {@code notCleared} when asked for. Nothing to clear is a no-op: no write, no scan touch. Otherwise the
+	 * book's scan and every scan that read the style are dropped. Returns the style DTO plus {@code cleared[]} and
+	 * {@code previous{field: own value before}} (photoreal excluded). Holds the book and series stripes
+	 * ({@link #underChapterStripes}).
+	 */
+	public static Map<String, Object> clearStyleOverride(BaseRecord user, String bookObjectId, List<String> fields) {
+		return underChapterStripes(user, bookObjectId, () -> clearStyleOverrideLocked(user, bookObjectId, fields));
+	}
+
+	private static Map<String, Object> clearStyleOverrideLocked(BaseRecord user, String bookObjectId, List<String> fields) {
+		BaseRecord book = requireBook(user, bookObjectId);
+		requireBookUpdate(user, book, "clear style overrides");
+		List<String> requested;
+		List<String> notCleared = new ArrayList<>();
+		if(fields == null) {
+			requested = new ArrayList<>(CLEARABLE_STYLE_FIELDS);
+		}
+		else {
+			if(fields.isEmpty()) {
+				throw new PictureBookException(400, "fields must name at least one style field, or be omitted to clear every override; accepted: " + STYLE_PUT_FIELDS);
+			}
+			requested = new ArrayList<>();
+			for(String f : fields) {
+				if(f == null || !STYLE_PUT_FIELDS.contains(f)) {
+					throw new PictureBookException(400, "Unknown style field '" + f + "'; accepted: " + STYLE_PUT_FIELDS);
+				}
+				if(OlioFieldNames.FIELD_PB_PHOTOREAL.equals(f)) {
+					if(!notCleared.contains(f)) {
+						notCleared.add(f);
+					}
+					continue;
+				}
+				if(!requested.contains(f)) {
+					requested.add(f);
+				}
+			}
+		}
+		long orgId = orgOf(user);
+		PbStyleResolver.EffectiveStyle es = PbStyleResolver.resolve(user, book);
+		BaseRecord own = ownStyle(book, es);
+		if(own == null) {
+			Map<String, Object> dto = styleDto(user, book, es);
+			dto.put("cleared", new ArrayList<>());
+			dto.put("previous", new LinkedHashMap<>());
+			dto.put("notCleared", notCleared);
+			return dto;
+		}
+		if(Boolean.TRUE.equals(own.get(OlioFieldNames.FIELD_PB_LOCKED))) {
+			throw new PictureBookException(409, "This book's own style '" + own.get(FieldNames.FIELD_NAME) + "' ("
+				+ own.get(FieldNames.FIELD_OBJECT_ID) + ") is locked - unlock it before clearing overrides"
+				+ " (POST /{book}/style/lock {\"locked\":false})");
+		}
+		List<String> toClear = new ArrayList<>();
+		for(String f : requested) {
+			if(storedSet(own, f)) {
+				toClear.add(f);
+			}
+		}
+		Map<String, Object> previous = new LinkedHashMap<>();
+		if(!toClear.isEmpty()) {
+			Map<String, Object> ownDto = ownStyleDto(own);
+			@SuppressWarnings("unchecked")
+			Map<String, Object> ownFields = (Map<String, Object>) ownDto.get("fields");
+			for(String f : toClear) {
+				previous.put(f, OlioFieldNames.FIELD_PB_PARENT.equals(f) ? ownDto.get("parent") : ownFields.get(f));
+			}
+			Map<String, Object> values = new LinkedHashMap<>();
+			for(String f : toClear) {
+				values.put(f, styleValue(user, orgId, f, null));
+			}
+			patchStyleValues(user, own, values);
+			PbStaleUtil.touchBook(user, book);
+			PbStaleUtil.touch(OlioModelNames.MODEL_PB_STYLE, own.get(FieldNames.FIELD_OBJECT_ID));
+		}
+		BaseRecord fresh = PbBookUtil.readBook(user, bookObjectId, orgId);
+		if(fresh == null) {
+			fresh = book;
+		}
+		Map<String, Object> dto = styleDto(user, fresh, toClear.isEmpty() ? es : PbStyleResolver.resolve(user, fresh));
+		dto.put("cleared", toClear);
+		dto.put("previous", previous);
+		dto.put("notCleared", notCleared);
+		return dto;
+	}
+
+	/** Whether the stored own style carries a value for {@code field} that clearing would change. */
+	private static boolean storedSet(BaseRecord style, String field) {
+		if(!style.hasField(field)) {
+			return false;
+		}
+		switch(field) {
+			case OlioFieldNames.FIELD_PB_SD_CONFIG:
+				return PbStyleUtil.sdConfigId(style) > 0L;
+			case OlioFieldNames.FIELD_PB_PARENT:
+				return PbStyleResolver.identity(style.get(field)) != null;
+			case OlioFieldNames.FIELD_PB_CUSTOM_WIDTH:
+			case OlioFieldNames.FIELD_PB_CUSTOM_HEIGHT: {
+				Object v = style.get(field);
+				return v instanceof Number && ((Number) v).intValue() > 0;
+			}
+			case OlioFieldNames.FIELD_PB_PAGE_FORMAT:
+			case OlioFieldNames.FIELD_PB_QUALITY_PRESET: {
+				String s = enumString(style, field);
+				return s != null && !s.isBlank() && !"UNKNOWN".equalsIgnoreCase(s);
+			}
+			default: {
+				Object v = style.get(field);
+				return v != null && !v.toString().isEmpty();
+			}
+		}
+	}
+
+	/// A patch of exactly {@code values} on {@code style}, as the caller; a null update result is a 500.
+	private static void patchStyleValues(BaseRecord user, BaseRecord style, Map<String, Object> values) {
+		BaseRecord patch = PbGraphUtil.patchOf(style, OlioModelNames.MODEL_PB_STYLE, values.keySet().toArray(new String[0]));
+		try {
+			for(Map.Entry<String, Object> e : values.entrySet()) {
+				patch.set(e.getKey(), e.getValue());
+			}
+		}
+		catch(Exception e) {
+			throw new PictureBookException(500, "Failed to assemble style patch: " + e.getMessage());
+		}
+		if(IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
+			throw new PictureBookException(500, "Failed to update style " + style.get(FieldNames.FIELD_NAME)
+				+ " - AccessPoint.update returned null (PBAC denial or validation failure; check the audit log)");
+		}
+	}
+
+	/** {@link #requireValidParent} plus the series rule: a series style inherits only from a SERIES or LIBRARY style. */
+	private static void requireSeriesParent(BaseRecord user, BaseRecord own, BaseRecord parent) {
+		if(parent == null) {
+			return;
+		}
+		String scope = enumString(parent, OlioFieldNames.FIELD_PB_SCOPE);
+		if(scope == null || !(PbStyleScopeEnumType.SERIES.name().equalsIgnoreCase(scope) || PbStyleScopeEnumType.LIBRARY.name().equalsIgnoreCase(scope))) {
+			throw new PictureBookException(400, "A series style's parent must be a SERIES or LIBRARY style; "
+				+ parent.get(FieldNames.FIELD_OBJECT_ID) + " is " + scope);
+		}
+		/// Not itself, no cycle back, and series style + parent chain + library chain + 1 within MAX_DEPTH (the
+		/// parent's resolveFromStyle chain already includes the library tail).
+		requireValidParent(user, own, parent);
+	}
+
+	/**
+	 * Create the series' SERIES-scope style, or adopt an existing one, in the series world's Book group. Returns the
+	 * style re-read as the caller and whether it was adopted (pre-existed) rather than created.
+	 */
+	private static CreatedOrAdopted createOrAdoptSeriesStyle(BaseRecord user, SeriesRef sr, Map<String, Object> values) {
+		long orgId = sr.orgId;
+		String groupPath = PbBookUtil.bookGroupPath(sr.seriesSlug);
+		BaseRecord group = IOSystem.getActiveContext().getPathUtil().findPath(user, ModelNames.MODEL_GROUP, groupPath,
+			org.cote.accountmanager.schema.type.GroupEnumType.DATA.toString(), orgId);
+		if(group == null || group.get(FieldNames.FIELD_ID) == null) {
+			throw new PictureBookException(500, "The series style group " + groupPath + " does not exist (it is created with the series world, never by a style write)");
+		}
+		long groupId = ((Number) group.get(FieldNames.FIELD_ID)).longValue();
+		String baseName = sr.seriesSlug + "-series-style";
+		BaseRecord taken = PbStyleUtil.findStyleByName(user, baseName, groupId, orgId);
+		if(taken != null && adoptable(user, taken, baseName, groupId, values)) {
+			logger.info("Adopting existing series style " + taken.get(FieldNames.FIELD_OBJECT_ID) + " ('" + baseName
+				+ "') for series " + sr.seriesObjectId);
+			patchStyleValues(user, taken, values);
+			BaseRecord read = PbStyleUtil.readStyle(user, (String) taken.get(FieldNames.FIELD_OBJECT_ID), orgId);
+			if(read == null) {
+				throw new PictureBookException(500, "Adopted series style " + taken.get(FieldNames.FIELD_OBJECT_ID) + " cannot be read back");
+			}
+			return new CreatedOrAdopted(read, true);
+		}
+		String name = baseName;
+		if(taken != null) {
+			name = baseName + "-" + UUID.randomUUID().toString().substring(0, 8);
+			logger.info("Style '" + baseName + "' already exists in the series group as " + taken.get(FieldNames.FIELD_OBJECT_ID)
+				+ " but is not adoptable - creating '" + name + "' instead");
+		}
+		BaseRecord style;
+		try {
+			style = RecordFactory.newInstance(OlioModelNames.MODEL_PB_STYLE);
+			style.set(FieldNames.FIELD_NAME, name);
+			style.set(FieldNames.FIELD_GROUP_ID, Long.valueOf(groupId));
+			IOSystem.getActiveContext().getRecordUtil().applyOwnership(user, style, orgId);
+			style.set(OlioFieldNames.FIELD_PB_SCOPE, PbStyleScopeEnumType.SERIES.toString());
+			for(Map.Entry<String, Object> e : values.entrySet()) {
+				style.set(e.getKey(), e.getValue());
+			}
+		}
+		catch(Exception e) {
+			throw new PictureBookException(500, "Failed to assemble the series style: " + e.getMessage());
+		}
+		BaseRecord created = IOSystem.getActiveContext().getAccessPoint().create(user, style);
+		if(created == null) {
+			throw new PictureBookException(500, "Failed to create style '" + name + "' in the series group"
+				+ " - AccessPoint.create returned null (PBAC denial, validation failure, or a style this user cannot read"
+				+ " already holds that name in the group; check the audit log)");
+		}
+		String styleOid = created.get(FieldNames.FIELD_OBJECT_ID);
+		BaseRecord fresh = PbStyleUtil.readStyle(user, styleOid, orgId);
+		if(fresh == null) {
+			throw new PictureBookException(500, "Series style '" + name + "' was created as " + styleOid + " but cannot be read back");
+		}
+		return new CreatedOrAdopted(fresh, false);
+	}
+
+	/**
+	 * Whether a same-named style in the series group may become the series style: exact name, that group, scope
+	 * SERIES, the caller may update it, and it passes the PUT's own validation - nothing in its chain locked, its
+	 * chain complete and within depth, its stored parent (or the body's new one) a valid SERIES/LIBRARY parent.
+	 */
+	private static boolean adoptable(BaseRecord user, BaseRecord taken, String name, long groupId, Map<String, Object> values) {
+		if(!name.equals(taken.get(FieldNames.FIELD_NAME))) {
+			return false;
+		}
+		Object gid = taken.get(FieldNames.FIELD_GROUP_ID);
+		if(!(gid instanceof Number) || ((Number) gid).longValue() != groupId) {
+			return false;
+		}
+		if(!PbStyleScopeEnumType.SERIES.name().equalsIgnoreCase(enumString(taken, OlioFieldNames.FIELD_PB_SCOPE))) {
+			return false;
+		}
+		PolicyResponseType prr = IOSystem.getActiveContext().getAuthorizationUtil().canUpdate(user, user, taken);
+		if(prr == null || prr.getType() != PolicyResponseEnumType.PERMIT) {
+			return false;
+		}
+		PbStyleResolver.EffectiveStyle tes = PbStyleResolver.resolveFromStyle(user, taken);
+		if(!tes.isComplete() || tes.lockedBy() != null) {
+			return false;
+		}
+		try {
+			if(values.containsKey(OlioFieldNames.FIELD_PB_PARENT)) {
+				requireSeriesParent(user, taken, (BaseRecord) values.get(OlioFieldNames.FIELD_PB_PARENT));
+			}
+			else {
+				BaseRecord pref = (taken.hasField(OlioFieldNames.FIELD_PB_PARENT) ? taken.get(OlioFieldNames.FIELD_PB_PARENT) : null);
+				if(PbStyleResolver.identity(pref) != null) {
+					BaseRecord parent = PbStyleUtil.readStyle(user, pref, orgOf(user));
+					if(parent == null) {
+						return false;
+					}
+					requireSeriesParent(user, taken, parent);
+				}
+			}
+		}
+		catch(PictureBookException e) {
+			logger.info("Not adopting " + taken.get(FieldNames.FIELD_OBJECT_ID) + ": " + e.getMessage());
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Point {@code series.style} at the style this call created or adopted, then prove it by re-reading the series
+	 * as the caller.
+	 */
+	private static void writeSeriesStyleFk(BaseRecord user, SeriesRef sr, BaseRecord style) {
+		/// DELIBERATE PBAC BYPASS. The series row lives in the universe's own Book group
+		/// (PbOlioContextUtil.seriesRowGroupPath), where the universe Reader role holds Read only, so no acting user -
+		/// not even a series Writer - can update it through AccessPoint. Every series-row write is therefore the olio
+		/// principal's, through RecordUtil, exactly as PbSeriesUtil.getCreateSeries links series.universe
+		/// (PbSeriesUtil.java:144-146) and incrementBookCount maintains bookCount. Preconditions enforced here:
+		///  (i)  only reached after requireSeriesUpdate passed - the caller is entitled to this series;
+		///  (ii) the value is the style created or adopted (and validated) in THIS call, never a client-supplied
+		///       objectId; the update path never re-points the FK;
+		///  (iii) PATCH-shaped through PbGraphUtil.patchOf (identity + name + style only);
+		///  (iv) the boolean is checked (500 on false) and the FK is re-read as the caller and asserted.
+		BaseRecord patch = PbGraphUtil.patchOf(sr.series, OlioModelNames.MODEL_PB_SERIES, OlioFieldNames.FIELD_STYLE);
+		try {
+			patch.set(OlioFieldNames.FIELD_STYLE, style);
+		}
+		catch(Exception e) {
+			throw new PictureBookException(500, "Failed to assemble the series.style patch: " + e.getMessage());
+		}
+		String styleOid = style.get(FieldNames.FIELD_OBJECT_ID);
+		if(!IOSystem.getActiveContext().getRecordUtil().updateRecord(patch)) {
+			throw new PictureBookException(500, "Series style " + styleOid + " exists but series.style could not be written");
+		}
+		BaseRecord back = PbSeriesUtil.readSeries(user, sr.seriesObjectId, sr.orgId);
+		BaseRecord ref = (back != null && back.hasField(OlioFieldNames.FIELD_STYLE) ? back.get(OlioFieldNames.FIELD_STYLE) : null);
+		String got = (ref != null && ref.hasField(FieldNames.FIELD_OBJECT_ID) ? ref.get(FieldNames.FIELD_OBJECT_ID) : null);
+		if(!styleOid.equals(got)) {
+			throw new PictureBookException(500, "series.style reads back as " + got + ", expected " + styleOid);
+		}
+	}
+
+	/**
+	 * The holder's own style ({@code book.style} / {@code series.style}) matched against hop 0, null when it names
+	 * none, 409 when it names one the caller could not read (see {@link #ownStyle}).
+	 */
+	private static BaseRecord ownStyleOf(BaseRecord holder, PbStyleResolver.EffectiveStyle es, String what) {
+		BaseRecord ref = (holder.hasField(OlioFieldNames.FIELD_STYLE) ? holder.get(OlioFieldNames.FIELD_STYLE) : null);
+		String key = PbStyleResolver.identity(ref);
+		if(key == null) {
+			return null;
+		}
+		if(!es.chain().isEmpty()) {
+			BaseRecord first = es.chain().get(0);
+			if(key.equals(first.get(FieldNames.FIELD_OBJECT_ID)) || key.equals(PbStyleResolver.identity(first))) {
+				return first;
+			}
+		}
+		throw new PictureBookException(409, "The " + what + "'s style " + key + " could not be read"
+			+ (es.truncatedAt() != null ? " (chain truncated at " + es.truncatedAt() + ")" : "")
+			+ "; repair or clear " + what + ".style before editing");
+	}
+
+	private static BaseRecord ownStyleOrNull(BaseRecord holder, PbStyleResolver.EffectiveStyle es) {
+		try {
+			return ownStyleOf(holder, es, "book");
+		}
+		catch(PictureBookException e) {
+			return null;
+		}
+	}
+
+	/// Everything that makes a chapter look different: the hashed style values plus the nearest config id.
+	private static String styleFingerprint(PbStyleResolver.EffectiveStyle es) {
+		return es.canonicalStyle() + "|sdConfig=" + es.value(OlioFieldNames.FIELD_PB_SD_CONFIG) + "|complete=" + es.isComplete();
+	}
+
+	private static Map<String, Object> seriesStyleDto(BaseRecord user, SeriesRef sr, PbStyleResolver.EffectiveStyle es, ReadableChapters rc) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		BaseRecord series = sr.series;
+		out.put("seriesObjectId", sr.seriesObjectId);
+		out.put("seriesName", series.get(FieldNames.FIELD_NAME));
+		out.put("seriesTitle", series.get(FieldNames.FIELD_DESCRIPTION));
+		boolean canEdit = PbOlioContextUtil.isEntitledToSeries(user, sr.octx, sr.seriesSlug);
+		out.put("canEdit", Boolean.valueOf(canEdit));
+		BaseRecord own = null;
+		try {
+			own = ownStyleOf(series, es, "series");
+		}
+		catch(PictureBookException e) {
+			own = null;
+		}
+		out.put("own", (own != null ? ownStyleDto(own) : null));
+		Object styleGroupId = null;
+		if(own != null) {
+			styleGroupId = own.get(FieldNames.FIELD_GROUP_ID);
+		}
+		else if(canEdit) {
+			BaseRecord g = IOSystem.getActiveContext().getPathUtil().findPath(user, ModelNames.MODEL_GROUP,
+				PbBookUtil.bookGroupPath(sr.seriesSlug), org.cote.accountmanager.schema.type.GroupEnumType.DATA.toString(), sr.orgId);
+			styleGroupId = (g != null ? g.get(FieldNames.FIELD_ID) : null);
+		}
+		out.put("styleGroupId", styleGroupId);
+		out.put("effective", effectiveDto(es));
+		out.put("chain", chainDto(es));
+		out.put("lockedBy", (es.lockedBy() != null ? es.lockedBy().get(FieldNames.FIELD_OBJECT_ID) : null));
+		out.put("truncatedAt", es.truncatedAt());
+		out.put("truncatedModel", es.truncatedModel());
+		out.put("cycleDetected", Boolean.valueOf(es.cycleDetected()));
+		out.put("complete", Boolean.valueOf(es.isComplete()));
+		List<Map<String, Object>> chapters = new ArrayList<>();
+		for(BaseRecord b : rc.books) {
+			chapters.add(chapterStyleDto(user, b, sr.orgId));
+		}
+		out.put("chapters", chapters);
+		out.put("chaptersTruncated", Boolean.valueOf(rc.truncated));
+		return out;
+	}
+
+	/// One chapter's own-style summary for the series DTO, read as the caller; an unreadable own style is reported.
+	private static Map<String, Object> chapterStyleDto(BaseRecord user, BaseRecord book, long orgId) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
+		m.put("name", book.get(FieldNames.FIELD_NAME));
+		m.put("slug", book.get(OlioFieldNames.FIELD_PB_SLUG));
+		m.put("chapter", book.get(OlioFieldNames.FIELD_PB_CHAPTER));
+		BaseRecord ref = (book.hasField(OlioFieldNames.FIELD_STYLE) ? book.get(OlioFieldNames.FIELD_STYLE) : null);
+		String key = PbStyleResolver.identity(ref);
+		BaseRecord own = (key != null ? PbStyleUtil.readStyle(user, ref, orgId) : null);
+		List<String> overrides = new ArrayList<>();
+		List<String> taskOverrides = new ArrayList<>();
+		String parent = null;
+		if(own != null) {
+			for(String f : PbStyleResolver.STYLE_FIELDS) {
+				if(OlioFieldNames.FIELD_PB_SD_CONFIG.equals(f)) {
+					if(PbStyleUtil.sdConfigId(own) > 0L) {
+						overrides.add(f);
+					}
+				}
+				else if(OlioFieldNames.FIELD_PB_TASK_MODELS.equals(f)) {
+					Map<PbModelTaskEnumType, String> tm = ModelTaskKeys.parseTaskModels(
+						own.hasField(f) ? (String) own.get(f) : null);
+					for(PbModelTaskEnumType t : tm.keySet()) {
+						String k = ModelTaskKeys.key(t);
+						if(k != null) {
+							taskOverrides.add(k);
+						}
+					}
+					if(!taskOverrides.isEmpty()) {
+						overrides.add(f);
+					}
+				}
+				else if(OlioFieldNames.FIELD_PB_PHOTOREAL.equals(f)) {
+					continue;
+				}
+				else if(PbStyleResolver.setValueOf(own, f) != null) {
+					overrides.add(f);
+				}
+			}
+			parent = fkObjectId(own, OlioFieldNames.FIELD_PB_PARENT, null);
+		}
+		m.put("ownStyleObjectId", (own != null ? own.get(FieldNames.FIELD_OBJECT_ID) : (key != null && !key.startsWith("id:") ? key : null)));
+		m.put("ownLocked", Boolean.valueOf(own != null && Boolean.TRUE.equals(own.get(OlioFieldNames.FIELD_PB_LOCKED))));
+		m.put("ownUnreadable", Boolean.valueOf(key != null && own == null));
+		m.put("overrides", overrides);
+		m.put("taskModelOverrides", taskOverrides);
+		m.put("parent", parent);
+		/// photoreal is a BOOLEAN with no unset state, so an own style always pins it (PbStyleResolver class comment).
+		m.put("photorealPinned", Boolean.valueOf(own != null));
+		return m;
 	}
 
 	// ─── render plan (V3 §12-§15, §18; P2-4 plan inspector) ─────────────────────
@@ -3519,9 +4294,10 @@ public class PbServiceFacade {
 	}
 
 	/**
-	 * The style DTO: {@code {bookObjectId, own, effective:{fields, taskModels, qualityPreset, pageFormat,
-	 * sources}, chain:[{objectId, name, scope, locked}], lockedBy, truncatedAt, truncatedModel, cycleDetected,
-	 * complete}}. {@code own} is the book's own style with its stored (not effective) values, or null;
+	 * The style DTO: {@code {bookObjectId, seriesObjectId, seriesStyleObjectId, own, effective:{fields, taskModels,
+	 * taskModelSources, qualityPreset, pageFormat, sdConfigName, sources, origins}, chain:[{objectId, name, scope,
+	 * locked, origin}], lockedBy, truncatedAt, truncatedModel, cycleDetected, complete}} ({@code seriesObjectId},
+	 * {@code seriesStyleObjectId}, {@code origins} and {@code chain[].origin} added 2026-12-04, additive). {@code own} is the book's own style with its stored (not effective) values, or null;
 	 * {@code effective.sources} maps each resolved field to the objectId of the hop that supplied it, which is
 	 * what a style editor needs to show "inherited from …". Reference images are not included - they are a
 	 * participation list read on demand through {@code PbStyleUtil.listReferenceImages}.
@@ -3529,6 +4305,10 @@ public class PbServiceFacade {
 	private static Map<String, Object> styleDto(BaseRecord user, BaseRecord book, PbStyleResolver.EffectiveStyle es) {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
+		/// Additive (series-level style): the chapter's series and the series style its chain was given.
+		out.put("seriesObjectId", fkObjectId(book, OlioFieldNames.FIELD_PB_SERIES, null));
+		String seriesStyleKey = es.seriesStyleKey();
+		out.put("seriesStyleObjectId", (seriesStyleKey != null && !seriesStyleKey.startsWith("id:") ? seriesStyleKey : null));
 
 		BaseRecord own = null;
 		try {
@@ -3539,7 +4319,22 @@ public class PbServiceFacade {
 			own = null;
 		}
 		out.put("own", (own != null ? ownStyleDto(own) : null));
+		out.put("effective", effectiveDto(es));
+		out.put("chain", chainDto(es));
+		out.put("lockedBy", (es.lockedBy() != null ? es.lockedBy().get(FieldNames.FIELD_OBJECT_ID) : null));
+		out.put("truncatedAt", es.truncatedAt());
+		out.put("truncatedModel", es.truncatedModel());
+		out.put("cycleDetected", Boolean.valueOf(es.cycleDetected()));
+		out.put("complete", Boolean.valueOf(es.isComplete()));
+		return out;
+	}
 
+	/**
+	 * {@code effective:{fields, taskModels, taskModelSources, qualityPreset, pageFormat, sdConfigName, sources,
+	 * origins}} - {@code origins} maps each resolved field to the {@link PbStyleResolver.Origin} (BOOK / SERIES /
+	 * LIBRARY) of the hop that supplied it.
+	 */
+	private static Map<String, Object> effectiveDto(PbStyleResolver.EffectiveStyle es) {
 		Map<String, Object> effective = new LinkedHashMap<>();
 		Map<String, Object> fields = new LinkedHashMap<>();
 		Map<String, Object> sources = new LinkedHashMap<>();
@@ -3582,24 +4377,29 @@ public class PbServiceFacade {
 		BaseRecord cfg = es.sdConfig();
 		effective.put("sdConfigName", (cfg != null ? cfg.get(FieldNames.FIELD_NAME) : null));
 		effective.put("sources", sources);
-		out.put("effective", effective);
+		Map<String, Object> origins = new LinkedHashMap<>();
+		for(Map.Entry<String, PbStyleResolver.Origin> e : es.fieldOrigins().entrySet()) {
+			origins.put(e.getKey(), e.getValue().name());
+		}
+		effective.put("origins", origins);
+		return effective;
+	}
 
+	/** {@code chain:[{objectId, name, scope, locked, origin}]} - {@code scope} is the stored column, {@code origin} the resolver's identity-based origin. */
+	private static List<Map<String, Object>> chainDto(PbStyleResolver.EffectiveStyle es) {
 		List<Map<String, Object>> chain = new ArrayList<>();
-		for(BaseRecord s : es.chain()) {
+		List<PbStyleResolver.Origin> origins = es.origins();
+		for(int i = 0; i < es.chain().size(); i++) {
+			BaseRecord s = es.chain().get(i);
 			Map<String, Object> hop = new LinkedHashMap<>();
 			hop.put("objectId", s.get(FieldNames.FIELD_OBJECT_ID));
 			hop.put("name", s.get(FieldNames.FIELD_NAME));
 			hop.put("scope", enumString(s, OlioFieldNames.FIELD_PB_SCOPE));
 			hop.put("locked", Boolean.valueOf(s.hasField(OlioFieldNames.FIELD_PB_LOCKED) && Boolean.TRUE.equals(s.get(OlioFieldNames.FIELD_PB_LOCKED))));
+			hop.put("origin", (i < origins.size() ? origins.get(i).name() : null));
 			chain.add(hop);
 		}
-		out.put("chain", chain);
-		out.put("lockedBy", (es.lockedBy() != null ? es.lockedBy().get(FieldNames.FIELD_OBJECT_ID) : null));
-		out.put("truncatedAt", es.truncatedAt());
-		out.put("truncatedModel", es.truncatedModel());
-		out.put("cycleDetected", Boolean.valueOf(es.cycleDetected()));
-		out.put("complete", Boolean.valueOf(es.isComplete()));
-		return out;
+		return chain;
 	}
 
 	/** The own style's identity, wiring and stored values - what a PUT edits, as distinct from what is in effect. */

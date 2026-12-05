@@ -134,6 +134,12 @@ import jakarta.ws.rs.core.Response;
  *   GET  /{bookObjectId}/style                                 — own style + effective (inherited) values + chain; book 404
  *   PUT  /{bookObjectId}/style                                 — sparse style fields; 403 → 400 unknown key/bad value → 409 locked → create-or-update the BOOK-scope style
  *   POST /{bookObjectId}/style/lock                            — body { locked: true|false } (JSON boolean only); 404 when the book has no style of its own
+ *   POST /{bookObjectId}/style/clear                           — body { fields?: [..] } (omitted = every override); clears the chapter's own overrides so they inherit; 404 → 403 → 400 → 409 own style locked; no own style = unchanged, nothing created
+ *
+ * Series-level style (2026-12-04). All through PbServiceFacade; series 404 (absent or not readable) → 403 (not entitled to the series):
+ *   GET  /series/{seriesObjectId}/style                        — series style + effective + chain (with origin) + per-chapter overrides; find-only
+ *   PUT  /series/{seriesObjectId}/style                        — sparse style fields (as PUT /{book}/style); 404 → 403 → 400 → 409 locked; creates/adopts the SERIES-scope style
+ *   POST /series/{seriesObjectId}/style/lock                   — body { locked: true|false } (JSON boolean only); 404 when the series has no style
  */
 @DeclareRoles({"admin", "user"})
 @Path("/olio/picture-book")
@@ -2106,6 +2112,147 @@ public class PictureBookService {
         try {
             return Response.status(200)
                 .entity(JSONUtil.exportObject(PbServiceFacade.lockStyle(user, bookObjectId, ((Boolean) value).booleanValue())))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+    }
+
+    /**
+     * POST /{bookObjectId}/style/clear
+     * Body: { fields?: ["description", ...] } — omitted (or no body) clears every override of the chapter's OWN style
+     * so the fields inherit (series → library) again. 400 for a malformed body, a non-array fields, a non-string
+     * entry, an empty array or an unknown field; 403 when the caller cannot update the book; 409 when the own style is
+     * locked (an inherited lock does not block). No own style: 200 with the unchanged style DTO, nothing created.
+     * Returns the style DTO plus cleared[], previous{} and notCleared[] (photoreal cannot be cleared).
+     */
+    @RolesAllowed({"admin", "user"})
+    @POST
+    @Path("/{bookObjectId:[0-9A-Za-z\\-]+}/style/clear")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response clearStyleOverride(@PathParam("bookObjectId") String bookObjectId, String json,
+            @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        if (user == null) {
+            return Response.status(401).entity("{\"error\":\"No authenticated principal\"}").build();
+        }
+        List<String> fields = null;
+        if (json != null && !json.isBlank()) {
+            Map<String, Object> body = JSONUtil.getMap(json.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    String.class, Object.class);
+            if (body == null) {
+                return Response.status(400).entity("{\"error\":true,\"message\":\"Malformed request body\"}").build();
+            }
+            if (body.containsKey("fields") && body.get("fields") != null) {
+                Object f = body.get("fields");
+                if (!(f instanceof List)) {
+                    return Response.status(400).entity("{\"error\":true,\"message\":\"fields must be a JSON array of style field names\"}").build();
+                }
+                fields = new ArrayList<>();
+                for (Object o : (List<?>) f) {
+                    if (!(o instanceof String)) {
+                        return Response.status(400).entity("{\"error\":true,\"message\":\"fields must contain only style field names (strings)\"}").build();
+                    }
+                    fields.add((String) o);
+                }
+            }
+        }
+        try {
+            return Response.status(200)
+                .entity(JSONUtil.exportObject(PbServiceFacade.clearStyleOverride(user, bookObjectId, fields)))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+    }
+
+    /**
+     * GET /series/{seriesObjectId}/style
+     * The series' style: { seriesObjectId, seriesName, seriesTitle, canEdit, own, styleGroupId, effective:{fields, taskModels,
+     * taskModelSources, qualityPreset, pageFormat, sdConfigName, sources, origins}, chain:[{objectId, name, scope, locked, origin}],
+     * lockedBy, truncatedAt, truncatedModel, cycleDetected, complete, chapters:[{bookObjectId, name, slug, chapter, ownStyleObjectId,
+     * ownLocked, ownUnreadable, overrides, taskModelOverrides, parent, photorealPinned}], chaptersTruncated }. Find-only.
+     * 404 when the series is absent or not readable by the caller.
+     */
+    @RolesAllowed({"admin", "user"})
+    @GET
+    @Path("/series/{seriesObjectId:[0-9A-Za-z\\-]+}/style")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getSeriesStyle(@PathParam("seriesObjectId") String seriesObjectId,
+            @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        try {
+            return Response.status(200)
+                .entity(JSONUtil.exportObject(PbServiceFacade.getSeriesStyle(user, seriesObjectId)))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+    }
+
+    /**
+     * PUT /series/{seriesObjectId}/style
+     * Body: a sparse JSON object of PbServiceFacade.STYLE_PUT_FIELDS (as PUT /{bookObjectId}/style; parent must be a SERIES or
+     * LIBRARY style). 404 → 403 (not entitled to the series) → 400 → 409 (series chain locked, or series.style unreadable).
+     * Creates (or adopts) the SERIES-scope style when the series has none. Returns the GET shape plus affectedLockedChapters,
+     * chaptersNowTruncated and adoptedStyleObjectId.
+     */
+    @RolesAllowed({"admin", "user"})
+    @PUT
+    @Path("/series/{seriesObjectId:[0-9A-Za-z\\-]+}/style")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response putSeriesStyle(@PathParam("seriesObjectId") String seriesObjectId, String json,
+            @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        Map<String, Object> body = null;
+        if (json != null && !json.isBlank()) {
+            body = JSONUtil.getMap(json.getBytes(java.nio.charset.StandardCharsets.UTF_8), String.class, Object.class);
+            if (body == null) {
+                return Response.status(400).entity("{\"error\":true,\"message\":\"Malformed request body\"}").build();
+            }
+        }
+        try {
+            return Response.status(200)
+                .entity(JSONUtil.exportObject(PbServiceFacade.putSeriesStyle(user, seriesObjectId, body)))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+    }
+
+    /**
+     * POST /series/{seriesObjectId}/style/lock
+     * Body: { locked: true|false } — a JSON boolean, nothing else. 400 for a missing or non-boolean value; 404 → 403; 404 when
+     * the series has no style. Returns the GET shape.
+     */
+    @RolesAllowed({"admin", "user"})
+    @POST
+    @Path("/series/{seriesObjectId:[0-9A-Za-z\\-]+}/style/lock")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response lockSeriesStyle(@PathParam("seriesObjectId") String seriesObjectId, String json,
+            @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        if (user == null) {
+            return Response.status(401).entity("{\"error\":\"No authenticated principal\"}").build();
+        }
+        Object value = null;
+        if (json != null && !json.isBlank()) {
+            Map<String, Object> body = JSONUtil.getMap(json.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    String.class, Object.class);
+            if (body == null) {
+                return Response.status(400).entity("{\"error\":true,\"message\":\"Malformed request body\"}").build();
+            }
+            value = body.get("locked");
+        }
+        if (!(value instanceof Boolean)) {
+            return Response.status(400).entity("{\"error\":true,\"message\":\"locked must be a JSON boolean\"}").build();
+        }
+        try {
+            return Response.status(200)
+                .entity(JSONUtil.exportObject(PbServiceFacade.lockSeriesStyle(user, seriesObjectId, ((Boolean) value).booleanValue())))
                 .build();
         } catch (PictureBookException e) {
             return handlePictureBookException(e);

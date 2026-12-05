@@ -174,6 +174,48 @@ public class TestPbRouteGateOrder extends BaseTest {
 		}
 	}
 
+	/// Series-level style (2026-12-04): gate order of the four new routes. Principal first (401) on all four; the
+	/// transport's body-shape checks (lock: JSON boolean; clear: fields array of strings) come next, before any series or
+	/// book read; then the record gate (unknown series / book 404). On the bare fixture the clear route is admitted past
+	/// the book and update gates and, with no own style, returns the unchanged DTO without creating one.
+	@Test
+	public void TestSeriesStyleRouteGates() throws Exception {
+		final String NIL = "00000000-0000-0000-0000-000000000000";
+		HttpServletRequestMock anon = new HttpServletRequestMock();
+		assertEquals(401, service.getSeriesStyle(NIL, anon).getStatus());
+		assertEquals(401, service.putSeriesStyle(NIL, "{\"description\":\"x\"}", anon).getStatus());
+		assertEquals("no principal + malformed lock body is 401", 401, service.lockSeriesStyle(NIL, "not json", anon).getStatus());
+		assertEquals("no principal + malformed clear body is 401", 401, service.clearStyleOverride(NIL, "not json", anon).getStatus());
+
+		Response lockShape = service.lockSeriesStyle(NIL, "{\"locked\":\"yes\"}", requestAs(user));
+		assertEquals("lock body shape is 400 before the series read", 400, lockShape.getStatus());
+		Response clearShape = service.clearStyleOverride(NIL, "{\"fields\":\"description\"}", requestAs(user));
+		assertEquals("clear body shape is 400 before the book read", 400, clearShape.getStatus());
+
+		assertEquals("unknown series GET 404", 404, service.getSeriesStyle(NIL, requestAs(user)).getStatus());
+		assertEquals("unknown series PUT 404", 404, service.putSeriesStyle(NIL, "{\"description\":\"x\"}", requestAs(user)).getStatus());
+		assertEquals("unknown series PUT with an unknown key is still 404 (series before body)", 404,
+			service.putSeriesStyle(NIL, "{\"nope\":\"x\"}", requestAs(user)).getStatus());
+		assertEquals("unknown series lock 404", 404, service.lockSeriesStyle(NIL, "{\"locked\":true}", requestAs(user)).getStatus());
+		Response noBook = service.clearStyleOverride(NIL, "{}", requestAs(user));
+		assertEquals(404, noBook.getStatus());
+		assertEquals("Book not found", String.valueOf(body(noBook).get("error")));
+
+		BaseRecord book = createBareBook(PbBookTypeEnumType.STORY);
+		String bid = book.get(FieldNames.FIELD_OBJECT_ID);
+		try {
+			Response unknownField = service.clearStyleOverride(bid, "{\"fields\":[\"bogus\"]}", requestAs(user));
+			assertEquals("unknown field on a readable book is 400", 400, unknownField.getStatus());
+			Response c = service.clearStyleOverride(bid, "{}", requestAs(user));
+			assertEquals("clear with no own style is a 200 no-op: " + c.getEntity(), 200, c.getStatus());
+			BaseRecord read = PbBookUtil.readBook(user, bid, orgId);
+			assertTrue("no style was created by the clear", read.get(OlioFieldNames.FIELD_STYLE) == null);
+		}
+		finally {
+			deleteBareBook(book);
+		}
+	}
+
 	/// P1-10 S0(d): the impact read sits on the listStale pattern, so on the bare fixture it reaches the
 	/// workflow gate; and an unregistered refModel is refused 400 by the facade before any book or
 	/// workflow read.
