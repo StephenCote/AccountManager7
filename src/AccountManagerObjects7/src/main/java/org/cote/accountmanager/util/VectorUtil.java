@@ -37,7 +37,7 @@ import org.cote.accountmanager.schema.ModelSchema;
 import org.cote.accountmanager.schema.type.ConnectionEnumType;
 import org.cote.accountmanager.tools.EmbeddingUtil;
 
-import com.ibm.icu.util.StringTokenizer;
+import java.util.StringTokenizer;
 import com.pgvector.PGvector;
 
 public class VectorUtil {

@@ -17,7 +17,7 @@ import { normalizeStyle, STYLE_TASKS } from '../workflows/pictureBookWorkflow.js
 import {
     TEXT_FIELDS, SD_CREATE_EXCLUDE, SD_PATCH_EXCLUDE,
     hopName, styleFieldValue, inheritedFrom, taskModelInheritedFrom, taskModelValue, draftValue, draftTaskModel,
-    buildStylePut, sdConfigMode, sdPatchBody, sdCreateBody, taskAvailability,
+    buildStylePut, sdConfigMode, sdPatchBody, sdCreateBody, taskAvailability, taskModelOptions,
     loadStyle, saveStyle, toggleLock, saveSdConfig, createSdConfig, createSdOverride, useBookSdConfig, unlinkSdConfig,
     renderStyleHeader, renderStyleBody, __styleStateForTest, __setStyleStateForTest
 } from '../features/pictureBookStyle.js';
@@ -594,5 +594,148 @@ describe('style-owned sd.config flows (generic model routes)', () => {
         expect(puts).toEqual([{ method: 'PUT', body: { sdConfig: { objectId: 'sdb' } } }, { method: 'PUT', body: { sdConfig: null } }]);
         expect(page.toast).toHaveBeenCalledWith('success', 'Style now uses the book render settings');
         expect(page.toast).toHaveBeenCalledWith('success', 'Render settings unlinked');
+    });
+});
+
+// ─────────────────────────────── task model dropdowns ───────────────────────────────
+//
+// Why: the per-task model fields were free text with a datalist hint; they are now dropdowns of the installed models
+// the server reports for the task (GET /olio/illustration/models?task=…, models[].supportedForTask), with '(inherit)'
+// first (clears → PUT null), a saved value that is not offered kept as '(not installed)' / '(not for this task)', and
+// the text input back when the list cannot be read. The PUT body is the same sparse taskModels map as before.
+
+const SDXL = 'juggernautXL_v9.safetensors';
+const FLUX2_M = 'flux2-dev-fp8.safetensors';
+const FLUX1 = 'flux1-dev.safetensors';
+// Per task, shaped like PbServiceFacade.listModelsForTask: the same installed list, supportedForTask per task.
+function invFor(task) {
+    let fluxOk = task !== 'inpaint';               // say the flux2 family cannot mask on this server
+    return { task, inventory: { fetchedAt: '2026-12-11T10:00:00Z', error: null, count: 3 }, deploymentDefault: { model: SDXL },
+        resolution: { reason: 'DEPLOYMENT_DEFAULT', degraded: false, model: SDXL },
+        models: [
+            { listedName: SDXL, family: '*xl*', enabled: true, supportedForTask: true, reason: 'OK' },
+            { listedName: FLUX2_M, family: 'flux2*', enabled: true, supportedForTask: fluxOk, reason: fluxOk ? 'OK' : 'FAMILY_UNSUPPORTED_FOR_TASK' },
+            { listedName: FLUX1, family: null, enabled: false, supportedForTask: false, reason: 'FAMILY_UNKNOWN' }
+        ] };
+}
+function optLabel(o) { return o.text != null ? String(o.text) : (o.children || []).map(c => c && c.children).join(''); }
+function optionsOf(sel) { return (sel.children || []).filter(Boolean).map(o => ({ value: o.attrs.value, label: optLabel(o), selected: !!o.attrs.selected })); }
+
+async function loadWith(styleDto, invReply) {
+    let calls = [];
+    global.fetch = vi.fn(async (u, o) => {
+        let url = String(u);
+        let method = (o && o.method) || 'GET';
+        calls.push({ method, url: url.replace(/^.*\/rest\//, '/rest/'), body: o && o.body ? JSON.parse(o.body) : null });
+        let mm = url.match(/\/illustration\/models\?task=(\w+)$/);
+        if (mm) return invReply(mm[1]);
+        if (method === 'PUT') return jsonResponse(200, styleDto);
+        return jsonResponse(200, styleDto);
+    });
+    vi.spyOn(am7client, 'getFull').mockResolvedValue({ objectId: 'B1', groupId: 1, groupPath: '/x' });
+    await loadStyle();
+    await flushPromises(); await flushPromises(); await flushPromises();
+    return calls;
+}
+
+describe('task model dropdowns', () => {
+    it('taskModelOptions: (inherit) first, supported models only, missing current kept and labelled; null without a usable list', () => {
+        let info = { loading: false, error: null, data: invFor('inpaint') };
+        expect(taskModelOptions(info, '')).toEqual([{ value: '', label: '(inherit)' }, { value: SDXL, label: SDXL }]);
+        expect(taskModelOptions(info, SDXL).map(o => o.value)).toEqual(['', SDXL]);
+        expect(taskModelOptions(info, 'gone.safetensors')[1]).toEqual({ value: 'gone.safetensors', label: '(not installed) gone.safetensors', missing: true });
+        expect(taskModelOptions(info, FLUX2_M)[1]).toEqual({ value: FLUX2_M, label: '(not for this task) ' + FLUX2_M, missing: true });
+        expect(taskModelOptions({ loading: false, data: invFor('sceneDirect') }, null).map(o => o.value)).toEqual(['', SDXL, FLUX2_M]);
+        // entries without the flag (plain strings) are offered
+        expect(taskModelOptions({ data: { inventory: { error: null }, models: ['a.safetensors'] } }, '').map(o => o.value)).toEqual(['', 'a.safetensors']);
+        expect(taskModelOptions({ loading: true }, 'x')).toBeNull();
+        expect(taskModelOptions({ loading: false, error: '(500) SD server is not configured' }, 'x')).toBeNull();
+        expect(taskModelOptions({ loading: false, data: INV_DOWN }, 'x')).toBeNull();
+        expect(taskModelOptions({ loading: false, data: { inventory: { error: null } } }, 'x')).toBeNull();
+        expect(taskModelOptions(undefined, 'x')).toBeNull();
+    });
+
+    it('after loadStyle every task row is a <select> of that task\'s installed models; inpaint drops the flux2 model', async () => {
+        await loadWith(FRESH, t => jsonResponse(200, invFor(t)));
+        let body = renderStyleBody();
+        STYLE_TASKS.forEach(t => {
+            let sel = findByTestId(body, 'pb2-style-taskModel-' + t);
+            expect(sel.tag, t).toBe('select');
+            expect(sel.attrs.value, t).toBe('');
+            expect(findByTestId(body, 'pb2-style-taskModel-fallback-' + t), t).toBeNull();
+        });
+        expect(optionsOf(findByTestId(body, 'pb2-style-taskModel-sceneDirect'))).toEqual([
+            { value: '', label: '(inherit)', selected: true }, { value: SDXL, label: SDXL, selected: false }, { value: FLUX2_M, label: FLUX2_M, selected: false }]);
+        expect(optionsOf(findByTestId(body, 'pb2-style-taskModel-inpaint')).map(o => o.value)).toEqual(['', SDXL]);
+        expect(JSON.stringify(body)).not.toContain(FLUX1 + '"');
+    });
+
+    it('choosing a model and (inherit) writes the same sparse PUT as the text input did (model name / null)', async () => {
+        let calls = await loadWith(WITH_OWN, t => jsonResponse(200, invFor(t)));
+        let body = renderStyleBody();
+        findByTestId(body, 'pb2-style-taskModel-sceneDirect').attrs.onchange({ target: { value: FLUX2_M } });
+        findByTestId(body, 'pb2-style-taskModel-portrait').attrs.onchange({ target: { value: '' } });
+        body = renderStyleBody();
+        expect(findByTestId(body, 'pb2-style-taskModel-sceneDirect').attrs.value).toBe(FLUX2_M);
+        expect(findByTestId(body, 'pb2-style-taskModel-portrait').attrs.value).toBe('');
+        expect(findByTestId(body, 'pb2-style-dirty-taskModels-portrait')).not.toBeNull();
+        calls.length = 0;
+        expect(await saveStyle()).toBe(true);
+        expect(calls.filter(c => c.method === 'PUT')).toEqual([{ method: 'PUT', url: '/rest/olio/picture-book/B1/style', body: { taskModels: { sceneDirect: FLUX2_M, portrait: null } } }]);
+    });
+
+    it('a saved / inherited value that is not installed stays selected as "(not installed) <name>"; source tags stay', async () => {
+        await loadWith(WITH_OWN, t => jsonResponse(200, invFor(t)));
+        let body = renderStyleBody();
+        let portrait = findByTestId(body, 'pb2-style-taskModel-portrait');
+        expect(portrait.attrs.value).toBe('x.safetensors');
+        expect(optionsOf(portrait).slice(0, 2)).toEqual([{ value: '', label: '(inherit)', selected: false }, { value: 'x.safetensors', label: '(not installed) x.safetensors', selected: true }]);
+        let location = findByTestId(body, 'pb2-style-taskModel-location');
+        expect(location.attrs.value).toBe('y.safetensors');
+        expect(optionsOf(location)[1]).toEqual({ value: 'y.safetensors', label: '(not installed) y.safetensors', selected: true });
+        expect(findByTestId(body, 'pb2-style-inherited-taskModels-location')).not.toBeNull();
+        expect(findByTestId(body, 'pb2-style-model-missing-portrait')).not.toBeNull();
+        // nothing was touched: the not-installed value is not re-sent
+        expect(__styleStateForTest().draft).toEqual({});
+    });
+
+    it('inventory unavailable (inventory.error) → text input with the inline notice; still editable and saved as typed', async () => {
+        let calls = await loadWith(WITH_OWN, () => jsonResponse(200, INV_DOWN));
+        let body = renderStyleBody();
+        STYLE_TASKS.forEach(t => {
+            let el = findByTestId(body, 'pb2-style-taskModel-' + t);
+            expect(el.tag, t).toBe('input');
+            expect(el.attrs.disabled, t).toBe(false);
+            expect(findByTestId(body, 'pb2-style-taskModel-fallback-' + t), t).not.toBeNull();
+        });
+        expect(findByTestId(body, 'pb2-style-taskModel-portrait').attrs.value).toBe('x.safetensors');
+        findByTestId(body, 'pb2-style-taskModel-upscale').attrs.oninput({ target: { value: 'typed.safetensors' } });
+        calls.length = 0;
+        await saveStyle();
+        expect(calls.filter(c => c.method === 'PUT').map(c => c.body)).toEqual([{ taskModels: { upscale: 'typed.safetensors' } }]);
+    });
+
+    it('the models read itself failing (non-2xx) also falls back to the text input; the loading state shows the input without the notice', async () => {
+        await loadWith(FRESH, () => jsonResponse(500, { error: 'SD server is not configured' }));
+        let body = renderStyleBody();
+        expect(findByTestId(body, 'pb2-style-taskModel-portrait').tag).toBe('input');
+        expect(findByTestId(body, 'pb2-style-taskModel-fallback-portrait')).not.toBeNull();
+        let info = {};
+        STYLE_TASKS.forEach(t => { info[t] = { loading: true, data: null, error: null }; });
+        __setStyleStateForTest({ taskInfo: info });
+        body = renderStyleBody();
+        expect(findByTestId(body, 'pb2-style-taskModel-portrait').tag).toBe('input');
+        expect(findByTestId(body, 'pb2-style-taskModel-fallback-portrait')).toBeNull();
+    });
+
+    it('a locked style disables the dropdowns', async () => {
+        let locked = Object.assign({}, WITH_OWN, { own: Object.assign({}, WITH_OWN.own, { locked: true }) });
+        await loadWith(locked, t => jsonResponse(200, invFor(t)));
+        let body = renderStyleBody();
+        STYLE_TASKS.forEach(t => {
+            let sel = findByTestId(body, 'pb2-style-taskModel-' + t);
+            expect(sel.tag, t).toBe('select');
+            expect(sel.attrs.disabled, t).toBe(true);
+        });
     });
 });

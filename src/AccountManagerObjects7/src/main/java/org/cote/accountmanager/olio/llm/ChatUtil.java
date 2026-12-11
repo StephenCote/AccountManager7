@@ -490,7 +490,9 @@ public class ChatUtil {
 		/// Without these entries the chapBook.* calls in ChapBookUtil have no seedable DB template and
 		/// hard-fail "Prompt template not found" the same way pictureBook.reduce-character once did.
 		"chapBook.landscape-prompt", "chapBook.poem-analysis",
-		"pictureBook.compose-scene"
+		"pictureBook.compose-scene",
+		/// V3 §14: the landscape-prompt call survives only as location description authoring.
+		"pictureBook.location-describe"
 	};
 
 	public static String[] getPromptTemplateTemplateNames() {

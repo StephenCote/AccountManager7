@@ -300,6 +300,34 @@ export function taskAvailability(info) {
     return { text: text, unavailable: false, deploymentDefault: dd, models: Array.isArray(d.models) ? d.models : [] };
 }
 
+/**
+ * Dropdown options for a task row, from the same GET /olio/illustration/models?task=… answer: '(inherit)' (value '',
+ * which the PUT sends as null) first, then the installed models the server marks usable for this task
+ * (supportedForTask — ModelResolver.supportsTask on the model's renderer family; an entry without the flag is kept).
+ * A current value that is not among them is kept as its own option, labelled '(not installed)' or, when it is
+ * installed but the server says it cannot serve the task, '(not for this task)'. Null while loading or when there is
+ * no usable list (probe failed, inventory.error, no models[]) — the row then falls back to the text input.
+ */
+export function taskModelOptions(info, current) {
+    if (!info || info.loading || info.error || !info.data) return null;
+    let d = info.data;
+    if ((d.inventory && d.inventory.error) || !Array.isArray(d.models)) return null;
+    let names = [];
+    let unsupported = {};
+    d.models.forEach(function (x) {
+        let name = typeof x === 'string' ? x : (x && x.listedName) || '';
+        if (!name) return;
+        if (x && typeof x === 'object' && x.supportedForTask === false) { unsupported[name] = true; return; }
+        if (names.indexOf(name) < 0) names.push(name);
+    });
+    let opts = [{ value: '', label: '(inherit)' }];
+    if (current && names.indexOf(current) < 0) {
+        opts.push({ value: current, label: (unsupported[current] ? '(not for this task) ' : '(not installed) ') + current, missing: true });
+    }
+    names.forEach(function (n) { opts.push({ value: n, label: n }); });
+    return opts;
+}
+
 // ── Style presets ──────────────────────────────────────────────────────
 //
 // The V3 plan path compiles the look ONLY from this style's description / photoreal / exclusions
@@ -976,6 +1004,31 @@ function renderPhotorealField() {
     ]);
 }
 
+/**
+ * The model control of one task row: a dropdown of the installed models for the task (taskModelOptions); while the
+ * list is loading, or when it could not be read, the free-text input so editing is never blocked, with a one-line
+ * notice once the read has failed. Both write the same draft value ('' → null on Save).
+ */
+function taskModelInput(task, v, info) {
+    let cur = v == null ? '' : String(v);
+    let disabled = fieldsDisabled();
+    let opts = taskModelOptions(info, cur);
+    if (opts) {
+        return m('select', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, disabled: disabled, value: cur,
+            onchange: function (e) { touchTaskModel(task, e.target.value); } },
+            opts.map(function (o) {
+                return m('option', { value: o.value, selected: o.value === cur, 'data-missing': o.missing ? '1' : null }, o.label);
+            }));
+    }
+    let failed = !!(info && !info.loading);
+    return [
+        m('input', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, type: 'text', placeholder: 'default', disabled: disabled,
+            value: cur, oninput: function (e) { touchTaskModel(task, e.target.value); } }),
+        failed ? m('div', { 'data-testid': 'pb2-style-taskModel-fallback-' + task, class: 'text-[11px] text-amber-700 dark:text-amber-400' },
+            'Installed-model list unavailable — type the model name') : null
+    ];
+}
+
 function renderTaskModels() {
     let st = activeStyle();
     let d = activeDraft();
@@ -992,11 +1045,7 @@ function renderTaskModels() {
                 return m('tr', { 'data-task': task, class: 'border-t border-gray-100 dark:border-gray-700 align-top' }, [
                     m('td', { class: 'py-1 pr-2 font-medium whitespace-nowrap' }, [task, dirty ? m('span', { 'data-testid': 'pb2-style-dirty-taskModels-' + task, class: 'ml-1 text-amber-600' }, '•') : null,
                         sourceTagEl(taskModelSourceTag(st, task, activeView()), 'taskModels-' + task)]),
-                    m('td', { class: 'py-1 pr-2' }, [
-                        m('input', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, type: 'text', list: 'pb2-style-models-' + task, placeholder: 'default', disabled: fieldsDisabled(),
-                            value: v == null ? '' : v, oninput: function (e) { touchTaskModel(task, e.target.value); } }),
-                        listed.length ? m('datalist', { id: 'pb2-style-models-' + task }, listed.map(function (n) { return m('option', { value: n }); })) : null
-                    ]),
+                    m('td', { class: 'py-1 pr-2' }, taskModelInput(task, v, info)),
                     m('td', { 'data-testid': 'pb2-style-task-availability-' + task, 'data-unavailable': av.unavailable ? '1' : '0', class: 'py-1 text-gray-600 dark:text-gray-300' }, [
                         info && info.loading ? 'checking…' : (av.text || ''),
                         av.deploymentDefault && av.deploymentDefault.model ? m('div', { class: 'text-[11px] text-gray-400' }, 'deployment default: ' + av.deploymentDefault.model) : null,

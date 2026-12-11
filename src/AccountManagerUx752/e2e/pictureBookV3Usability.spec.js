@@ -554,7 +554,11 @@ test.describe('PictureBook V3 P9-0 — end-to-end usability gate (§16)', () => 
             const cycle = await page.getByTestId('pb2-style-cycle').count();
             await page.getByTestId('pb2-style-description').fill('storybook watercolour, warm light, P9-0 gate ' + stamp);
             await page.getByTestId('pb2-style-qualityPreset').selectOption('STANDARD');
-            for (const task of ['sceneDirect', 'location', 'portrait']) await page.getByTestId('pb2-style-taskModel-' + task).fill(FLUX2);
+            // a <select> of the installed models when the inventory reads (FLUX2 must be installed and offered for the task), else the text fallback
+            for (const task of ['sceneDirect', 'location', 'portrait']) {
+                const ctl = page.getByTestId('pb2-style-taskModel-' + task);
+                if ((await ctl.evaluate(n => n.tagName)) === 'SELECT') await ctl.selectOption(FLUX2); else await ctl.fill(FLUX2);
+            }
             await expect(page.getByTestId('pb2-style-save')).toBeEnabled();
             await page.getByTestId('pb2-style-save').click();
             await waitForToast(page, 'Style saved');

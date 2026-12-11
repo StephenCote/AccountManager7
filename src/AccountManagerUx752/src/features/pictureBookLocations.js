@@ -39,7 +39,7 @@ import { editLink, ensureSelection } from '../workflows/bookWorkspaceNav.js';
 import { imageViewAttrs } from '../components/imageViewLink.js';
 import {
     listLocations, createLocation, updateLocation, deleteLocation, createLocationVariant, lockLocation,
-    mergeLocations, renderLocation, isPinnedNodeRefusal, proposeLocations, locationPassFromJob, listLocationProposals,
+    mergeLocations, renderLocation, describeLocation, isPinnedNodeRefusal, proposeLocations, locationPassFromJob, listLocationProposals,
     acceptLocationProposal, rejectLocationProposal, selectArtifact, approveArtifact, rejectArtifact, unpinNode,
     deriveStageList, runSummaryText, carriedBookChatConfig
 } from '../workflows/pictureBookWorkflow.js';
@@ -61,6 +61,7 @@ let proposing = false;
 let proposeJob = null;      // latest /rest/job payload of the running location pass, null when idle
 let busy = {};              // subject/proposal/artifact objectId → true while a write is in flight
 let edits = {};             // location objectId → {description, kind, aliases} inline draft
+let describing = {};        // location objectId → true while a describe call is in flight (no write)
 let runs = {};              // subject objectId → {jobId, runObjectId, planned, job, label, error}
 let runAborts = {};         // subject objectId → AbortController
 let pinnedRefusals = {};    // subject objectId → {message, nodeObjectId}
@@ -390,6 +391,48 @@ function syncDirtyRegistration() {
 export function beginEdit(loc) {
     edits[loc.objectId] = { description: loc.description || '', kind: loc.kind ? String(loc.kind).toLowerCase() : '', aliases: (loc.aliases || []).join(', ') };
     syncDirtyRegistration();
+}
+
+/**
+ * "Describe visually" (V3 §14): ask the LLM for a description of the place from the setting text of this book's
+ * scenes set there and put it in the open editor's Description draft. Nothing is saved — the user reviews or edits
+ * it and presses Save (updateLocation), so an unreviewed text never reaches a render. The previous draft text is
+ * kept behind the toast's Undo.
+ */
+export async function describeIntoDraft(loc) {
+    if (!loc || !edits[loc.objectId] || describing[loc.objectId]) return false;
+    describing[loc.objectId] = true;
+    m.redraw();
+    let ok = false;
+    try {
+        await ensureChatConfigDefault();
+        let r = await describeLocation(bookObjectId, loc.objectId, chatConfigName(chatConfigRef));
+        let draft = edits[loc.objectId];
+        if (draft && r.description) {
+            let previous = draft.description;
+            draft.description = r.description;
+            syncDirtyRegistration();
+            ok = true;
+            page.toast('success', describeToastText(r), 10000, {
+                action: { label: 'Undo', testid: 'pb-loc-describe-undo', onclick: function () {
+                    let d = edits[loc.objectId];
+                    if (d) { d.description = previous; syncDirtyRegistration(); m.redraw(); }
+                } }
+            });
+        }
+    } catch (e) {
+        page.toast('error', (e && e.message) || 'Could not describe the location');
+    }
+    delete describing[loc.objectId];
+    m.redraw();
+    return ok;
+}
+
+/** Pure: the toast for a describe result — says what the text was written from and that it is not saved yet. */
+export function describeToastText(r) {
+    let n = r ? r.scenesUsed : 0;
+    let from = n > 0 ? 'from ' + n + ' scene' + (n === 1 ? '' : 's') : 'from the name only (no scene with setting text is set here yet)';
+    return 'Description proposed ' + from + ' — review it, then Save';
 }
 
 export function cancelEdit(objectId) {
@@ -861,6 +904,7 @@ function usedByView(usedBy) {
 function renderEditor(loc) {
     let draft = edits[loc.objectId];
     let isBusy = !!busy[loc.objectId];
+    let isDescribing = !!describing[loc.objectId];
     let patch = editPatch(loc, draft);
     return m('div', { 'data-testid': 'pb-loc-editor', 'data-dirty': Object.keys(patch).length ? '1' : '0', class: 'space-y-2' }, [
         field('Description', m('textarea', { 'data-testid': 'pb-loc-edit-description', class: INPUT, rows: 3, value: draft.description, oninput: function (e) { draft.description = e.target.value; } }), { dirty: 'description' in patch }),
@@ -869,7 +913,12 @@ function renderEditor(loc) {
             field('Aliases (comma separated)', m('input', { 'data-testid': 'pb-loc-edit-aliases', class: INPUT, value: draft.aliases, oninput: function (e) { draft.aliases = e.target.value; } }), { dirty: 'aliases' in patch })
         ]),
         m('div', { class: 'flex items-center gap-2' }, [
-            m('button', { 'data-testid': 'pb-loc-save', class: BTN_PRIMARY, disabled: isBusy, onclick: function () { saveEdit(loc); } }, isBusy ? 'Saving…' : 'Save'),
+            m('button', { 'data-testid': 'pb-loc-save', class: BTN_PRIMARY, disabled: isBusy || isDescribing, onclick: function () { saveEdit(loc); } }, isBusy ? 'Saving…' : 'Save'),
+            m('button', {
+                'data-testid': 'pb-loc-describe', class: BTN, disabled: isBusy || isDescribing,
+                title: 'Ask the LLM to describe this place from the scenes set here. Fills the Description for you to review; nothing is saved until you press Save.',
+                onclick: function () { describeIntoDraft(loc); }
+            }, isDescribing ? 'Describing…' : 'Describe visually'),
             m('button', { 'data-testid': 'pb-loc-cancel-edit', class: BTN, disabled: isBusy, onclick: function () { cancelEdit(loc.objectId); } }, 'Cancel')
         ])
     ]);
@@ -1094,6 +1143,7 @@ function enterBook(id) {
         openProposalCount = null;
         busy = {};
         edits = {};
+        describing = {};
         syncDirtyRegistration();
         runs = {};
         pinnedRefusals = {};
@@ -1154,7 +1204,7 @@ export const locationsSection = {
 // ── Test seams ─────────────────────────────────────────────────────────
 
 export function __locationsStateForTest() {
-    return { bookObjectId, locations, worldObjectId, loading, error, proposals, proposalFilter, proposalsLoading, proposalsError, proposing, proposeJob, busy, edits, runs, runAborts, pinnedRefusals, overwrite, imageUrls, pollIntervalMs, chatConfigRef, chatConfigResolving, openProposalCount, selectedId, selectedIndex, wsKind };
+    return { bookObjectId, locations, worldObjectId, loading, error, proposals, proposalFilter, proposalsLoading, proposalsError, proposing, proposeJob, busy, edits, describing, runs, runAborts, pinnedRefusals, overwrite, imageUrls, pollIntervalMs, chatConfigRef, chatConfigResolving, openProposalCount, selectedId, selectedIndex, wsKind };
 }
 
 export function __setLocationsStateForTest(s) {
@@ -1175,6 +1225,7 @@ export function __setLocationsStateForTest(s) {
     if ('proposeJob' in s) proposeJob = s.proposeJob || null;
     if ('busy' in s) busy = s.busy || {};
     if ('edits' in s) edits = s.edits || {};
+    if ('describing' in s) describing = s.describing || {};
     if ('runs' in s) runs = s.runs || {};
     if ('pinnedRefusals' in s) pinnedRefusals = s.pinnedRefusals || {};
     if ('overwrite' in s) overwrite = s.overwrite || {};

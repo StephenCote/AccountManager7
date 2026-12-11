@@ -470,6 +470,116 @@ public class PbLocationUtil {
 		return true;
 	}
 
+	// ─────────────────────────────── describe (V3 §14 location description authoring) ───────────────────────────────
+
+	/** The prompt behind {@link #describeLocation}; seeded with the other PictureBook templates. */
+	public static final String PROMPT_LOCATION_DESCRIBE = "pictureBook.location-describe";
+	/** At most this many scenes' setting text goes into one describe call, in scene order. */
+	static final int DESCRIBE_MAX_SCENES = 12;
+	/** Each scene's setting text is cut to this many characters before it goes into the prompt. */
+	static final int DESCRIBE_SCENE_CHARS = 600;
+
+	/** What {@link #describeLocation} produced: the proposed text and the evidence it was written from. */
+	public static final class DescribeResult {
+		public final String description;
+		public final int scenesUsed;
+		public final int scenesReferencing;
+		DescribeResult(String description, int scenesUsed, int scenesReferencing) {
+			this.description = description;
+			this.scenesUsed = scenesUsed;
+			this.scenesReferencing = scenesReferencing;
+		}
+	}
+
+	/**
+	 * "Describe this location visually" (V3 §14): the one place the landscape-prompt LLM call survives in a story book.
+	 * The LLM reads the location's name / kind / aliases / current description and the setting text of this book's
+	 * scenes set there, and proposes a prose description of the place itself (no characters, no style). <b>Nothing is
+	 * written</b> - the text goes back to the editor, and only the user's save ({@link #updateLocation}) persists it,
+	 * so the BASE stage never consumes an unreviewed value. Gated exactly like an edit (book update grant, location of
+	 * the book's world, unlocked), so a reader cannot spend LLM calls on a location they cannot save.
+	 *
+	 * @param chatConfig an {@code olio.llm.chatConfig}, or null for {@code generalChat}
+	 * @throws PictureBookException 401/403/404 as {@link #updateLocation}, 409 locked, 502 when the LLM fails or
+	 *         answers nothing usable
+	 */
+	public static DescribeResult describeLocation(BaseRecord user, BaseRecord book, String locationObjectId, BaseRecord chatConfig) {
+		BaseRecord freshBook = requireBookUpdate(user, book);
+		BaseRecord loc = requireLocationOfBook(user, freshBook, locationObjectId);
+		requireUnlocked(loc, "describe it");
+
+		List<BaseRecord> scenes = scenesOfBookReferencing(user, freshBook, loc);
+		StringBuilder settings = new StringBuilder();
+		int used = 0;
+		for(BaseRecord scene : scenes) {
+			if(used >= DESCRIBE_MAX_SCENES) {
+				break;
+			}
+			String text = describeField(scene, OlioFieldNames.FIELD_PB_SETTING);
+			if(!NarrativeUtil.isMeaningful(text)) {
+				text = describeField(scene, OlioFieldNames.FIELD_PB_SUMMARY);
+			}
+			if(!NarrativeUtil.isMeaningful(text)) {
+				continue;
+			}
+			text = cleanText(text);
+			if(text.length() > DESCRIBE_SCENE_CHARS) {
+				text = text.substring(0, DESCRIBE_SCENE_CHARS).trim() + "...";
+			}
+			settings.append("- ").append(text).append('\n');
+			used++;
+		}
+
+		List<String> aliases = loc.get(OlioFieldNames.FIELD_PB_ALIASES);
+		Object kind = loc.get(OlioFieldNames.FIELD_PB_KIND);
+		String current = loc.get(FieldNames.FIELD_DESCRIPTION);
+		String locName = loc.get(FieldNames.FIELD_NAME);
+		Map<String, String> vars = new HashMap<>();
+		vars.put("name", (locName != null ? locName : "unnamed"));
+		vars.put("kind", (kind != null ? String.valueOf(kind).toLowerCase() : "unknown"));
+		vars.put("aliases", (aliases != null && !aliases.isEmpty() ? String.join(", ", aliases) : "none"));
+		vars.put("currentDescription", (NarrativeUtil.isMeaningful(current) ? current.trim() : "none"));
+		vars.put("sceneSettings", (used > 0 ? settings.toString().trim() : "(no scene of this book is set here yet)"));
+
+		boolean[] hard = new boolean[1];
+		String reply = PictureBookUtil.callLlmForChapBook(user, chatConfig, PROMPT_LOCATION_DESCRIBE, vars, hard);
+		String desc = (reply != null ? PictureBookUtil.stripThink(reply) : null);
+		if(desc != null) {
+			desc = desc.trim();
+			/// A model that wraps the answer in quotes despite the instruction.
+			if(desc.length() > 1 && desc.startsWith("\"") && desc.endsWith("\"")) {
+				desc = desc.substring(1, desc.length() - 1).trim();
+			}
+		}
+		if(!NarrativeUtil.isMeaningful(desc)) {
+			throw new PictureBookException(502, hard[0]
+				? "The LLM could not be reached to describe location " + loc.get(FieldNames.FIELD_NAME) + "; check the chat config"
+				: "The LLM returned no description for location " + loc.get(FieldNames.FIELD_NAME));
+		}
+		if(desc.length() > MAX_DESCRIPTION_LENGTH) {
+			desc = desc.substring(0, MAX_DESCRIPTION_LENGTH).trim();
+		}
+		return new DescribeResult(desc, used, scenes.size());
+	}
+
+	private static String describeField(BaseRecord rec, String field) {
+		if(rec == null || !rec.hasField(field)) return null;
+		Object v = rec.get(field);
+		return (v == null ? null : v.toString());
+	}
+
+	/** {@link #describeLocation} with the chat config resolved by name as {@code user} (404 when not found; null/blank = generalChat). */
+	public static DescribeResult describeLocation(BaseRecord user, BaseRecord book, String locationObjectId, String chatConfigName) {
+		BaseRecord cfg = null;
+		if(chatConfigName != null && !chatConfigName.trim().isEmpty()) {
+			cfg = ChatUtil.resolveConfig(user, OlioModelNames.MODEL_CHAT_CONFIG, chatConfigName.trim(), null);
+			if(cfg == null) {
+				throw new PictureBookException(404, "Chat config not found");
+			}
+		}
+		return describeLocation(user, book, locationObjectId, cfg);
+	}
+
 	// ─────────────────────────────── edit / lock / variants / delete (P3-4; §26) ───────────────────────────────
 
 	/** Keys {@link #updateLocation} accepts; anything else is a 400 so a typo never becomes a silent no-op. */

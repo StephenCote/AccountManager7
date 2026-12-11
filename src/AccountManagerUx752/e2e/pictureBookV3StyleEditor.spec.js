@@ -23,7 +23,7 @@
  *   5. Render settings: "Create render settings" creates an olio.sd.config (<slug>-style-sd-…) and links it
  *      (own.fields.sdConfig, effective.sdConfigName); editing the seed in the SdConfigPanel enables "Save
  *      render settings", the PATCH persists (GET /rest/model/olio.sd.config/{id}) and POST /scene/{s}/plan
- *      echoes config.seed + the DRAFT preset saved in 2; Unlink clears sdConfig (sparse PUT {sdConfig:null}).
+ *      echoes config.seed + the STANDARD preset saved in 2; Unlink clears sdConfig (sparse PUT {sdConfig:null}).
  *   6. Inheritance: a second STORY book's style (palette, exclusions, a location task model, the sdConfig from 5) is
  *      made this book's parent over REST (PUT {parent:{objectId}} — the editor has no parent control); the editor
  *      shows both hops (own first, "(this book)"; the parent without it), "Inherited from <parent>-style" only on the
@@ -147,9 +147,27 @@ function sdField(page, caption) {
     return page.getByTestId('pb2-style-sd').locator('div:has(> label:text-is("' + caption + '"))');
 }
 
+/**
+ * The task-model control is a <select> of the installed models when the live inventory answers, and the free-text
+ * input when it cannot be read. Wait for the row's probe, then drive whichever rendered.
+ */
+async function setTaskModel(page, task, value) {
+    await expect(page.getByTestId('pb2-style-task-availability-' + task)).not.toContainText('checking', { timeout: 300000 });
+    const el = page.getByTestId('pb2-style-taskModel-' + task);
+    if ((await el.evaluate(n => n.tagName)) === 'SELECT') await el.selectOption(value);
+    else await el.fill(value);
+}
+
+/** Dropdown iff the inventory read and listed models (taskModelOptions); the options are those supported for the task. */
+function inventoryDropdown(inv) { return !!(inv && !(inv.inventory && inv.inventory.error) && Array.isArray(inv.models)); }
+function supportedNames(inv) {
+    return (inv && Array.isArray(inv.models) ? inv.models : []).filter(x => typeof x === 'string' || (x && x.supportedForTask !== false))
+        .map(x => typeof x === 'string' ? x : x.listedName).filter(Boolean);
+}
+
 let bookObjectId = null;
 let slug = null;
-const fx = { book: null, scene: null, sdConfigObjectId: null, inventory: null };
+const fx = { book: null, scene: null, sdConfigObjectId: null, inventory: null, dropdown: false, portraitModel: null };
 
 test.describe('PictureBook V3 P2-9 — book style editor', () => {
     // Budgets are generous on purpose: while the SD server is unreachable the server's inventory read blocks
@@ -186,8 +204,13 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
 
         const fresh = await getStyle(request, bookObjectId);
         expect(fresh.own, 'a fresh book has no style of its own').toBeUndefined();
-        expect(upper(fresh.effective && fresh.effective.qualityPreset)).toBe('STANDARD');
+        expect(upper(fresh.effective && fresh.effective.qualityPreset)).toBe('DRAFT');
         fx.inventory = await modelsForTask(request, 'portrait');
+        // With a dropdown the UI can only choose an installed portrait model; without one it types a name that is not installed.
+        fx.dropdown = inventoryDropdown(fx.inventory);
+        fx.portraitModel = fx.dropdown ? supportedNames(fx.inventory)[0] : 'p29-not-installed.safetensors';
+        expect(fx.portraitModel, 'the live inventory lists no model supported for portrait: ' + JSON.stringify(fx.inventory.models)).toBeTruthy();
+        console.log('[p29-style-seed] task model control: ' + (fx.dropdown ? 'dropdown, portrait model ' + fx.portraitModel : 'text fallback'));
         console.log('[p29-style-seed] ' + JSON.stringify({ book: bookObjectId, slug, scene: fx.scene, inventory: fx.inventory.inventory, deploymentDefault: fx.inventory.deploymentDefault }));
         mkdirSync(OUT_DIR, { recursive: true });
         await request.get(REST + '/logout');
@@ -219,7 +242,7 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         await expect(lock).toBeDisabled();
         await expect(lock).toHaveAttribute('title', 'The book has no style of its own to lock; save a field first');
         await expect(page.getByTestId('pb2-style-save')).toBeDisabled();
-        await expect(page.getByTestId('pb2-style-qualityPreset')).toHaveValue('STANDARD');
+        await expect(page.getByTestId('pb2-style-qualityPreset')).toHaveValue('DRAFT');
         await expect(page.getByTestId('pb2-style-pageFormat')).toHaveValue('SQUARE');
         await expect(page.getByTestId('pb2-style-customWidth')).toHaveCount(0);
         await expect(page.getByTestId('pb2-style-description')).toHaveValue('');
@@ -266,26 +289,37 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
 
         await page.getByTestId('pb2-style-description').fill('ink wash, muted palette');
         await page.getByTestId('pb2-style-palette').fill('sepia and slate');
-        await page.getByTestId('pb2-style-qualityPreset').selectOption('DRAFT');
+        await page.getByTestId('pb2-style-qualityPreset').selectOption('STANDARD');
         await page.getByTestId('pb2-style-pageFormat').selectOption('CUSTOM');
         await expect(page.getByTestId('pb2-style-customWidth')).toBeVisible();
         await page.getByTestId('pb2-style-customWidth').fill('1024');
         await page.getByTestId('pb2-style-customHeight').fill('1024');
-        await page.getByTestId('pb2-style-taskModel-portrait').fill('p29-not-installed.safetensors');
+        await setTaskModel(page, 'portrait', fx.portraitModel);
         for (const k of ['description', 'palette', 'qualityPreset', 'pageFormat', 'customWidth', 'customHeight']) await expect(page.getByTestId('pb2-style-dirty-' + k)).toBeVisible();
         await expect(page.getByTestId('pb2-style-dirty-taskModels-portrait')).toBeVisible();
         // "Not in the installed-model list" needs a list to check against: only when the live probe returned models[].
         const listed = Array.isArray(fx.inventory.models) ? fx.inventory.models.length : 0;
         console.log('[p29-style-2] live inventory models listed: ' + listed + (listed ? '' : ' — the model-missing hint is Vitest-only on this run'));
-        if (listed > 0) await expect(page.getByTestId('pb2-style-model-missing-portrait')).toHaveText('Not in the installed-model list');
-        else await expect(page.getByTestId('pb2-style-model-missing-portrait')).toHaveCount(0);
+        const portraitCtl = page.getByTestId('pb2-style-taskModel-portrait');
+        if (fx.dropdown) {
+            // the options are (inherit) + exactly the installed models the server marks supported for portrait
+            const opts = await portraitCtl.locator('option').evaluateAll(os => os.map(o => ({ value: o.value, label: o.textContent })));
+            expect(opts[0]).toEqual({ value: '', label: '(inherit)' });
+            expect(opts.slice(1).map(o => o.value)).toEqual(supportedNames(fx.inventory));
+            await expect(page.getByTestId('pb2-style-model-missing-portrait')).toHaveCount(0);
+            await expect(page.getByTestId('pb2-style-taskModel-fallback-portrait')).toHaveCount(0);
+        } else {
+            await expect(page.getByTestId('pb2-style-taskModel-fallback-portrait')).toHaveText('Installed-model list unavailable — type the model name');
+            if (listed > 0) await expect(page.getByTestId('pb2-style-model-missing-portrait')).toHaveText('Not in the installed-model list');
+            else await expect(page.getByTestId('pb2-style-model-missing-portrait')).toHaveCount(0);
+        }
         await page.screenshot({ path: OUT_DIR + '/02-dirty.png', fullPage: true });
 
         await expect(page.getByTestId('pb2-style-save')).toBeEnabled();
         await page.getByTestId('pb2-style-save').click();
         await waitForToast(page, 'Style saved');
         expect(puts.length, 'exactly one PUT').toBe(1);
-        expect(puts[0]).toEqual({ description: 'ink wash, muted palette', palette: 'sepia and slate', qualityPreset: 'DRAFT', pageFormat: 'CUSTOM', customWidth: 1024, customHeight: 1024, taskModels: { portrait: 'p29-not-installed.safetensors' } });
+        expect(puts[0]).toEqual({ description: 'ink wash, muted palette', palette: 'sepia and slate', qualityPreset: 'STANDARD', pageFormat: 'CUSTOM', customWidth: 1024, customHeight: 1024, taskModels: { portrait: fx.portraitModel } });
 
         await expect(page.getByTestId('pb2-style-own-name')).toHaveText(slug + '-style');
         await expect(page.getByTestId('pb2-style-hop')).toHaveCount(1);
@@ -304,15 +338,15 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         expect(dto.own.locked).toBe(false);
         expect(dto.own.fields.description).toBe('ink wash, muted palette');
         expect(dto.own.fields.palette).toBe('sepia and slate');
-        expect(upper(dto.own.fields.qualityPreset)).toBe('DRAFT');
+        expect(upper(dto.own.fields.qualityPreset)).toBe('STANDARD');
         expect(upper(dto.own.fields.pageFormat)).toBe('CUSTOM');
         expect(dto.own.fields.customWidth).toBe(1024);
         expect(dto.own.fields.customHeight).toBe(1024);
-        expect(dto.own.fields.taskModels).toEqual({ portrait: 'p29-not-installed.safetensors' });
+        expect(dto.own.fields.taskModels).toEqual({ portrait: fx.portraitModel });
         expect(dto.own.fields.sdConfig, 'sdConfig untouched').toBeUndefined();
-        expect(upper(dto.effective.qualityPreset)).toBe('DRAFT');
+        expect(upper(dto.effective.qualityPreset)).toBe('STANDARD');
         expect(upper(dto.effective.pageFormat)).toBe('CUSTOM');
-        expect(dto.effective.taskModels).toEqual({ portrait: 'p29-not-installed.safetensors' });
+        expect(dto.effective.taskModels).toEqual({ portrait: fx.portraitModel });
         expect(dto.chain.map(h => h.objectId)).toEqual([dto.own.objectId]);
         fx.ownObjectId = dto.own.objectId;
 
@@ -321,10 +355,10 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         await expect(page.getByTestId('pb2-style-own-name')).toHaveText(slug + '-style');
         await expect(page.getByTestId('pb2-style-description')).toHaveValue('ink wash, muted palette');
         await expect(page.getByTestId('pb2-style-palette')).toHaveValue('sepia and slate');
-        await expect(page.getByTestId('pb2-style-qualityPreset')).toHaveValue('DRAFT');
+        await expect(page.getByTestId('pb2-style-qualityPreset')).toHaveValue('STANDARD');
         await expect(page.getByTestId('pb2-style-pageFormat')).toHaveValue('CUSTOM');
         await expect(page.getByTestId('pb2-style-customWidth')).toHaveValue('1024');
-        await expect(page.getByTestId('pb2-style-taskModel-portrait')).toHaveValue('p29-not-installed.safetensors');
+        await expect(page.getByTestId('pb2-style-taskModel-portrait')).toHaveValue(fx.portraitModel);
 
         // Clear palette → PUT {palette:null}; the key leaves own.fields.
         puts.length = 0;
@@ -393,7 +427,7 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         await request.get(REST + '/logout');
     });
 
-    test('5. Render settings: create links an olio.sd.config, a seed edit PATCHes it and /plan echoes it with the DRAFT preset; Unlink clears sdConfig', async ({ page, request }) => {
+    test('5. Render settings: create links an olio.sd.config, a seed edit PATCHes it and /plan echoes it with the STANDARD preset; Unlink clears sdConfig', async ({ page, request }) => {
         await loginAsSharedUser(page);
         await openStyleEditor(page, bookObjectId);
         await expect(page.getByTestId('pb2-style-sd-none')).toBeVisible();
@@ -455,7 +489,7 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         expect(planResp.ok(), 'POST /plan: HTTP ' + planResp.status() + ' ' + planText.slice(0, 300)).toBe(true);
         const plan = JSON.parse(planText);
         expect(plan.config && plan.config.seed, 'the plan is built on the style\'s sdConfig').toBe(4242);
-        expect(upper(plan.preset && plan.preset.preset), 'the plan uses the saved quality preset').toBe('DRAFT');
+        expect(upper(plan.preset && plan.preset.preset), 'the plan uses the saved quality preset').toBe('STANDARD');
         expect(plan.style && plan.style.styleObjectId).toBe(linked.own.objectId);
         expect(plan.style.description).toBe('ink wash, muted palette');
         console.log('[p29-style-5] /plan canvas=' + JSON.stringify(plan.canvas) + ' preset=' + JSON.stringify(plan.preset) + ' estimate=' + JSON.stringify(plan.estimate) + ' config.model=' + plan.config.model);
@@ -511,10 +545,10 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         expect(dto.effective.fields.exclusions).toBe('no text, no borders');
         expect(dto.effective.fields.description, 'the own value wins').toBe('ink wash, muted palette');
         expect(dto.effective.sources.description).toBe(fx.ownObjectId);
-        expect(upper(dto.effective.qualityPreset), 'own DRAFT wins over the parent default').toBe('DRAFT');
+        expect(upper(dto.effective.qualityPreset), 'own STANDARD wins over the parent default').toBe('STANDARD');
         expect(dto.effective.fields.sdConfig).toBe(fx.sdConfigObjectId);
         expect(dto.effective.sources.sdConfig).toBe(parentOwnOid);
-        expect(dto.effective.taskModels, 'task models merge per key').toEqual({ portrait: 'p29-not-installed.safetensors', location: 'p29-parent-location.safetensors' });
+        expect(dto.effective.taskModels, 'task models merge per key').toEqual({ portrait: fx.portraitModel, location: 'p29-parent-location.safetensors' });
         expect(dto.effective.taskModelSources.location).toBe(parentOwnOid);
         expect(dto.effective.taskModelSources.portrait).toBe(fx.ownObjectId);
         expect(dto.lockedBy == null, 'nothing locked (lockedBy absent/null)').toBe(true);
@@ -536,7 +570,8 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         await expect(page.getByTestId('pb2-style-truncated')).toHaveCount(0);
         await expect(page.getByTestId('pb2-style-incomplete')).toHaveCount(0);
 
-        const from = 'Inherited from ' + parentSlug + '-style';
+        // the parent is a BOOK-origin hop: sourceTag words it 'From this chapter via parent <name>' (series feature, 2026-12)
+        const from = 'From this chapter via parent ' + parentSlug + '-style';
         await expect(page.getByTestId('pb2-style-inherited-palette')).toHaveText(from);
         await expect(page.getByTestId('pb2-style-palette')).toHaveValue('house sepia');
         await expect(page.getByTestId('pb2-style-inherited-exclusions')).toHaveText(from);
@@ -544,11 +579,15 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         await expect(page.getByTestId('pb2-style-inherited-description')).toHaveCount(0);
         await expect(page.getByTestId('pb2-style-description')).toHaveValue('ink wash, muted palette');
         await expect(page.getByTestId('pb2-style-inherited-qualityPreset')).toHaveCount(0);
-        await expect(page.getByTestId('pb2-style-qualityPreset')).toHaveValue('DRAFT');
+        await expect(page.getByTestId('pb2-style-qualityPreset')).toHaveValue('STANDARD');
         await expect(page.getByTestId('pb2-style-inherited-taskModels-location')).toHaveText(from);
         await expect(page.getByTestId('pb2-style-taskModel-location')).toHaveValue('p29-parent-location.safetensors');
+        if (fx.dropdown) {
+            // the inherited value is not installed: kept as its own selected option, not dropped
+            await expect(page.getByTestId('pb2-style-taskModel-location').locator('option:checked')).toHaveText('(not installed) p29-parent-location.safetensors');
+        }
         await expect(page.getByTestId('pb2-style-inherited-taskModels-portrait')).toHaveCount(0);
-        await expect(page.getByTestId('pb2-style-taskModel-portrait')).toHaveValue('p29-not-installed.safetensors');
+        await expect(page.getByTestId('pb2-style-taskModel-portrait')).toHaveValue(fx.portraitModel);
         await expect(page.getByTestId('pb2-style-save')).toBeDisabled();
 
         // Render settings come from the parent: read-only, named, tagged, with "Create book override" and no panel.
@@ -650,7 +689,7 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
         expect(detached.json.chain.map(h => h.objectId)).toEqual([fx.ownObjectId]);
         expect(detached.json.effective.fields.palette).toBeUndefined();
         expect(detached.json.effective.fields.exclusions).toBeUndefined();
-        expect(detached.json.effective.taskModels).toEqual({ portrait: 'p29-not-installed.safetensors' });
+        expect(detached.json.effective.taskModels).toEqual({ portrait: fx.portraitModel });
         expect(detached.json.own.fields.sdConfig).toBe(fx.overrideSdConfigObjectId);
         expect(detached.json.lockedBy == null, 'no lock after detaching').toBe(true);
 

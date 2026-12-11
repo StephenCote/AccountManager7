@@ -143,7 +143,7 @@ function runningJob() {
 function freshState(extra) {
     return Object.assign({
         bookObjectId: BOOK, locations: [], worldObjectId: null, loading: false, error: null, proposals: [], proposalFilter: 'PROPOSED',
-        proposalsLoading: false, proposalsError: null, proposing: false, proposeJob: null, busy: {}, edits: {}, runs: {}, pinnedRefusals: {}, overwrite: {},
+        proposalsLoading: false, proposalsError: null, proposing: false, proposeJob: null, busy: {}, edits: {}, describing: {}, runs: {}, pinnedRefusals: {}, overwrite: {},
         imageUrls: {}, pollIntervalMs: 1, loadSeq: 0, chatConfigRef: null, chatConfigResolving: false, chatConfigPending: null
     }, extra || {});
 }
@@ -643,6 +643,66 @@ describe('card writes', () => {
         findByTestId(lib.renderLocationCard(l), 'pb-loc-edit').attrs.onclick();
         findByTestId(lib.renderLocationCard(l), 'pb-loc-cancel-edit').attrs.onclick();
         expect(lib.__locationsStateForTest().edits.L1).toBeUndefined();
+    });
+    it('describeLocation POSTs /{book}/location/{id}/describe with {} or {chatConfigName} and normalizes the proposal', async () => {
+        let calls = wire({ route: (mth, url) => mth === 'POST' && url === PB + '/location/L1/describe' ? jsonResponse(200, { description: 'Stone quay.', scenesUsed: 2, scenesReferencing: 3, persisted: false }) : null });
+        let r = await wf.describeLocation(BOOK, 'L1');
+        expect(calls[0]).toMatchObject({ method: 'POST', url: PB + '/location/L1/describe', body: {} });
+        expect(r).toEqual({ description: 'Stone quay.', scenesUsed: 2, scenesReferencing: 3 });
+        await wf.describeLocation(BOOK, 'L1', 'cfgA');
+        expect(calls[1].body).toEqual({ chatConfigName: 'cfgA' });
+    });
+    it('Describe visually fills the open draft only — no PATCH, no refetch — and the toast says it is unsaved; Undo restores; Save then PATCHes it', async () => {
+        let calls = wire({ route: (mth, url, body) => {
+            if (mth === 'POST' && url === PB + '/location/L1/describe') return jsonResponse(200, { description: 'A stone quay under lamplight.', scenesUsed: 2, scenesReferencing: 2, persisted: false });
+            if (mth === 'PATCH' && url === PB + '/location/L1') return jsonResponse(200, Object.assign(tavernWire(), body));
+            return null;
+        }, locations: () => [tavernWire()] });
+        let l = tavern();
+        lib.__setLocationsStateForTest({ locations: [l], chatConfigRef: { name: 'cfgA', objectId: 'c1' } });
+        lib.beginEdit(l);
+        lib.__locationsStateForTest().edits.L1.description = 'my own words';
+        expect(findByTestId(lib.renderLocationCard(l), 'pb-loc-describe')).toBeTruthy();
+        let ok = await lib.describeIntoDraft(l);
+        expect(ok).toBe(true);
+        expect(seqOf(calls)).toEqual(['POST ' + PB + '/location/L1/describe']);
+        expect(calls[0].body).toEqual({ chatConfigName: 'cfgA' });
+        expect(lib.__locationsStateForTest().edits.L1.description).toBe('A stone quay under lamplight.');
+        expect(findByTestId(lib.renderLocationCard(l), 'pb-loc-editor').attrs['data-dirty']).toBe('1');
+        let toastCall = page.toast.mock.calls.find(c => c[0] === 'success');
+        expect(toastCall[1]).toBe('Description proposed from 2 scenes — review it, then Save');
+        toastCall[3].action.onclick();
+        expect(lib.__locationsStateForTest().edits.L1.description).toBe('my own words');
+        await lib.describeIntoDraft(l);
+        await lib.saveEdit(l);
+        expect(calls.filter(c => c.method === 'PATCH').map(c => c.body)).toEqual([{ description: 'A stone quay under lamplight.' }]);
+    });
+    it('Describe visually: a refusal toasts the server message and leaves the draft; no editor open = no call; the button disables while in flight', async () => {
+        let release;
+        let calls = wire({ route: (mth, url) => {
+            if (mth === 'POST' && url === PB + '/location/L1/describe') return new Promise(r => { release = () => r(jsonResponse(502, { error: 'The LLM returned no description for location The Drowned Anchor' })); });
+            return null;
+        }, locations: () => [tavernWire()] });
+        let l = tavern();
+        lib.__setLocationsStateForTest({ locations: [l], chatConfigRef: { name: 'cfgA', objectId: 'c1' } });
+        expect(await lib.describeIntoDraft(l)).toBe(false);
+        expect(calls).toHaveLength(0);
+        lib.beginEdit(l);
+        let p1 = lib.describeIntoDraft(l);
+        await waitFor(() => !!release);
+        let btn = findByTestId(lib.renderLocationCard(l), 'pb-loc-describe');
+        expect(btn.attrs.disabled).toBe(true);
+        expect(textOf(btn)).toBe('Describing…');
+        expect(findByTestId(lib.renderLocationCard(l), 'pb-loc-save').attrs.disabled).toBe(true);
+        release();
+        expect(await p1).toBe(false);
+        expect(page.toast).toHaveBeenCalledWith('error', '(502) The LLM returned no description for location The Drowned Anchor');
+        expect(lib.__locationsStateForTest().edits.L1.description).toBe('A low tavern by the quay, lamplit');
+        expect(findByTestId(lib.renderLocationCard(l), 'pb-loc-describe').attrs.disabled).toBe(false);
+    });
+    it('describeToastText names the evidence: N scene(s), or the name only when no scene is set there', () => {
+        expect(lib.describeToastText({ scenesUsed: 1 })).toBe('Description proposed from 1 scene — review it, then Save');
+        expect(lib.describeToastText({ scenesUsed: 0 })).toBe('Description proposed from the name only (no scene with setting text is set here yet) — review it, then Save');
     });
     it('Use this / Approve / Reject → PUT …/artifact/{a}/select|approve|reject then refetch', async () => {
         let calls = wire({ route: (mth, url) => mth === 'PUT' && /\/artifact\/a1\/(select|approve|reject)$/.test(url) ? jsonResponse(200, artifact({ selected: true })) : null, locations: () => [tavernWire()] });

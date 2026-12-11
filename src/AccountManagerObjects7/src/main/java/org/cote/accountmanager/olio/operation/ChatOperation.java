@@ -65,7 +65,15 @@ import org.cote.accountmanager.schema.type.OperationResponseEnumType;
 			BaseRecord fpcfg = OlioUtil.getFullRecord(pcfg);
 			// logger.info(fcfg.toFullString());
 			// logger.info(fpcfg.toFullString());
-			Chat chat = new Chat(null, fcfg, fpcfg);
+			/// The chat runs as the user the policy is being evaluated for. Chat.configureChat loads the
+			/// chatConfig's system.connection through AccessPoint.find(user, ...) (since 03ecee90, 2026-06-18),
+			/// so a null user here NPE'd inside PBAC and failed every policy-driven chat operation.
+			BaseRecord contextUser = prt.get(FieldNames.FIELD_CONTEXT_USER);
+			if(contextUser == null) {
+				logger.error("Policy request has no context user; the chat operation cannot run without one");
+				return ort;
+			}
+			Chat chat = new Chat(contextUser, fcfg, fpcfg);
 			chat.setPersistSession(false);
 			OpenAIRequest nreq = chat.getChatPrompt();
 			chat.continueChat(nreq, reqStr);

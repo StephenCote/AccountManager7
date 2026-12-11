@@ -60,6 +60,8 @@ import jakarta.ws.rs.core.Response;
 ///   POST   /{book}/location/{id}/variants                      createLocationVariant
 ///   POST   /{book}/location/{id}/render?variant=&force=        renderLocation (gates only - see below)
 ///   POST   /{book}/location/{id}/lock                          lockLocation
+///   POST   /{book}/location/{id}/describe                      describeLocation (gates only here - H2 has no LLM; the
+///                                                              live call is Objects7 TestPbLocationDescribeLive)
 ///   POST   /{book}/locations/propose                           proposeLocations -> 202 {jobId} since P4-4 (the pass runs
 ///                                                              as a pb.proposeLocations job; the gates are unchanged)
 ///   GET    /{book}/locations/proposed?status=                  listLocationProposals
@@ -454,6 +456,7 @@ public class TestPictureBookLocationRoutes extends BaseTest {
 		refused(service.listLocations(NIL_UUID, anon), 401, "No authenticated principal", "anonymous list");
 		refused(service.createLocation(NIL_UUID, json("name", "Anywhere"), anon), 401, "No authenticated principal", "anonymous create");
 		refused(service.lockLocation(NIL_UUID, NIL_UUID, json("locked", Boolean.TRUE), anon), 401, "No authenticated principal", "anonymous lock");
+		refused(service.describeLocation(NIL_UUID, NIL_UUID, "", anon), 401, "No authenticated principal", "anonymous describe");
 		refused(service.listLocationProposals(NIL_UUID, null, anon), 401, "No authenticated principal", "anonymous proposals");
 		/// the body is read before the principal is required, so a well-formed body is what reaches the 401
 		refused(service.setSceneLocation(NIL_UUID, NIL_UUID, "{}", anon), 401, "No authenticated principal", "anonymous scene location");
@@ -476,6 +479,7 @@ public class TestPictureBookLocationRoutes extends BaseTest {
 			refused(service.createLocationVariant(f.bookOid, NIL_UUID, json("timeOfDay", "dusk"), s), 404, nf, "stranger variant");
 			refused(service.renderLocation(f.bookOid, NIL_UUID, null, false, s, SD_CONTEXT), 404, nf, "stranger render");
 			refused(service.lockLocation(f.bookOid, NIL_UUID, json("locked", Boolean.TRUE), s), 404, nf, "stranger lock");
+			refused(service.describeLocation(f.bookOid, NIL_UUID, "{}", s), 404, nf, "stranger describe");
 			refused(service.proposeLocations(f.bookOid, "{}", s), 404, nf, "stranger propose");
 			refused(service.listLocationProposals(f.bookOid, null, s), 404, nf, "stranger proposals");
 			refused(service.acceptLocationProposal(f.bookOid, NIL_UUID, "{}", s), 404, nf, "stranger accept");
@@ -518,6 +522,7 @@ public class TestPictureBookLocationRoutes extends BaseTest {
 			refused(service.updateLocation(NIL_UUID, NIL_UUID, bad, o), 400, mb, "malformed patch");
 			refused(service.createLocationVariant(NIL_UUID, NIL_UUID, bad, o), 400, mb, "malformed variant");
 			refused(service.lockLocation(NIL_UUID, NIL_UUID, bad, o), 400, mb, "malformed lock");
+			refused(service.describeLocation(NIL_UUID, NIL_UUID, bad, o), 400, mb, "malformed describe");
 			refused(service.proposeLocations(NIL_UUID, bad, o), 400, mb, "malformed propose");
 			refused(service.acceptLocationProposal(NIL_UUID, NIL_UUID, bad, o), 400, mb, "malformed accept");
 			refused(service.rejectLocationProposal(NIL_UUID, NIL_UUID, bad, o), 400, mb, "malformed reject");
@@ -536,6 +541,10 @@ public class TestPictureBookLocationRoutes extends BaseTest {
 			refused(service.getLocation(f.bookOid, NIL_UUID, o), 404, "Location not found in this book's world", "get of unknown location");
 			refused(service.renderLocation(f.bookOid, NIL_UUID, null, false, o, SD_CONTEXT), 404, "Location not found in this book's world", "render of unknown location");
 			refused(service.mergeLocations(f.bookOid, json("duplicateObjectId", NIL_UUID, "survivorObjectId", NIL_UUID), o), 404, "Location not found in this book's world", "merge of unknown locations");
+			refused(service.describeLocation(f.bookOid, NIL_UUID, "", o), 404, "Location not found in this book's world", "describe of unknown location");
+			/// an unknown chat config is resolved after the location gates, so it needs a real location
+			String descOid = String.valueOf(createLocation(owner, f.bookOid, "Describe Target", null, "interior", null).get("objectId"));
+			refused(service.describeLocation(f.bookOid, descOid, json("chatConfigName", "no-such-config-for-describe"), o), 404, "Chat config not found", "describe with unknown chat config");
 		}
 		finally {
 			cleanup(f);
@@ -661,6 +670,7 @@ public class TestPictureBookLocationRoutes extends BaseTest {
 			refused(service.createLocationVariant(f.bookOid, aOid, json("timeOfDay", "night"), o), 409, lockedMsg + "add a variant", "variant while locked");
 			refused(service.deleteLocation(f.bookOid, aOid, o), 409, lockedMsg + "delete it", "delete while locked");
 			refused(service.renderLocation(f.bookOid, aOid, null, false, o, SD_CONTEXT), 409, lockedMsg + "render it", "render while locked");
+			refused(service.describeLocation(f.bookOid, aOid, "{}", o), 409, lockedMsg + "describe it", "describe while locked");
 			refused(service.mergeLocations(f.bookOid, json("duplicateObjectId", aOid, "survivorObjectId", bOid), o), 409, lockedMsg + "merge it into another location", "merge locked duplicate");
 			refused(service.mergeLocations(f.bookOid, json("duplicateObjectId", bOid, "survivorObjectId", aOid), o), 409, lockedMsg + "merge another location into it", "merge into locked survivor");
 			refused(service.mergeLocations(f.bookOid, json("duplicateObjectId", bOid, "survivorObjectId", bOid), o), 400, "cannot be merged into itself", "self merge");
@@ -771,6 +781,7 @@ public class TestPictureBookLocationRoutes extends BaseTest {
 			refused(service.renderLocation(f.bookOid, locOid, null, false, r, SD_CONTEXT), 403, na + "render a location in this book", "reader render");
 			refused(service.lockLocation(f.bookOid, locOid, json("locked", Boolean.TRUE), r), 403, na + "lock a location in this book", "reader lock");
 			refused(service.lockLocation(f.bookOid, locOid, json("locked", Boolean.FALSE), r), 403, na + "unlock a location in this book", "reader unlock");
+			refused(service.describeLocation(f.bookOid, locOid, "{}", r), 403, na + "describe a location in this book", "reader describe (no LLM call is spent for a reader)");
 			refused(service.proposeLocations(f.bookOid, "{}", r), 403, na + "propose locations in this book", "reader propose");
 			refused(service.acceptLocationProposal(f.bookOid, NIL_UUID, "{}", r), 403, na + "accept a location proposal in this book", "reader accept");
 			refused(service.rejectLocationProposal(f.bookOid, NIL_UUID, "{}", r), 403, na + "reject a location proposal in this book", "reader reject");

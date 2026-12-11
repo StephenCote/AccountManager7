@@ -581,3 +581,38 @@ describe('loadSeries', () => {
         expect(__styleStateForTest().series.seriesName).toBe('newer');
     });
 });
+
+// Task model dropdowns in series mode: the same renderer, bound to the series draft / PUT, read-only without canEdit.
+describe('series mode task model dropdowns', () => {
+    const INV = { task: 'location', inventory: { fetchedAt: 't', error: null, count: 1 }, deploymentDefault: { model: 'base.safetensors' },
+        resolution: { reason: 'DEPLOYMENT_DEFAULT' }, models: [{ listedName: 'sdxl-a.safetensors', family: '*xl*', enabled: true, supportedForTask: true, reason: 'OK' }] };
+    function infoAll() { let i = {}; ['portrait', 'location', 'sceneDirect', 'inpaint', 'harmonize', 'upscale'].forEach(t => { i[t] = { loading: false, error: null, data: Object.assign({}, INV, { task: t }) }; }); return i; }
+    beforeEach(() => {
+        __setStyleStateForTest({ mode: 'series', series: normalizeSeriesStyle(SERIES_DTO), seriesDraft: {}, taskInfo: infoAll() });
+    });
+    it('series location (from library, not installed) is kept selected; choosing a model PUTs it to the series style', async () => {
+        let body = renderStyleBody();
+        let sel = findByTestId(body, 'pb2-style-taskModel-location');
+        expect(sel.tag).toBe('select');
+        expect(sel.attrs.disabled).toBe(false);
+        expect(sel.attrs.value).toBe('y.safetensors');
+        expect(sel.children.map(o => o.attrs.value)).toEqual(['', 'y.safetensors', 'sdxl-a.safetensors']);
+        expect(textOf(sel.children[1])).toBe('(not installed) y.safetensors');
+        expect(textOf(findByTestId(body, 'pb2-style-inherited-taskModels-location'))).toBe('From library via parent lib-style');
+        sel.attrs.onchange({ target: { value: 'sdxl-a.safetensors' } });
+        findByTestId(renderStyleBody(), 'pb2-style-taskModel-portrait').attrs.onchange({ target: { value: '' } });
+        expect(__styleStateForTest().draft).toEqual({});
+        let calls = mockFetch([{ method: 'PUT', url: PB + '/series/S1/style', reply: [200, SERIES_DTO] }]);
+        expect(await saveSeriesStyle()).toBe(true);
+        expect(calls).toEqual([{ method: 'PUT', url: PB + '/series/S1/style', body: { taskModels: { location: 'sdxl-a.safetensors', portrait: null } }, cache: undefined }]);
+    });
+    it('canEdit=false disables every task dropdown', () => {
+        __setStyleStateForTest({ series: normalizeSeriesStyle(Object.assign({}, SERIES_DTO, { canEdit: false })) });
+        let body = renderStyleBody();
+        ['portrait', 'location', 'sceneDirect', 'inpaint', 'harmonize', 'upscale'].forEach(t => {
+            let sel = findByTestId(body, 'pb2-style-taskModel-' + t);
+            expect(sel.tag, t).toBe('select');
+            expect(sel.attrs.disabled, t).toBe(true);
+        });
+    });
+});

@@ -388,7 +388,8 @@ describe('reader Plan & generate dialog', () => {
         expect(findByTestId(body, 'pb2-plan-preset').attrs.disabled).toBe(true);
         expect(cfg.actions.view().find(a => a.attrs['data-testid'] === 'pb2-plan-generate').disabled).toBe(true);
         await flushPromises();
-        expect(calls).toEqual([{ method: 'POST', url: '/rest/olio/picture-book/B1/scene/s1/plan', body: {} }]);
+        // The Render tab's Background panel plans once on mount (V3 §14, no render); the dialog's own plan follows.
+        expect(calls).toEqual([{ method: 'POST', url: '/rest/olio/picture-book/B1/scene/s1/plan', body: {} }, { method: 'POST', url: '/rest/olio/picture-book/B1/scene/s1/plan', body: {} }]);
         body = cfg.content.view();
         expect(findByTestId(body, 'pb2-plan-loading')).toBeNull();
         expect(JSON.stringify(findByTestId(body, 'pb2-plan-dialog-strategy'))).toContain('TEXT_ONLY');
@@ -408,7 +409,8 @@ describe('reader Plan & generate dialog', () => {
         // Preset selector re-plans with {preset} — preview only.
         findByTestId(body, 'pb2-plan-preset').attrs.onchange({ target: { value: 'DRAFT' } });
         await flushPromises();
-        expect(calls[1]).toEqual({ method: 'POST', url: '/rest/olio/picture-book/B1/scene/s1/plan', body: { preset: 'DRAFT' } });
+        // calls[0] is the Background panel's mount-time plan, calls[1] the dialog's initial plan.
+        expect(calls[2]).toEqual({ method: 'POST', url: '/rest/olio/picture-book/B1/scene/s1/plan', body: { preset: 'DRAFT' } });
         expect(JSON.stringify(cfg.content.view())).toContain('The preset above only changes this preview; Generate uses the book style\'s quality preset.');
         actions[0].onclick();
         expect(Dialog.stackDepth()).toBe(0);
@@ -442,8 +444,9 @@ describe('reader Plan & generate dialog', () => {
         expect(cfg.actions.view()[1].label).toBe('Generating…');
         expect(cfg.actions.view()[1].disabled).toBe(true);
         await p;
-        expect(calls[1].method + ' ' + calls[1].url).toBe('POST /rest/olio/picture-book/B1/scene/s1/render-plan');
-        expect(calls[1].body).toBeUndefined();
+        // calls[0] is the Background panel's mount-time plan, calls[1] the dialog's.
+        expect(calls[2].method + ' ' + calls[2].url).toBe('POST /rest/olio/picture-book/B1/scene/s1/render-plan');
+        expect(calls[2].body).toBeUndefined();
         expect(Dialog.stackDepth()).toBe(1);
         let body = cfg.content.view();
         expect(findByTestId(body, 'pb2-plan-rendering')).toBeNull();
@@ -468,6 +471,7 @@ describe('reader Plan & generate dialog', () => {
         expect(Dialog.stackDepth()).toBe(0);
         expect(page.toast).toHaveBeenCalledWith('success', 'Scene rendered (artifact art-9)');
         expect(calls.map(c => c.method + ' ' + c.url)).toEqual([
+            'POST /rest/olio/picture-book/B1/scene/s1/plan', // the Background panel's mount-time plan
             'POST /rest/olio/picture-book/B1/scene/s1/plan',
             'POST /rest/olio/picture-book/B1/scene/s1/render-plan',
             'GET /rest/olio/picture-book/B1/pages',

@@ -2635,6 +2635,35 @@ public class PictureBookService {
     }
 
     /**
+     * POST /{bookObjectId}/location/{objectId}/describe
+     * Body (optional): { chatConfigName }. "Describe this location visually" (V3 §14): returns
+     * { bookObjectId, locationObjectId, description, scenesUsed, scenesReferencing, persisted:false } - an LLM-proposed
+     * description for the editor to show; nothing is written (save it with PATCH /{book}/location/{id}). Same gates
+     * as an edit; 404 unknown chat config; 409 locked; 502 when the LLM fails. Facade-only.
+     */
+    @RolesAllowed({"admin", "user"})
+    @POST
+    @Path("/{bookObjectId:[0-9A-Za-z\\-]+}/location/{objectId:[0-9A-Za-z\\-]+}/describe")
+    @Produces(MediaType.APPLICATION_JSON)
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response describeLocation(@PathParam("bookObjectId") String bookObjectId,
+            @PathParam("objectId") String objectId, String json, @Context HttpServletRequest request) {
+        BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        Map<String, Object> body = (json == null || json.isBlank()) ? new LinkedHashMap<>() : bodyMap(json);
+        if (body == null) return malformedBody();
+        try {
+            return Response.status(200)
+                .entity(JSONUtil.exportObject(PbServiceFacade.describeLocation(user, bookObjectId, objectId,
+                    bodyString(body, "chatConfigName"))))
+                .build();
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        } catch (RuntimeException e) {
+            return unexpectedFailure("describeLocation", e);
+        }
+    }
+
+    /**
      * POST /{bookObjectId}/location/{objectId}/lock
      * Body: { locked: true|false } - a JSON boolean, parsed exactly as /style/lock. While locked, edits, approving
      * or clearing an approved render, new renders, variants, delete and merge are all 409. Facade-only.

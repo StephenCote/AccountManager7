@@ -424,6 +424,89 @@ public class TestPbSeriesStyle extends BaseTest {
 	/// Refusals in gate order, and nothing is created, re-pointed or patched. With followReference:false the stranger
 	/// can read the series row whether or not a style is set, so its PUT and lock are the 403 (entitlement before body
 	/// validation) in both states; noRole cannot read the row and gets the non-disclosing 404.
+	private Query seriesProjection(String... request) {
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_SERIES, FieldNames.FIELD_OBJECT_ID, seriesOid);
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		q.setRequest(request);
+		q.expandRequestPaths();
+		q.setCache(false);
+		return q;
+	}
+
+	/// Core PBAC (PolicyUtil.getSchemaRules + AccessPoint.list): content projected THROUGH the followReference:false
+	/// series.style field is the style's content and needs the style's READ. Before the fix the stranger's list with
+	/// style.description returned the description (live probe 2026-12-10: "Smoke: ink and wash") while a direct style
+	/// read was 404. An identity-only stub (readSeries) still reads, which is what followReference:false is for.
+	@Test
+	public void case05bProjectionThroughStyleNeedsStyleRead() throws Exception {
+		BaseRecord s = ensureSeriesStyle();
+		String styleOid = s.get(FieldNames.FIELD_OBJECT_ID);
+		String desc = s.get(FieldNames.FIELD_DESCRIPTION);
+		assertNotNull("fixture: the series style has a description", desc);
+		IOContext io = IOSystem.getActiveContext();
+		CacheUtil.clearCache();
+
+		/// Owner: entitled to the style, so the projection is returned.
+		BaseRecord[] own = io.getAccessPoint().list(owner, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "style.description")).getResults();
+		assertEquals("owner list with style.description", 1, own.length);
+		BaseRecord ownStyle = own[0].get(OlioFieldNames.FIELD_STYLE);
+		assertNotNull("owner sees the projected style", ownStyle);
+		assertEquals("owner sees the style description", desc, ownStyle.get(FieldNames.FIELD_DESCRIPTION));
+		assertNotNull("owner find with style.description", io.getAccessPoint().find(owner, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "style.description")));
+
+		/// Stranger (universe Reader, not entitled to the style): the projection is refused, list and find.
+		QueryResultHolder.check(io.getAccessPoint().list(stranger, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "style.description")), desc);
+		assertNull("stranger find with style.description is refused",
+			io.getAccessPoint().find(stranger, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "style.description")));
+
+		/// planMost (what /rest/model/{type}/{oid}/full does) does not nest a followReference:false field at all
+		/// (measured 2026-12-11: the row carries only style_FK), so the stranger keeps the row and gets no style content.
+		Query full = QueryUtil.createQuery(OlioModelNames.MODEL_PB_SERIES, FieldNames.FIELD_OBJECT_ID, seriesOid);
+		full.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		full.planMost(true);
+		full.setCache(false);
+		BaseRecord strangerFull = io.getAccessPoint().find(stranger, full);
+		assertNotNull("stranger planMost find keeps the series row", strangerFull);
+		BaseRecord fullStyle = strangerFull.hasField(OlioFieldNames.FIELD_STYLE) ? strangerFull.get(OlioFieldNames.FIELD_STYLE) : null;
+		assertTrue("planMost discloses no style content to the stranger: " + fullStyle,
+			fullStyle == null || !fullStyle.hasField(FieldNames.FIELD_DESCRIPTION) || fullStyle.get(FieldNames.FIELD_DESCRIPTION) == null);
+		Query fullOwn = QueryUtil.createQuery(OlioModelNames.MODEL_PB_SERIES, FieldNames.FIELD_OBJECT_ID, seriesOid);
+		fullOwn.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		fullOwn.planMost(true);
+		fullOwn.setCache(false);
+		assertNotNull("owner planMost find", io.getAccessPoint().find(owner, fullOwn));
+
+		/// Identity-only stub still reads for the stranger: list, find, readSeries.
+		BaseRecord[] stub = io.getAccessPoint().list(stranger, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, OlioFieldNames.FIELD_STYLE)).getResults();
+		BaseRecord[] ownStub = io.getAccessPoint().list(owner, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, OlioFieldNames.FIELD_STYLE)).getResults();
+		String stubShape = (ownStub.length == 1 && ownStub[0].get(OlioFieldNames.FIELD_STYLE) != null ? ((BaseRecord) ownStub[0].get(OlioFieldNames.FIELD_STYLE)).toString() : "none");
+		assertEquals("stranger list with the bare style ref; owner's stub = " + stubShape, 1, stub.length);
+		BaseRecord stubStyle = stub[0].get(OlioFieldNames.FIELD_STYLE);
+		if(stubStyle != null) {
+			assertEquals("the stub carries the style identity", styleOid, stubStyle.get(FieldNames.FIELD_OBJECT_ID));
+			assertNull("the stub carries no description", stubStyle.hasField(FieldNames.FIELD_DESCRIPTION) ? stubStyle.get(FieldNames.FIELD_DESCRIPTION) : null);
+		}
+		assertNotNull("stranger find with the bare style ref",
+			io.getAccessPoint().find(stranger, seriesProjection(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, OlioFieldNames.FIELD_STYLE)));
+		assertNotNull("readSeries as the stranger", PbSeriesUtil.readSeries(stranger, seriesOid, orgId));
+	}
+
+	/// Small holder so the stranger list assertion reads as one line and reports what leaked.
+	private static final class QueryResultHolder {
+		static void check(org.cote.accountmanager.io.QueryResult qr, String desc) {
+			assertNotNull("list returns a result object", qr);
+			BaseRecord[] r = qr.getResults();
+			if(r != null) {
+				for(BaseRecord x : r) {
+					BaseRecord st = x.get(OlioFieldNames.FIELD_STYLE);
+					String leaked = (st != null && st.hasField(FieldNames.FIELD_DESCRIPTION) ? st.get(FieldNames.FIELD_DESCRIPTION) : null);
+					assertNotEquals("style description leaked to the stranger", desc, leaked);
+				}
+			}
+			assertTrue("stranger list with style.description is refused (got " + (r == null ? 0 : r.length) + " rows)", r == null || r.length == 0);
+		}
+	}
+
 	@Test
 	public void case06StrangerAndNoRoleWritesRefused() throws Exception {
 		BaseRecord styleRec = ensureSeriesStyle();

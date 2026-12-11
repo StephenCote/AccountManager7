@@ -4713,6 +4713,28 @@ public class PbServiceFacade {
 	}
 
 	/**
+	 * "Describe this location visually" (V3 §14): an LLM-proposed prose description of the location from the setting
+	 * text of this book's scenes set there. <b>Nothing is written</b> ({@code persisted:false}); the editor shows the
+	 * text for review and the user's save is the ordinary {@link #updateLocation}. Same gates as an edit (book update,
+	 * location of the book's world, 409 while locked); 404 for an unknown {@code chatConfigName}; 502 when the LLM
+	 * fails or answers nothing usable.
+	 */
+	public static Map<String, Object> describeLocation(BaseRecord user, String bookObjectId, String locationObjectId,
+			String chatConfigName) {
+		BaseRecord book = requireBook(user, bookObjectId);
+		requireBookUpdate(user, book, "describe a location");
+		PbLocationUtil.DescribeResult r = PbLocationUtil.describeLocation(user, book, locationObjectId, chatConfigName);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
+		out.put("locationObjectId", locationObjectId);
+		out.put("description", r.description);
+		out.put("scenesUsed", Integer.valueOf(r.scenesUsed));
+		out.put("scenesReferencing", Integer.valueOf(r.scenesReferencing));
+		out.put("persisted", Boolean.FALSE);
+		return out;
+	}
+
+	/**
 	 * Delete a location, its variants, this book's LOCATION nodes for them and (in a book world) the POI +
 	 * store the §7.2 link created. 409 while locked or while any scene - of any book sharing the world - still
 	 * references it or a variant; the steps are returned as the delete audit.

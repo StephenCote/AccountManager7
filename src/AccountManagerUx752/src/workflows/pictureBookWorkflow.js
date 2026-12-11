@@ -1407,6 +1407,23 @@ export async function updateLocation(pb2BookObjectId, locationObjectId, body) {
         { method: 'PATCH', body: body || {} }, 'updateLocation failed'));
 }
 
+/**
+ * POST /{book}/location/{location}/describe {chatConfigName?} → {description, scenesUsed, scenesReferencing, persisted:false}.
+ * "Describe this location visually" (V3 §14): an LLM proposal for the editor; nothing is saved — save with updateLocation.
+ * 409 while locked, 404 for an unknown chatConfigName, 502 when the LLM fails.
+ */
+export async function describeLocation(pb2BookObjectId, locationObjectId, chatConfigName) {
+    let body = {};
+    if (chatConfigName) body.chatConfigName = chatConfigName;
+    let r = await wfFetch('/' + pb2BookObjectId + '/location/' + locationObjectId + '/describe',
+        { method: 'POST', body: body }, 'describeLocation failed');
+    return {
+        description: (r && typeof r.description === 'string') ? r.description : '',
+        scenesUsed: Number(r && r.scenesUsed) || 0,
+        scenesReferencing: Number(r && r.scenesReferencing) || 0
+    };
+}
+
 /** DELETE /{book}/location/{location} → {deleted, locationObjectId, steps[]} */
 export async function deleteLocation(pb2BookObjectId, locationObjectId) {
     return wfFetch('/' + pb2BookObjectId + '/location/' + locationObjectId, { method: 'DELETE' }, 'deleteLocation failed');

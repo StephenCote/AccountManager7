@@ -18,7 +18,7 @@ import { btn, BTN, BTN_PRIMARY, BTN_DANGER } from '../components/buttons.js';
 import { chip, metaText } from '../components/pageHeader.js';
 import { registerDirty, unregisterDirty, guardedRoute, guardDirty } from '../components/dirtyGuard.js';
 import { renderChatConfigControl } from '../components/pbChatConfig.js';
-import { summarizeHealth } from '../workflows/pictureBookWorkflow.js';
+import { summarizeHealth, planScene, normalizePlan } from '../workflows/pictureBookWorkflow.js';
 import { editLink, editRoute, readRoute, ensureSelection } from '../workflows/bookWorkspaceNav.js';
 import { pbBookApi } from './pictureBook.js';
 import { imageViewAttrs } from '../components/imageViewLink.js';
@@ -379,6 +379,116 @@ function renderCompositionTab(ctx, sel) {
     return m('div', { 'data-testid': 'pb-composition-tab' }, api.renderComposition(Object.assign({}, ctx, { sceneObjectId: sel.scene.objectId })));
 }
 
+/**
+ * Pure: what the Render tab's Background panel shows, from an illustration plan (POST …/scene/{s}/plan — nothing is
+ * rendered or written). The BASE stage's text is the bound location's description (+ variant) joined with the
+ * scene's composed setting text (PbRenderPlanUtil.resolveLocation); a composition prompt override replaces it
+ * entirely (Flux2Compiler: main = override ?? location.description); no approved location render means the
+ * background is described in text only (LOCATION_TEXT_ONLY).
+ */
+export function backgroundSummary(plan) {
+    let p = normalizePlan(plan);
+    let loc = p.location || {};
+    let intent = p.intent && typeof p.intent === 'object' ? p.intent : {};
+    let textOnly = p.degradations.find(function (d) { return d && d.code === 'LOCATION_TEXT_ONLY'; }) || null;
+    let override = typeof intent.promptOverride === 'string' && intent.promptOverride.trim() ? intent.promptOverride.trim() : null;
+    return {
+        locationId: loc.locationId || null,
+        variantId: loc.variantId || null,
+        hasRender: !!loc.renderArtifactId,
+        text: String(loc.description || '').trim(),
+        override: override,
+        textOnlyReason: textOnly ? (textOnly.message || 'No approved render for the location') : null
+    };
+}
+
+/** The Background panel: what the BASE stage will be sent, before anything expensive runs. Re-plans on mount and when the scene's location binding changes. */
+export const BackgroundPanel = {
+    oninit: function (vnode) { vnode.state.key = null; this.load(vnode); },
+    onupdate: function (vnode) { this.load(vnode); },
+    keyOf: function (attrs) {
+        let sc = attrs.scene || {};
+        return [attrs.ctx.bookObjectId, sc.objectId, sc.locationObjectId || '', sc.locationVariantObjectId || ''].join('|');
+    },
+    load: function (vnode, force) {
+        let key = this.keyOf(vnode.attrs);
+        let st0 = vnode.state;
+        if (!force && st0.key === key) return;
+        st0.key = key;
+        st0.loading = true;
+        st0.error = null;
+        let bookId = vnode.attrs.ctx.bookObjectId;
+        let sceneOid = vnode.attrs.scene.objectId;
+        planScene(bookId, sceneOid, {}).then(function (plan) {
+            if (st0.key !== key) return;
+            st0.summary = backgroundSummary(plan);
+            st0.loading = false;
+            m.redraw();
+        }, function (e) {
+            if (st0.key !== key) return;
+            st0.summary = null;
+            st0.error = (e && e.message) || 'Could not plan the scene';
+            st0.loading = false;
+            m.redraw();
+        });
+    },
+    view: function (vnode) {
+        let ctx = vnode.attrs.ctx;
+        let scene = vnode.attrs.scene;
+        let st0 = vnode.state;
+        let sm = st0.summary;
+        let self = this;
+        let locLink = function (label) {
+            let href = editLink('pb', ctx.bookObjectId, { type: 'location', id: scene.locationObjectId });
+            return m('a', { href: '#!' + href, 'data-testid': 'pb-render-bg-edit-location', class: 'underline text-teal-700 dark:text-teal-300',
+                onclick: function (e) { e.preventDefault(); guardedRoute(href); } }, label);
+        };
+        let body;
+        if (st0.loading && !sm) {
+            body = m('div', { class: 'text-xs text-gray-500' }, 'Planning the background…');
+        } else if (st0.error) {
+            body = m('div', { 'data-testid': 'pb-render-bg-error', class: 'text-xs text-red-600' }, st0.error);
+        } else if (sm) {
+            body = [
+                m('div', { class: 'text-xs mb-1' }, sm.locationId
+                    ? [m('span', { class: 'text-gray-500' }, 'Location: '), m('span', { 'data-testid': 'pb-render-bg-location' },
+                        (scene.locationName || 'bound location') + (scene.locationVariantName ? ' / ' + scene.locationVariantName : '')),
+                        ' · ', locLink('Edit description / render it')]
+                    : m('span', { 'data-testid': 'pb-render-bg-unbound', class: 'text-amber-700 dark:text-amber-300' },
+                        'No location is set for this scene, so the background comes only from the scene’s own setting text. Set a location to give it a reviewed description and a rendered background.')),
+                sm.override
+                    ? m('div', { 'data-testid': 'pb-render-bg-override', class: 'text-xs text-amber-700 dark:text-amber-300 mb-1' },
+                        'This scene has a Prompt override on its Composition board; it replaces the background text below.')
+                    : null,
+                m('pre', { 'data-testid': 'pb-render-bg-text', class: 'text-xs whitespace-pre-wrap bg-gray-50 dark:bg-gray-800 rounded p-2 mb-1 max-h-40 overflow-auto' },
+                    sm.text || '(empty — the scene has no setting text and no location description)'),
+                sm.locationId
+                    ? m('div', { 'data-testid': sm.hasRender ? 'pb-render-bg-has-render' : 'pb-render-bg-text-only', class: 'text-xs ' + (sm.hasRender ? 'text-green-700 dark:text-green-300' : 'text-amber-700 dark:text-amber-300') },
+                        sm.hasRender ? 'The location has an approved render; it is used as the background reference.'
+                            : 'No approved render for the location yet: the background is described in text only. Render and approve the location first for a consistent background.')
+                    : null
+            ];
+        }
+        return m('div', { 'data-testid': 'pb-render-background', class: 'mb-3 border border-gray-200 dark:border-gray-700 rounded p-2' }, [
+            m('div', { class: 'flex items-center justify-between mb-1' }, [
+                m('span', { class: 'text-xs font-semibold text-gray-600 dark:text-gray-300' }, 'Background'),
+                m('button', { 'data-testid': 'pb-render-bg-refresh', class: 'text-[11px] text-gray-500 hover:text-gray-700', disabled: st0.loading,
+                    title: 'Re-plan (no image is rendered)', onclick: function () { self.load(vnode, true); } }, st0.loading ? 'Planning…' : 'Refresh')
+            ]),
+            body,
+            m('div', { class: 'mt-2' }, linkLocationButton(ctx, scene))
+        ]);
+    }
+};
+
+function linkLocationButton(ctx, scene) {
+    return m('button', {
+        type: 'button', 'data-testid': 'pb-render-bg-set-location',
+        class: 'text-xs px-2 py-0.5 rounded-full border border-dashed border-teal-300 text-teal-700 dark:border-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/30',
+        onclick: function () { openLocation(ctx, scene); }
+    }, scene.locationObjectId ? 'Change location' : 'Set location');
+}
+
 function renderRenderTab(ctx, sel) {
     let scene = sel.scene;
     let gate = pbBookApi.renderGate();
@@ -388,6 +498,7 @@ function renderRenderTab(ctx, sel) {
     return m('div', { class: 'max-w-3xl', 'data-testid': 'pb-render-tab' }, [
         imgUrl ? m('img', Object.assign({ src: imgUrl, class: 'w-full rounded mb-3 cursor-pointer', style: 'max-height:45vh;object-fit:contain;', 'data-testid': 'pb-render-tab-image' }, imageViewAttrs(imgUrl, scene.title || ('Scene ' + (sel.index + 1)))))
             : m('div', { class: 'w-full rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center mb-3', style: 'height:180px' }, m('span', { class: 'material-symbols-outlined text-gray-400 text-4xl' }, 'image')),
+        scene && scene.objectId ? m(BackgroundPanel, { ctx: ctx, scene: scene }) : null,
         m('div', { class: 'flex flex-wrap items-center gap-2 mb-2' }, [
             m('button', {
                 'data-testid': 'pb2-scene-render', class: BTN_PRIMARY, disabled: !gate.enabled,

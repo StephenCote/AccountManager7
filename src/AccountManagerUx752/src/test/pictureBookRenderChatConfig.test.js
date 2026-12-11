@@ -269,10 +269,13 @@ describe('reader: the picked / carried / default chat config reaches every rende
         await flushPromises();
         let cfg = openSpy.mock.calls[0][0];
         await cfg.actions.view()[1].onclick();
+        // calls[0] is the Render tab Background panel's mount-time plan (V3 §14); calls[1] the dialog's plan.
         expect(calls[0].method + ' ' + calls[0].url).toBe('POST /rest/olio/picture-book/B1/scene/s1/plan');
         expect(calls[0].body).toEqual({});
-        expect(calls[1].method + ' ' + calls[1].url).toBe('POST /rest/olio/picture-book/B1/scene/s1/render-plan');
-        expect(calls[1].body).toEqual({ chatConfigName: CFG.name });
+        expect(calls[1].method + ' ' + calls[1].url).toBe('POST /rest/olio/picture-book/B1/scene/s1/plan');
+        expect(calls[1].body).toEqual({});
+        expect(calls[2].method + ' ' + calls[2].url).toBe('POST /rest/olio/picture-book/B1/scene/s1/render-plan');
+        expect(calls[2].body).toEqual({ chatConfigName: CFG.name });
         expect(page.toast).toHaveBeenCalledWith('success', 'Scene rendered (artifact art-9)');
     });
 

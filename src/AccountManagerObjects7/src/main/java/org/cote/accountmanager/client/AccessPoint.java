@@ -664,6 +664,13 @@ public class AccessPoint {
 			return getFailedResponse(query, "Query not authorized");
 		}
 		qr = search(contextUser, query);
+		/// list authorizes the query shape, not each record. Content projected through a followReference:false
+		/// field (e.g. style.description on olio.pb.series) is the linked record's content and needs its READ.
+		PolicyResponseType pref = context.getPolicyUtil().authorizeProjectedReferences(contextUser, query, qr);
+		if(pref != null && pref.getType() != PolicyResponseEnumType.PERMIT) {
+			AuditUtil.closeAudit(audit, pref, "Projected reference not authorized: " + query.key());
+			return getFailedResponse(query, "Query not authorized");
+		}
 		AuditUtil.closeAudit(audit, prr, null);
 		return qr;
 	}

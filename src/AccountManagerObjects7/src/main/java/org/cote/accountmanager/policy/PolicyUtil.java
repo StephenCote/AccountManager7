@@ -1,6 +1,7 @@
 package org.cote.accountmanager.policy;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -60,6 +61,7 @@ import org.cote.accountmanager.schema.type.FactEnumType;
 import org.cote.accountmanager.schema.type.GroupEnumType;
 import org.cote.accountmanager.schema.type.PolicyResponseEnumType;
 import org.cote.accountmanager.schema.type.SystemPermissionEnumType;
+import org.cote.accountmanager.security.AuthorizationUtil;
 import org.cote.accountmanager.util.BinaryUtil;
 import org.cote.accountmanager.util.ErrorUtil;
 import org.cote.accountmanager.util.FieldUtil;
@@ -631,6 +633,107 @@ public class PolicyUtil {
 		return ref;
 	}
 	
+	/**
+	 * True when the record(s) linked through foreign field {@code f} carry any non-empty field outside the linked
+	 * model's identity and common ({@code query}) fields. A plain followReference:false reference is materialized
+	 * with exactly that common shape (name, ownerId, groupId, groupPath, organization - measured 2026-12-11 on
+	 * olio.pb.series.style), and that shape is the reference itself. Anything beyond it - a requested
+	 * {@code style.description}, or a nested model's wider fields - is the linked record's content.
+	 */
+	public static boolean carriesReferencedContent(BaseRecord object, FieldType f, FieldSchema fs) {
+		if(!fs.isForeign()) {
+			return false;
+		}
+		List<BaseRecord> linked = new ArrayList<>();
+		if(fs.getFieldType() == FieldEnumType.LIST) {
+			List<BaseRecord> lst = object.get(f.getName());
+			if(lst != null) {
+				linked.addAll(lst);
+			}
+		}
+		else if(fs.getFieldType() == FieldEnumType.MODEL) {
+			BaseRecord lo = object.get(f.getName());
+			if(lo != null) {
+				linked.add(lo);
+			}
+		}
+		for(BaseRecord lo : linked) {
+			if(lo == null || lo.getSchema() == null) {
+				continue;
+			}
+			ModelSchema lms = RecordFactory.getSchema(lo.getSchema());
+			if(lms == null) {
+				continue;
+			}
+			Set<String> common = new HashSet<>(Arrays.asList(RecordUtil.getCommonFields(lo.getSchema())));
+			for(FieldType lf : lo.getFields()) {
+				FieldSchema lfs = lms.getFieldSchema(lf.getName());
+				/// Virtual fields (organizationPath) are computed from fields already on the record, so any content
+				/// behind them is caught on the source field.
+				if(lfs != null && !lfs.isIdentity() && !lfs.isVirtual() && !common.contains(lf.getName()) && !lf.isNullOrEmpty(lo.getSchema())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * List-path counterpart of the {@link #getSchemaRules} followReference:false rule. {@code AccessPoint.list}
+	 * authorizes the query shape only, so a projection such as {@code style.description} through a
+	 * followReference:false field would return the linked record's content to anyone who can read the parent.
+	 * For every result, every followReference:false foreign field whose linked record carries non-identity
+	 * content is checked with {@code canRead} on that linked record (canDo copies it, so results are not mutated).
+	 *
+	 * @return the first non-PERMIT response, or {@code null} when nothing content-bearing was projected or every
+	 *         projected linked record was readable
+	 */
+	public PolicyResponseType authorizeProjectedReferences(BaseRecord contextUser, Query query, QueryResult qr) {
+		if(qr == null || qr.getResults() == null || qr.getResults().length == 0) {
+			return null;
+		}
+		AuthorizationUtil authUtil = IOSystem.getActiveContext().getAuthorizationUtil();
+		for(BaseRecord rec : qr.getResults()) {
+			if(rec == null) {
+				continue;
+			}
+			String model = rec.getSchema() != null ? rec.getSchema() : query.getType();
+			ModelSchema ms = RecordFactory.getSchema(model);
+			if(ms == null) {
+				continue;
+			}
+			for(FieldType f : rec.getFields()) {
+				FieldSchema fs = ms.getFieldSchema(f.getName());
+				if(fs == null || !fs.isForeign() || fs.isFollowReference() || !carriesReferencedContent(rec, f, fs)) {
+					continue;
+				}
+				List<BaseRecord> linked = new ArrayList<>();
+				if(fs.getFieldType() == FieldEnumType.LIST) {
+					List<BaseRecord> lst = rec.get(f.getName());
+					linked.addAll(lst);
+				}
+				else {
+					linked.add(rec.get(f.getName()));
+				}
+				for(BaseRecord lo : linked) {
+					if(lo == null) {
+						continue;
+					}
+					PolicyResponseType prr = authUtil.canRead(contextUser, contextUser, lo);
+					if(prr == null || prr.getType() != PolicyResponseEnumType.PERMIT) {
+						if(prr == null) {
+							prr = new PolicyResponseType();
+							prr.setType(PolicyResponseEnumType.DENY);
+						}
+						logger.warn("Projected " + model + "." + f.getName() + " (" + lo.getSchema() + ") is not readable by " + contextUser.get(FieldNames.FIELD_NAME));
+						return prr;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
 	public List<BaseRecord> getSchemaRules(BaseRecord actor, SystemPermissionEnumType spet, BaseRecord object){
 		List<BaseRecord> rules = new ArrayList<>();
 		if(object == null) {
@@ -645,8 +748,16 @@ public class PolicyUtil {
 			List<BaseRecord> patterns = new ArrayList<>(); 
 			FieldSchema fs = schema.getFieldSchema(f.getName());
 			List<String> roles = getSchemaRoles(fs.getAccess(), spet);
+			/// A followReference:false field is not followed for authorization - its linked record is treated as
+			/// a pointer - but only while it IS just a pointer. If the linked record carries anything beyond its
+			/// identity + common fields (because a request projection materialized nested fields through it), the
+			/// parent's read discloses the linked record's content, so the linked record's own READ policy applies.
+			/// Evaluated before getForeignPatterns populates the linked record with policy fields. READ only: this is
+			/// about what a read discloses; CREATE/UPDATE linking semantics for followReference:false are unchanged.
+			boolean followed = fs.isForeign() && (fs.isFollowReference()
+				|| (spet == SystemPermissionEnumType.READ && carriesReferencedContent(object, f, fs)));
 			if(
-				((fs.isForeign() && fs.isFollowReference()) || roles.size() > 0)
+				(followed || roles.size() > 0)
 				&&
 				!f.isNullOrEmpty(object.getSchema())
 			){
