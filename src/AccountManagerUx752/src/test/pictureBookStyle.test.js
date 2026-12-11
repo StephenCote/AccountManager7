@@ -17,9 +17,9 @@ import { normalizeStyle, STYLE_TASKS } from '../workflows/pictureBookWorkflow.js
 import {
     TEXT_FIELDS, SD_CREATE_EXCLUDE, SD_PATCH_EXCLUDE,
     hopName, styleFieldValue, inheritedFrom, taskModelInheritedFrom, taskModelValue, draftValue, draftTaskModel,
-    buildStylePut, sdConfigMode, sdPatchBody, sdCreateBody, taskAvailability, taskModelOptions,
+    buildStylePut, sdConfigMode, sdPatchBody, sdCreateBody, taskAvailability, taskModelOptions, skipReasonText,
     loadStyle, saveStyle, toggleLock, saveSdConfig, createSdConfig, createSdOverride, useBookSdConfig, unlinkSdConfig,
-    renderStyleHeader, renderStyleBody, __styleStateForTest, __setStyleStateForTest
+    renderStyleHeader, renderStyleBody, __styleStateForTest, __setStyleStateForTest, initStyleEditor
 } from '../features/pictureBookStyle.js';
 
 function jsonResponse(status, body) {
@@ -601,8 +601,9 @@ describe('style-owned sd.config flows (generic model routes)', () => {
 //
 // Why: the per-task model fields were free text with a datalist hint; they are now dropdowns of the installed models
 // the server reports for the task (GET /olio/illustration/models?task=…, models[].supportedForTask), with '(inherit)'
-// first (clears → PUT null), a saved value that is not offered kept as '(not installed)' / '(not for this task)', and
-// the text input back when the list cannot be read. The PUT body is the same sparse taskModels map as before.
+// first (clears → PUT null), every installed model listed — usable ones first, then the ones the resolver skips for the
+// task, still selectable but labelled with the server's reason (never silently hidden) — a saved value that is not
+// installed kept as '(not installed)', and the text input back when the list cannot be read. The PUT body is the same sparse taskModels map as before.
 
 const SDXL = 'juggernautXL_v9.safetensors';
 const FLUX2_M = 'flux2-dev-fp8.safetensors';
@@ -618,6 +619,7 @@ function invFor(task) {
             { listedName: FLUX1, family: null, enabled: false, supportedForTask: false, reason: 'FAMILY_UNKNOWN' }
         ] };
 }
+function textOf(v) { if (v == null || v === false) return ''; if (typeof v === 'string' || typeof v === 'number') return String(v); if (Array.isArray(v)) return v.map(textOf).join(''); if (v.tag === '#') return String(v.children); return v.text != null ? String(v.text) : textOf(v.children); }
 function optLabel(o) { return o.text != null ? String(o.text) : (o.children || []).map(c => c && c.children).join(''); }
 function optionsOf(sel) { return (sel.children || []).filter(Boolean).map(o => ({ value: o.attrs.value, label: optLabel(o), selected: !!o.attrs.selected })); }
 
@@ -639,13 +641,18 @@ async function loadWith(styleDto, invReply) {
 }
 
 describe('task model dropdowns', () => {
-    it('taskModelOptions: (inherit) first, supported models only, missing current kept and labelled; null without a usable list', () => {
+    it('taskModelOptions: (inherit) first, usable models, then every skipped model labelled with its reason; missing current kept; null without a usable list', () => {
         let info = { loading: false, error: null, data: invFor('inpaint') };
-        expect(taskModelOptions(info, '')).toEqual([{ value: '', label: '(inherit)' }, { value: SDXL, label: SDXL }]);
-        expect(taskModelOptions(info, SDXL).map(o => o.value)).toEqual(['', SDXL]);
+        expect(taskModelOptions(info, '')).toEqual([
+            { value: '', label: '(inherit)' }, { value: SDXL, label: SDXL },
+            { value: FLUX2_M, label: FLUX2_M + ' — skipped: family cannot do this task', skipped: true, reason: 'FAMILY_UNSUPPORTED_FOR_TASK' },
+            { value: FLUX1, label: FLUX1 + ' — skipped: no known model family (capabilities.json)', skipped: true, reason: 'FAMILY_UNKNOWN' }]);
+        // a skipped model that is the current value is the listed option itself, not a duplicate
+        expect(taskModelOptions(info, FLUX2_M).map(o => o.value)).toEqual(['', SDXL, FLUX2_M, FLUX1]);
         expect(taskModelOptions(info, 'gone.safetensors')[1]).toEqual({ value: 'gone.safetensors', label: '(not installed) gone.safetensors', missing: true });
-        expect(taskModelOptions(info, FLUX2_M)[1]).toEqual({ value: FLUX2_M, label: '(not for this task) ' + FLUX2_M, missing: true });
-        expect(taskModelOptions({ loading: false, data: invFor('sceneDirect') }, null).map(o => o.value)).toEqual(['', SDXL, FLUX2_M]);
+        expect(taskModelOptions({ loading: false, data: invFor('sceneDirect') }, null).map(o => o.value)).toEqual(['', SDXL, FLUX2_M, FLUX1]);
+        expect(skipReasonText('FAMILY_DISABLED')).toBe('model family disabled');
+        expect(skipReasonText('WHATEVER')).toBe('not usable for this task (WHATEVER)');
         // entries without the flag (plain strings) are offered
         expect(taskModelOptions({ data: { inventory: { error: null }, models: ['a.safetensors'] } }, '').map(o => o.value)).toEqual(['', 'a.safetensors']);
         expect(taskModelOptions({ loading: true }, 'x')).toBeNull();
@@ -655,7 +662,7 @@ describe('task model dropdowns', () => {
         expect(taskModelOptions(undefined, 'x')).toBeNull();
     });
 
-    it('after loadStyle every task row is a <select> of that task\'s installed models; inpaint drops the flux2 model', async () => {
+    it('after loadStyle every task row is a <select> of every installed model; inpaint lists the flux2 model as skipped', async () => {
         await loadWith(FRESH, t => jsonResponse(200, invFor(t)));
         let body = renderStyleBody();
         STYLE_TASKS.forEach(t => {
@@ -665,9 +672,21 @@ describe('task model dropdowns', () => {
             expect(findByTestId(body, 'pb2-style-taskModel-fallback-' + t), t).toBeNull();
         });
         expect(optionsOf(findByTestId(body, 'pb2-style-taskModel-sceneDirect'))).toEqual([
-            { value: '', label: '(inherit)', selected: true }, { value: SDXL, label: SDXL, selected: false }, { value: FLUX2_M, label: FLUX2_M, selected: false }]);
-        expect(optionsOf(findByTestId(body, 'pb2-style-taskModel-inpaint')).map(o => o.value)).toEqual(['', SDXL]);
-        expect(JSON.stringify(body)).not.toContain(FLUX1 + '"');
+            { value: '', label: '(inherit)', selected: true }, { value: SDXL, label: SDXL, selected: false }, { value: FLUX2_M, label: FLUX2_M, selected: false },
+            { value: FLUX1, label: FLUX1 + ' — skipped: no known model family (capabilities.json)', selected: false }]);
+        let inpaint = findByTestId(body, 'pb2-style-taskModel-inpaint');
+        expect(optionsOf(inpaint).map(o => o.value)).toEqual(['', SDXL, FLUX2_M, FLUX1]);
+        expect(inpaint.children.filter(Boolean).map(o => o.attrs['data-skipped'])).toEqual([null, null, '1', '1']);
+        expect(findByTestId(body, 'pb2-style-taskModel-skipped-inpaint')).toBeNull();
+    });
+
+    it('choosing a skipped model is allowed and the row warns the resolver will skip it', async () => {
+        await loadWith(FRESH, t => jsonResponse(200, invFor(t)));
+        findByTestId(renderStyleBody(), 'pb2-style-taskModel-location').attrs.onchange({ target: { value: FLUX1 } });
+        let body = renderStyleBody();
+        expect(findByTestId(body, 'pb2-style-taskModel-location').attrs.value).toBe(FLUX1);
+        expect(textOf(findByTestId(body, 'pb2-style-taskModel-skipped-location'))).toBe('The resolver will skip this model (no known model family (capabilities.json)) and render with the next fallback.');
+        expect(findByTestId(body, 'pb2-style-taskModel-skipped-portrait')).toBeNull();
     });
 
     it('choosing a model and (inherit) writes the same sparse PUT as the text input did (model name / null)', async () => {
@@ -737,5 +756,57 @@ describe('task model dropdowns', () => {
             expect(sel.tag, t).toBe('select');
             expect(sel.attrs.disabled, t).toBe(true);
         });
+    });
+});
+
+describe('entering the Style section loads once', () => {
+    // Why: pbWorkspace.onEnter (loadStyleStatus) and styleSection.init both call initStyleEditor for the same book;
+    // the second call must share the first load, not re-read the style and re-probe all six task inventories
+    // (the live P2-9 spec saw 12 probes for 6 tasks).
+    it('a same-book initStyleEditor while the load is in flight shares it: one GET /style, one probe per task', async () => {
+        let calls = [];
+        global.fetch = vi.fn(async (u, o) => {
+            let url = String(u).replace(/^.*\/rest\//, '/rest/');
+            calls.push(((o && o.method) || 'GET') + ' ' + url);
+            let mm = url.match(/\/illustration\/models\?task=(\w+)$/);
+            if (mm) return jsonResponse(200, invFor(mm[1]));
+            return jsonResponse(200, FRESH);
+        });
+        vi.spyOn(am7client, 'getFull').mockResolvedValue({ objectId: 'B2', groupId: 1, groupPath: '/x' });
+        __setStyleStateForTest({ bookObjectId: null, style: null, loading: false });
+        let a = initStyleEditor('B2');
+        let b = initStyleEditor('B2');
+        expect(b).toBe(a);
+        await a;
+        await flushPromises(); await flushPromises(); await flushPromises();
+        expect(calls.filter(c => /\/style$/.test(c))).toEqual(['GET /rest/olio/picture-book/B2/style']);
+        expect(calls.filter(c => /illustration\/models/.test(c)).length).toBe(STYLE_TASKS.length);
+        // after the load, a same-book call (opening the section after the rail's status load) reloads the style but
+        // keeps the complete inventory probes it already has
+        let c = initStyleEditor('B2');
+        expect(c).not.toBe(a);
+        await c;
+        await flushPromises();
+        expect(calls.filter(c => /\/style$/.test(c)).length).toBe(2);
+        expect(calls.filter(c => /illustration\/models/.test(c)).length).toBe(STYLE_TASKS.length);
+        // Refresh re-probes every task
+        await loadStyle({ reprobe: true });
+        await flushPromises(); await flushPromises(); await flushPromises();
+        expect(calls.filter(c => /illustration\/models/.test(c)).length).toBe(2 * STYLE_TASKS.length);
+    });
+
+    it('a reload after an unavailable inventory read probes again', async () => {
+        let n = 0;
+        global.fetch = vi.fn(async (u) => {
+            if (/illustration\/models/.test(String(u))) { n++; return jsonResponse(200, INV_DOWN); }
+            return jsonResponse(200, FRESH);
+        });
+        vi.spyOn(am7client, 'getFull').mockResolvedValue({ objectId: 'B1', groupId: 1, groupPath: '/x' });
+        await loadStyle();
+        await flushPromises(); await flushPromises();
+        expect(n).toBe(1);
+        await loadStyle();
+        await flushPromises(); await flushPromises();
+        expect(n).toBe(2);
     });
 });

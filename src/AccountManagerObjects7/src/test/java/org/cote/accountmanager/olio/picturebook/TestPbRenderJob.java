@@ -1453,6 +1453,66 @@ public class TestPbRenderJob extends BaseTest {
 		}
 	}
 
+	/**
+	 * 2026-12-11 (Stephen): rejecting a location's only landscape render and pressing Render answered "Nothing to render:
+	 * every node of this scene is current (1 reused, 0 pinned)" - case13's complaint for LOCATION nodes, plus the wrong
+	 * noun. A current LOCATION node whose selected {@code landscape} image is REJECTED is now executed again and counted
+	 * as {@code rejected}; while a candidate survives it is reused; a lone LOCATION terminal is labelled "this location".
+	 */
+	@Test(timeout = LOCAL_TIMEOUT_MS)
+	public void case14_aCurrentLocationWhoseOnlyRenderIsRejectedIsRenderedAgain() throws Exception {
+		BaseRecord u = user();
+		BaseRecord bk = book(u);
+		BaseRecord wf = workflow(u, bk);
+		long orgId = orgOf(u);
+		String agp = PbBookUtil.artifactGroupPath(SLUG);
+		BaseRecord loc = plainNode(u, wf, "rej-c14", PbNodeTypeEnumType.LOCATION, 0);
+		List<Long> terminals = Arrays.asList(idOf(loc));
+		try {
+			assertTrue("inputHash", PbGraphUtil.persistInputHash(u, loc, PbGraphUtil.computeInputHash(u, loc, bk)));
+			assertTrue("status", PbGraphUtil.persistStatus(u, loc, PbNodeStatusEnumType.DONE_UNVERIFIED));
+			BaseRecord a1 = PbArtifactUtil.persistArtifact(u, loc, PbPipelineUtil.ROLE_LANDSCAPE, PbArtifactTypeEnumType.TEXT, agp, null, "c14 landscape 1", null, null);
+			assertNotNull(a1);
+
+			PbStaleUtil.clear();
+			PbRenderJobUtil.Plan plan = PbRenderJobUtil.plan(u, bk, wf, terminals);
+			logger.info("rejected case14 before: execute=" + plan.handles() + " reused=" + plan.reused + " rejected=" + plan.rejected + " scope=" + plan.scopeLabel);
+			assertTrue("a current location with a GENERATED selection is reused", plan.execute.isEmpty());
+			assertEquals(1, plan.reused);
+			assertEquals("this location", plan.scopeLabel);
+
+			/// reject the only render: it stays selected (no survivor) and the location is rendered again
+			PbArtifactUtil.reject(u, PbArtifactUtil.readArtifact(u, a1.get(FieldNames.FIELD_OBJECT_ID), orgId));
+			BaseRecord sel = PbArtifactUtil.findSelected(u, loc, PbPipelineUtil.ROLE_LANDSCAPE);
+			assertEquals("precondition: the REJECTED render is the selection", PbReviewStatusEnumType.REJECTED, PbArtifactUtil.reviewStatusOf(sel));
+			assertTrue(PbRenderJobUtil.selectedImageRejected(u, loc));
+			PbStaleUtil.clear();
+			plan = PbRenderJobUtil.plan(u, bk, wf, terminals);
+			logger.info("rejected case14 all rejected: execute=" + plan.handles() + " reused=" + plan.reused + " rejected=" + plan.rejected);
+			assertEquals(Arrays.asList(handleOf(loc)), plan.handles());
+			assertEquals(1, plan.rejected);
+			assertEquals(0, plan.reused);
+			assertTrue("a location render needs the SD backend", plan.needsSd);
+
+			/// a second, surviving render puts it back to reused
+			BaseRecord a2 = PbArtifactUtil.persistArtifact(u, loc, PbPipelineUtil.ROLE_LANDSCAPE, PbArtifactTypeEnumType.TEXT, agp, null, "c14 landscape 2", null, null);
+			assertNotNull(a2);
+			assertFalse("the new revision is the selection", PbRenderJobUtil.selectedImageRejected(u, loc));
+			PbStaleUtil.clear();
+			plan = PbRenderJobUtil.plan(u, bk, wf, terminals);
+			assertTrue("a surviving candidate: reused - " + plan.handles(), plan.execute.isEmpty());
+			assertEquals(0, plan.rejected);
+
+			/// two terminals are "this book"; a lone non-location terminal stays "this scene"
+			BaseRecord scene = plainNode(u, wf, "rej-c14-s", PbNodeTypeEnumType.RENDER_PLAN, 1);
+			assertEquals("this book", PbRenderJobUtil.plan(u, bk, wf, Arrays.asList(idOf(loc), idOf(scene))).scopeLabel);
+			assertEquals("this scene", PbRenderJobUtil.plan(u, bk, wf, Arrays.asList(idOf(scene))).scopeLabel);
+		}
+		finally {
+			PbStaleUtil.clear();
+		}
+	}
+
 	private BaseRecord user() {
 		OrganizationContext org = getTestOrganization(ORG_A);
 		assertNotNull("organization " + ORG_A, org);

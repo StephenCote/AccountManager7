@@ -100,6 +100,8 @@ test.beforeAll(async ({ request }) => {
     }), 200, 'POST olio.pb.scene');
     sceneObjectId = scene.objectId;
     await expectStatus(await api.put(PB + '/' + bookObjectId + '/scene/' + sceneObjectId + '/location', { data: { locationObjectId } }), 200, 'PUT scene location');
+    // A described style: Render is refused ("Set the book style first") without one.
+    await expectStatus(await api.put(PB + '/' + bookObjectId + '/style', { data: { qualityPreset: 'DRAFT', description: 'Ink and watercolour, muted palette' } }), 200, 'PUT style');
     console.log(TAG + ' book=' + bookObjectId + ' location=' + locationObjectId + ' scene=' + sceneObjectId);
 });
 
@@ -159,6 +161,65 @@ test('Render section warns before generating when scenes have no location', asyn
     await expect(warn).toContainText('1 of 2 scenes have no location');
     await page.getByTestId('pb-render-location-warning-link').click();
     await expect(page).toHaveURL(new RegExp('#!/picture-book/' + bookObjectId + '/edit/locations'), { timeout: 30000 });
+});
+
+test('Render page on a never-rendered scene submits a render (cancelled at once)', async ({ page }) => {
+    test.skip(process.env.PB_SD_TESTS !== '1', 'PB_SD_TESTS=1 not set (submits to the renderer)');
+    test.setTimeout(3 * 60 * 1000);
+    await loginAsSharedUser(page);
+    const reqs = [];
+    page.on('request', r => { if (/\/olio\/picture-book\//.test(r.url()) && r.method() !== 'GET') reqs.push(r.method() + ' ' + r.url().replace(/^.*\/picture-book\//, '')); });
+    await page.goto('/#!/picture-book/' + bookObjectId + '/edit/scenes/' + sceneObjectId + '?tab=render', { timeout: 30000 });
+    await expect(page.getByTestId('pb-render-background')).toBeVisible({ timeout: 30000 });
+    const btn = page.getByTestId('pb2-scene-render');
+    await expect(btn).toBeVisible();
+    console.log(TAG + ' render button: text="' + (await btn.innerText()) + '" disabled=' + (await btn.isDisabled()) + ' title="' + (await btn.getAttribute('title')) + '"');
+    await expect(btn, 'Render page must be enabled on a never-rendered scene').toBeEnabled({ timeout: 30000 });
+    const submitted = page.waitForResponse(r => /\/scene\/[^/]+\/render(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 30000 }).catch(() => null);
+    await btn.click();
+    const resp = await submitted;
+    console.log(TAG + ' requests after click: ' + JSON.stringify(reqs));
+    console.log(TAG + ' toasts: ' + JSON.stringify(await page.locator('.toast-text').allTextContents()));
+    expect(resp, 'clicking Render page must POST …/scene/{s}/render').not.toBeNull();
+    const body = await resp.json().catch(() => ({}));
+    console.log(TAG + ' render -> ' + resp.status() + ' ' + JSON.stringify(body).slice(0, 300));
+    expect(resp.status()).toBe(202);
+    if (body.jobId) {
+        const c = await api.post(REST + '/job/' + body.jobId + '/cancel');
+        console.log(TAG + ' cancel -> ' + c.status());
+    }
+});
+
+test('Background panel shows the approved location render the scene render starts from', async ({ page }) => {
+    test.skip(process.env.PB_SD_TESTS !== '1', 'PB_SD_TESTS=1 not set (renders the location)');
+    test.setTimeout(30 * 60 * 1000);
+    const sub = await expectStatus(await api.post(PB + '/' + bookObjectId + '/location/' + locationObjectId + '/render', { data: {} }), 202, 'location render');
+    const t0 = Date.now();
+    let job;
+    for (;;) {
+        job = await expectStatus(await api.get(REST + '/job/' + sub.jobId), 200, 'GET job');
+        if (job.terminal) break;
+        expect(Date.now() - t0, 'location render still running').toBeLessThan(25 * 60 * 1000);
+        await new Promise(res => setTimeout(res, 5000));
+    }
+    console.log(TAG + ' location render ' + job.status + ' after ' + Math.round((Date.now() - t0) / 1000) + ' s');
+    expect(job.status, 'job error: ' + (job.error || '')).toBe('completed');
+    const loc = await expectStatus(await api.get(PB + '/' + bookObjectId + '/location/' + locationObjectId), 200, 'GET location');
+    const art = loc.node.chain[loc.node.chain.length - 1];
+    expect(art && art.dataObjectId, 'artifact with bytes: ' + JSON.stringify(loc.node).slice(0, 400)).toBeTruthy();
+    await expectStatus(await api.put(PB + '/' + bookObjectId + '/artifact/' + art.objectId + '/approve'), 200, 'approve');
+
+    await loginAsSharedUser(page);
+    await page.goto('/#!/picture-book/' + bookObjectId + '/edit/scenes/' + sceneObjectId + '?tab=render', { timeout: 30000 });
+    const panel = page.getByTestId('pb-render-background');
+    await expect(panel.getByTestId('pb-render-bg-has-render')).toBeVisible({ timeout: 60000 });
+    const wrap = panel.getByTestId('pb-render-bg-image-wrap');
+    await expect(wrap).toBeVisible({ timeout: 30000 });
+    await expect(wrap).toHaveAttribute('data-artifact-id', art.objectId);
+    const img = panel.getByTestId('pb-render-bg-image');
+    await expect.poll(async () => img.evaluate(el => el.complete && el.naturalWidth), { timeout: 30000, message: 'the image loads' }).toBeGreaterThan(0);
+    console.log(TAG + ' background image ' + (await img.evaluate(el => el.naturalWidth + 'x' + el.naturalHeight)) + ' src=' + (await img.getAttribute('src')));
+    await expect(wrap.locator('figcaption')).toHaveText('Background reference: ' + LOC.name + ' — the scene render starts from this.');
 });
 
 test('Composition board: the location chip clears and sets the scene location', async ({ page, request }) => {

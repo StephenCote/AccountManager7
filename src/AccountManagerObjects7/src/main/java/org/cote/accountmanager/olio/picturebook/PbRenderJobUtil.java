@@ -459,7 +459,7 @@ public final class PbRenderJobUtil {
 		final Map<Long, List<Long>> producers;
 		int reused = 0;
 		int pinned = 0;
-		/// current scene renders executed again because every candidate image was rejected (counted in execute too)
+		/// current scene / location renders executed again because every candidate image was rejected (counted in execute too)
 		int rejected = 0;
 		boolean needsSd = false;
 		String scopeLabel = "the plan";
@@ -480,10 +480,13 @@ public final class PbRenderJobUtil {
 
 	/**
 	 * True when {@code n} is a scene render (RENDER_PLAN, whose image is its {@code base} chain, or COMPOSITE, whose
-	 * image is its {@code composite} chain) and that chain's selected image is REJECTED. Review moves the selection off
-	 * a rejected image whenever a GENERATED / IN_REVIEW / APPROVED sibling exists, so a REJECTED selection means every
-	 * candidate was rejected and the scene has nothing to show: it is rendered again rather than reused. A node with no
-	 * selected image is not "rejected" (its status already says whether it needs a render). Reads only.
+	 * image is its {@code composite} chain) or a location render (LOCATION, whose image is its {@code landscape} chain)
+	 * and that chain's selected image is REJECTED. Review moves the selection off a rejected image whenever a
+	 * GENERATED / IN_REVIEW / APPROVED sibling exists, so a REJECTED selection means every candidate was rejected and
+	 * the scene or location has nothing to show: it is rendered again rather than reused. LOCATION joined 2026-12-11
+	 * (Stephen: rejecting a location's only render and pressing Render answered "Nothing to render … current" - the
+	 * 2026-11-16 scene complaint again). A PORTRAIT is still not swept in. A node with no selected image is not
+	 * "rejected" (its status already says whether it needs a render). Reads only.
 	 */
 	static boolean selectedImageRejected(BaseRecord user, BaseRecord n) {
 		PbNodeTypeEnumType t = (n.hasField(OlioFieldNames.FIELD_PB_NODE_TYPE) ? n.getEnum(OlioFieldNames.FIELD_PB_NODE_TYPE) : null);
@@ -494,11 +497,24 @@ public final class PbRenderJobUtil {
 		else if(t == PbNodeTypeEnumType.COMPOSITE) {
 			role = PbPipelineUtil.ROLE_COMPOSITE;
 		}
+		else if(t == PbNodeTypeEnumType.LOCATION) {
+			role = PbPipelineUtil.ROLE_LANDSCAPE;
+		}
 		else {
 			return false;
 		}
 		BaseRecord sel = PbArtifactUtil.findSelected(user, n, role);
 		return sel != null && PbArtifactUtil.reviewStatusOf(sel) == PbReviewStatusEnumType.REJECTED;
+	}
+
+	/** "this location" for a lone LOCATION terminal (POST …/location/{id}/render), "this scene" for another lone terminal, else "this book". */
+	static String scopeLabel(Map<Long, BaseRecord> byId, Collection<Long> terminals) {
+		if(terminals.size() != 1) {
+			return "this book";
+		}
+		BaseRecord n = byId.get(terminals.iterator().next());
+		PbNodeTypeEnumType t = (n != null && n.hasField(OlioFieldNames.FIELD_PB_NODE_TYPE) ? n.getEnum(OlioFieldNames.FIELD_PB_NODE_TYPE) : null);
+		return (t == PbNodeTypeEnumType.LOCATION ? "this location" : "this scene");
 	}
 
 	/**
@@ -516,7 +532,7 @@ public final class PbRenderJobUtil {
 		Map<Long, List<Long>> producers = PbGraphUtil.producersOf(bindings);
 		Set<Long> candidates = PbGraphUtil.upstreamOf(bindings, terminals);
 		Plan plan = new Plan(byId, producers);
-		plan.scopeLabel = (terminals.size() == 1 ? "this scene" : "this book");
+		plan.scopeLabel = scopeLabel(byId, terminals);
 
 		PbStaleUtil.Scan scan = PbStaleUtil.scan(user, book, workflow, true);
 		Set<Long> executeIds = new LinkedHashSet<>();

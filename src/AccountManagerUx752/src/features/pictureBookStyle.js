@@ -40,6 +40,7 @@ let draft = {};            // sparse PUT body under construction: key → value 
 let saving = false;
 let lockBusy = false;
 let loadSeq = 0;
+let loadPromise = null;    // the in-flight initStyleEditor load, shared by a same-book call that arrives meanwhile
 let taskInfo = {};         // task → {loading, data, error}
 let book = null;           // olio.pb.book /full (name, groupId, groupPath, sdConfig FK)
 let sd = { mode: 'none', oid: null, name: null, fromName: null, inst: null, loading: false, error: null, busy: false };
@@ -302,30 +303,47 @@ export function taskAvailability(info) {
 
 /**
  * Dropdown options for a task row, from the same GET /olio/illustration/models?task=… answer: '(inherit)' (value '',
- * which the PUT sends as null) first, then the installed models the server marks usable for this task
- * (supportedForTask — ModelResolver.supportsTask on the model's renderer family; an entry without the flag is kept).
- * A current value that is not among them is kept as its own option, labelled '(not installed)' or, when it is
- * installed but the server says it cannot serve the task, '(not for this task)'. Null while loading or when there is
- * no usable list (probe failed, inventory.error, no models[]) — the row then falls back to the text input.
+ * which the PUT sends as null) first, then EVERY installed model. The ones the server marks usable for this task
+ * (supportedForTask — ModelResolver.supportsTask on the model's renderer family; an entry without the flag counts as
+ * usable) come first; the rest follow, still selectable, labelled with why the resolver will skip them
+ * (skipReasonText of models[].reason) and flagged skipped:true — the resolver passes over such a choice and uses the
+ * next fallback (MODEL_SUBSTITUTED), so the row says so rather than hiding the model. A current value that is not
+ * installed is kept as its own '(not installed)' option. Null while loading or when there is no usable list (probe
+ * failed, inventory.error, no models[]) — the row then falls back to the text input.
  */
 export function taskModelOptions(info, current) {
     if (!info || info.loading || info.error || !info.data) return null;
     let d = info.data;
     if ((d.inventory && d.inventory.error) || !Array.isArray(d.models)) return null;
-    let names = [];
-    let unsupported = {};
+    let usable = [];
+    let skipped = [];
+    let seen = {};
     d.models.forEach(function (x) {
         let name = typeof x === 'string' ? x : (x && x.listedName) || '';
-        if (!name) return;
-        if (x && typeof x === 'object' && x.supportedForTask === false) { unsupported[name] = true; return; }
-        if (names.indexOf(name) < 0) names.push(name);
+        if (!name || seen[name]) return;
+        seen[name] = true;
+        if (x && typeof x === 'object' && x.supportedForTask === false) skipped.push({ name: name, reason: x.reason || null });
+        else usable.push(name);
     });
     let opts = [{ value: '', label: '(inherit)' }];
-    if (current && names.indexOf(current) < 0) {
-        opts.push({ value: current, label: (unsupported[current] ? '(not for this task) ' : '(not installed) ') + current, missing: true });
+    if (current && !seen[current]) {
+        opts.push({ value: current, label: '(not installed) ' + current, missing: true });
     }
-    names.forEach(function (n) { opts.push({ value: n, label: n }); });
+    usable.forEach(function (n) { opts.push({ value: n, label: n }); });
+    skipped.forEach(function (s) {
+        opts.push({ value: s.name, label: s.name + ' — skipped: ' + skipReasonText(s.reason), skipped: true, reason: s.reason });
+    });
     return opts;
+}
+
+/** Why the resolver skips an installed model for a task, from ModelResolver.Reason (models[].reason). */
+export function skipReasonText(reason) {
+    switch (String(reason || '').toUpperCase()) {
+        case 'FAMILY_UNKNOWN': return 'no known model family (capabilities.json)';
+        case 'FAMILY_DISABLED': return 'model family disabled';
+        case 'FAMILY_UNSUPPORTED_FOR_TASK': return 'family cannot do this task';
+        default: return 'not usable for this task' + (reason ? ' (' + reason + ')' : '');
+    }
 }
 
 // ── Style presets ──────────────────────────────────────────────────────
@@ -429,8 +447,15 @@ export function missingDescription(st, d) {
 
 // ── Data ───────────────────────────────────────────────────────────────
 
-export async function loadStyle() {
+/**
+ * (Re)read the book style. The installed-model probes (GET /olio/illustration/models?task=…, one per task) do not
+ * depend on the book, so a reload keeps a complete, error-free set already read for this book — entering the
+ * workspace loads the style for the rail status and opening the Style section reloads it, which re-probed all six
+ * tasks a second time. opts.reprobe (the Refresh button) always re-reads them.
+ */
+export async function loadStyle(opts) {
     if (!bookObjectId) return;
+    let reprobe = !!(opts && opts.reprobe) || !taskInfoComplete();
     let seq = ++loadSeq;
     loading = true;
     error = null;
@@ -450,7 +475,7 @@ export async function loadStyle() {
     m.redraw();
     if (style) {
         loadBook(seq);
-        loadTaskInfo(seq);
+        if (reprobe) loadTaskInfo(seq);
         if (mode === 'series') loadSeries();
     }
 }
@@ -537,6 +562,14 @@ async function loadBook(seq) {
 
 // One probe first: when the inventory cannot be read the server says so once and the five other
 // tasks would only re-probe the SD server, so they get the same answer without a request.
+/** Every task has an answered, error-free probe (an inventory error counts as an answer worth re-asking). */
+function taskInfoComplete() {
+    return STYLE_TASKS.every(function (t) {
+        let i = taskInfo[t];
+        return !!(i && !i.loading && !i.error && i.data && !(i.data.inventory && i.data.inventory.error));
+    });
+}
+
 async function loadTaskInfo(seq) {
     taskInfo = {};
     STYLE_TASKS.forEach(function (t) { taskInfo[t] = { loading: true, data: null, error: null }; });
@@ -1014,11 +1047,16 @@ function taskModelInput(task, v, info) {
     let disabled = fieldsDisabled();
     let opts = taskModelOptions(info, cur);
     if (opts) {
-        return m('select', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, disabled: disabled, value: cur,
-            onchange: function (e) { touchTaskModel(task, e.target.value); } },
-            opts.map(function (o) {
-                return m('option', { value: o.value, selected: o.value === cur, 'data-missing': o.missing ? '1' : null }, o.label);
-            }));
+        let chosen = opts.find(function (o) { return o.value === cur; });
+        return [
+            m('select', { 'data-testid': 'pb2-style-taskModel-' + task, class: INPUT, disabled: disabled, value: cur,
+                onchange: function (e) { touchTaskModel(task, e.target.value); } },
+                opts.map(function (o) {
+                    return m('option', { value: o.value, selected: o.value === cur, 'data-missing': o.missing ? '1' : null, 'data-skipped': o.skipped ? '1' : null }, o.label);
+                })),
+            chosen && chosen.skipped ? m('div', { 'data-testid': 'pb2-style-taskModel-skipped-' + task, class: 'text-[11px] text-amber-700 dark:text-amber-400' },
+                'The resolver will skip this model (' + skipReasonText(chosen.reason) + ') and render with the next fallback.') : null
+        ];
     }
     let failed = !!(info && !info.loading);
     return [
@@ -1155,7 +1193,7 @@ export function renderStyleHeader(opts) {
             own ? metaText(own.name, { 'data-testid': 'pb2-style-own-name' }) : null,
             locked ? chip('Locked' + (style.lockedBy ? ' by ' + hopName(style, style.lockedBy) : ''), 'amber', { 'data-testid': 'pb2-style-locked' }) : null
         ],
-        refresh: { testid: 'pb2-style-refresh', disabled: loading, onclick: function () { loadStyle(); } },
+        refresh: { testid: 'pb2-style-refresh', disabled: loading, onclick: function () { loadStyle({ reprobe: true }); } },
         actions: [m('button', {
             'data-testid': 'pb2-style-lock',
             class: BTN,
@@ -1318,8 +1356,12 @@ export function renderStyleBody() {
 /**
  * Point the editor at a book (olio.pb.book objectId) and (re)load it: the route's oninit, and the wizard's
  * step 4, which inlines renderStyleHeader({embedded}) / renderStyleBody the way step 3 inlines the characters.
+ * Entering the workspace Style section calls this twice for one book (pbWorkspace.onEnter → loadStyleStatus, then
+ * styleSection.init): a call for the same book while its load is still in flight shares that load instead of
+ * starting a second one, which would re-probe GET /olio/illustration/models for every task.
  */
 export function initStyleEditor(id) {
+    if (id && id === bookObjectId && loading && loadPromise) return loadPromise;
     if (id && id !== bookObjectId) {
         bookObjectId = id;
         style = null;
@@ -1330,7 +1372,11 @@ export function initStyleEditor(id) {
         sd = { mode: 'none', oid: null, name: null, fromName: null, inst: null, loading: false, error: null, busy: false };
         resetSeriesState();
     }
-    if (bookObjectId) return loadStyle();
+    if (!bookObjectId) return undefined;
+    let p = loadStyle();
+    loadPromise = p;
+    Promise.resolve(p).then(function () { if (loadPromise === p) loadPromise = null; }, function () { if (loadPromise === p) loadPromise = null; });
+    return p;
 }
 
 function resetSeriesState() {
@@ -1417,6 +1463,7 @@ export function __setStyleStateForTest(s) {
     if ('bookObjectId' in s) bookObjectId = s.bookObjectId;
     if ('style' in s) style = s.style;
     if ('loading' in s) loading = s.loading;
+    if ('loading' in s) loadPromise = null;
     if ('error' in s) error = s.error;
     if ('draft' in s) draft = s.draft || {};
     if ('saving' in s) saving = s.saving;

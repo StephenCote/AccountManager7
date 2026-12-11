@@ -684,11 +684,16 @@ export async function startRender(loc, variant) {
     if (submit) watchRun(key, submit, 'Render ' + (variant ? loc.name + ' / ' + (variant.name || variantDeltaText(variant)) : loc.name), activityKeyFor(loc, variant));
 }
 
-async function watchRun(key, submit, label, activityKey) {
+/**
+ * Watch one render job to its end. Resolves {failed} (true for a failed / cancelled job, a poll error or a missing
+ * jobId; null when the watch was aborted). opts.quiet suppresses the per-run toast — Render all toasts one summary.
+ */
+async function watchRun(key, submit, label, activityKey, opts) {
+    let quiet = !!(opts && opts.quiet);
     stopWatching(key);
     if (!submit.jobId) {
         page.toast('error', 'Render was accepted but no job id was returned');
-        return;
+        return { failed: true };
     }
     let ctl = new AbortController();
     runAborts[key] = ctl;
@@ -697,6 +702,7 @@ async function watchRun(key, submit, label, activityKey) {
     runs[key] = run;
     publishRun(key);
     m.redraw();
+    let out = { failed: false };
     try {
         let job = await pollJob(submit.jobId, {
             signal: ctl.signal,
@@ -705,20 +711,234 @@ async function watchRun(key, submit, label, activityKey) {
         });
         run.job = job;
         if (runs[key] === run) publishRun(key);
+        let r = job && job.result;
+        out.failed = !!(job && (job.error || job.cancelled)) || !!(r && (r.failedNodeCount || String(r.runStatus || '').toUpperCase() === 'FAILED'));
         if (bookId === bookObjectId) {
-            let r = job && job.result;
-            let failed = !!(job && (job.error || job.cancelled)) || !!(r && (r.failedNodeCount || String(r.runStatus || '').toUpperCase() === 'FAILED'));
-            page.toast(failed ? 'warn' : 'success', runSummaryText(job));
+            if (!quiet) page.toast(out.failed ? 'warn' : 'success', runSummaryText(job));
             await refetch();
         }
     } catch (e) {
-        if (e && e.name === 'AbortError') return;
+        if (e && e.name === 'AbortError') return { failed: null };
         run.error = (e && e.message) || String(e);
         if (runs[key] === run) publishRun(key);
         page.toast('error', run.error);
+        out.failed = true;
     }
     if (runAborts[key] === ctl) delete runAborts[key];
     m.redraw();
+    return out;
+}
+
+// ── Bulk actions: Accept all proposals / Approve all renders / Render all ─
+//
+// Client-side loops over the per-item routes (accept, approve, render): no bulk route exists and none is needed —
+// every item is authorized by the server on its own, and one item's refusal does not stop the rest. Strictly one
+// item at a time: accepts repoint scenes (a later proposal may match the location an earlier one created), and
+// renders share the per-principal job cap (429) and one GPU, so each render is watched to its end before the next
+// is submitted. One bulk action at a time; Stop ends the loop after the item in flight (that job carries on).
+
+let bulk = null;            // {kind, label, done, total, failed, stopping} while a bulk action runs
+
+function subjectsOf(list) {
+    let out = [];
+    (list || []).forEach(function (l) {
+        out.push({ loc: l, variant: null });
+        (l.variants || []).forEach(function (v) { out.push({ loc: l, variant: v }); });
+    });
+    return out;
+}
+function subjectNode(s) { return s.variant ? s.variant.node : s.loc.node; }
+function subjectApproved(s) {
+    let subj = s.variant || s.loc;
+    if (subj.approvedRenderObjectId) return true;
+    let node = subjectNode(s);
+    return !!(node && node.chain.some(function (a) { return reviewStatusOf(a) === 'APPROVED'; }));
+}
+function subjectLabel(s) { return s.variant ? s.loc.name + ' / ' + (s.variant.name || variantDeltaText(s.variant)) : s.loc.name; }
+
+/**
+ * Approve all renders: one artifact per unlocked location / variant that has a render but no approved one — the
+ * current (selected) revision when it is still awaiting a verdict, else the newest awaiting one. A REJECTED or
+ * ARCHIVED artifact is never picked (a rejection is the user's verdict), so a subject whose renders were all
+ * rejected is skipped. Returns {targets:[{loc, variant, artifact}], skipped:{locked, approved, none}}.
+ */
+export function approveAllTargets(list) {
+    let targets = [];
+    let skipped = { locked: 0, approved: 0, none: 0 };
+    subjectsOf(list).forEach(function (s) {
+        let node = subjectNode(s);
+        if (!node || !node.chain.length) return;     // not rendered: nothing to approve, not counted
+        if (s.loc.locked) { skipped.locked++; return; }
+        if (subjectApproved(s)) { skipped.approved++; return; }
+        let pending = function (a) { let rs = reviewStatusOf(a); return rs !== 'APPROVED' && rs !== 'REJECTED' && rs !== 'ARCHIVED'; };
+        let chain = orderNewestFirst(node.chain);
+        let pick = chain.find(function (a) { return a.selected && pending(a); }) || chain.find(pending);
+        if (!pick) { skipped.none++; return; }
+        targets.push({ loc: s.loc, variant: s.variant, artifact: pick });
+    });
+    return { targets: targets, skipped: skipped };
+}
+
+/**
+ * Render all: every unlocked location and variant with no approved render whose node is not pinned (the server
+ * refuses a pinned node with a 409) and that is not already being watched. A subject that already has an unapproved
+ * render is re-rendered only with includeRendered — by default Render all fills in what has never been rendered, and
+ * what has no usable render left (every revision REJECTED or ARCHIVED: the server's planner renders such a LOCATION
+ * node again, PbRenderJobUtil.selectedImageRejected).
+ * Returns {targets:[{loc, variant}], skipped:{locked, approved, pinned, rendered, running}}.
+ */
+export function renderAllTargets(list, includeRendered) {
+    let targets = [];
+    let skipped = { locked: 0, approved: 0, pinned: 0, rendered: 0, running: 0 };
+    let usable = function (a) { let rs = reviewStatusOf(a); return rs !== 'REJECTED' && rs !== 'ARCHIVED'; };
+    subjectsOf(list).forEach(function (s) {
+        let node = subjectNode(s);
+        if (s.loc.locked) { skipped.locked++; return; }
+        if (subjectApproved(s)) { skipped.approved++; return; }
+        if (node && node.pinned) { skipped.pinned++; return; }
+        if (runAborts[subjectKey(s.loc, s.variant)]) { skipped.running++; return; }
+        if (node && node.chain.some(usable) && !includeRendered) { skipped.rendered++; return; }
+        targets.push({ loc: s.loc, variant: s.variant });
+    });
+    return { targets: targets, skipped: skipped };
+}
+
+function skippedText(skipped) {
+    let words = { locked: 'locked', approved: 'already approved', pinned: 'pinned', rendered: 'already rendered', running: 'already rendering', none: 'all renders rejected' };
+    let parts = Object.keys(skipped).filter(function (k) { return skipped[k]; }).map(function (k) { return skipped[k] + ' ' + words[k]; });
+    return parts.length ? 'skipped ' + parts.join(', ') : '';
+}
+
+/** The bulk progress, for the toolbar and tests; null when idle. */
+export function bulkState() { return bulk ? Object.assign({}, bulk) : null; }
+
+/** Ask the running bulk action to stop after the item in flight. */
+export function stopBulk() {
+    if (bulk) { bulk.stopping = true; m.redraw(); }
+}
+
+async function runBulk(kind, label, items, step, summary) {
+    if (bulk || !items.length) return null;
+    let bookId = bookObjectId;
+    bulk = { kind: kind, label: label, done: 0, total: items.length, failed: 0, stopping: false };
+    m.redraw();
+    let failures = [];
+    for (let i = 0; i < items.length; i++) {
+        if (bulk.stopping || bookId !== bookObjectId) break;
+        let ok = false;
+        try { ok = await step(items[i]); } catch (e) { failures.push((e && e.message) || 'refused'); }
+        if (ok !== true) bulk.failed++;
+        bulk.done++;
+        m.redraw();
+    }
+    let res = { done: bulk.done, total: bulk.total, failed: bulk.failed, stopped: bulk.stopping && bulk.done < bulk.total, failures: failures };
+    bulk = null;
+    m.redraw();
+    if (bookId === bookObjectId) {
+        page.toast(res.failed ? 'warn' : 'success', summary(res));
+        await refetch();
+    }
+    return res;
+}
+
+function bulkSummaryText(verb, res, extra) {
+    let ok = res.done - res.failed;
+    return verb + ' ' + ok + ' of ' + res.total + (res.failed ? ', ' + res.failed + ' failed' + (res.failures[0] ? ' (' + res.failures[0] + ')' : '') : '')
+        + (res.stopped ? ', stopped' : '') + (extra ? ' · ' + extra : '');
+}
+
+/** Accept every open proposal shown (filter PROPOSED), in order, each with its own overwrite checkbox. */
+export function acceptAllProposals() {
+    if (proposalFilter !== 'PROPOSED') return Promise.resolve(null);
+    let items = proposals.filter(function (p) { return p.proposalStatus === 'PROPOSED' || !p.proposalStatus; });
+    let created = 0, repointed = 0;
+    return runBulk('accept', 'Accepting proposals', items, async function (p) {
+        let r = await acceptLocationProposal(bookObjectId, p.objectId, !!overwrite[p.objectId]);
+        if (r && r.locationCreated) created++;
+        repointed += (r && r.scenesRepointed) || 0;
+        return true;
+    }, function (res) {
+        return bulkSummaryText('Accepted', res, created + ' location' + (created === 1 ? '' : 's') + ' created, ' + repointed + ' scene' + (repointed === 1 ? '' : 's') + ' repointed');
+    });
+}
+
+/** Approve the pick of approveAllTargets for every location / variant. */
+export function approveAllRenders() {
+    let plan = approveAllTargets(locations);
+    return runBulk('approve', 'Approving renders', plan.targets, async function (t) {
+        await approveArtifact(bookObjectId, t.artifact.objectId);
+        return true;
+    }, function (res) { return bulkSummaryText('Approved', res, skippedText(plan.skipped)); });
+}
+
+/** Render every renderAllTargets subject, one job at a time, each watched to its end (progress in the dock). */
+export function renderAll(includeRendered) {
+    let plan = renderAllTargets(locations, includeRendered);
+    return runBulk('render', 'Rendering locations', plan.targets, async function (t) {
+        let key = subjectKey(t.loc, t.variant);
+        let submit;
+        try {
+            submit = await renderLocation(bookObjectId, t.loc.objectId, t.variant ? t.variant.objectId : null);
+        } catch (e) {
+            if (isPinnedNodeRefusal(e)) {
+                let node = subjectNode(t);
+                pinnedRefusals[key] = { message: e.message, nodeObjectId: node ? node.objectId : null };
+            }
+            throw e;
+        }
+        let w = await watchRun(key, submit, 'Render ' + subjectLabel(t), activityKeyFor(t.loc, t.variant), { quiet: true });
+        return !(w && w.failed);
+    }, function (res) { return bulkSummaryText('Rendered', res, skippedText(plan.skipped)); });
+}
+
+export function confirmAcceptAll() {
+    let n = proposals.length;
+    return Dialog.confirm({
+        title: 'Accept all proposals',
+        message: 'Accept all ' + n + ' open proposal' + (n === 1 ? '' : 's') + '? Each creates its location (or matches an existing one) and points its scenes at it. A proposal\'s "overwrite" box is honoured.',
+        confirmLabel: 'Accept all', confirmIcon: 'done_all'
+    }).then(function (yes) { return yes ? acceptAllProposals() : null; });
+}
+
+export function confirmApproveAll() {
+    let plan = approveAllTargets(locations);
+    if (!plan.targets.length) { page.toast('info', 'Nothing to approve' + (skippedText(plan.skipped) ? ': ' + skippedText(plan.skipped) : ': no location has an unapproved render')); return Promise.resolve(null); }
+    return Dialog.confirm({
+        title: 'Approve all renders',
+        message: 'Approve ' + plan.targets.length + ' render' + (plan.targets.length === 1 ? '' : 's') + ' — the current revision of each location / variant without an approved render (rejected renders are never picked). Approving pins the render as the location\'s background reference.'
+            + (skippedText(plan.skipped) ? ' Will be ' + skippedText(plan.skipped) + '.' : ''),
+        confirmLabel: 'Approve all', confirmIcon: 'done_all'
+    }).then(function (yes) { return yes ? approveAllRenders() : null; });
+}
+
+export function openRenderAllDialog() {
+    let includeRendered = false;
+    Dialog.open({
+        title: 'Render all locations',
+        size: 'sm',
+        content: {
+            view: function () {
+                let plan = renderAllTargets(locations, includeRendered);
+                return m('div', { class: 'space-y-2 text-sm' }, [
+                    m('p', { 'data-testid': 'pb-loc-render-all-summary' }, plan.targets.length
+                        ? 'Render ' + plan.targets.length + ' location' + (plan.targets.length === 1 ? '' : 's') + '/variant' + (plan.targets.length === 1 ? '' : 's') + ', one at a time on the server\'s SD backend.'
+                        : 'Nothing to render.'),
+                    skippedText(plan.skipped) ? m('p', { class: 'text-xs text-gray-500' }, 'Will be ' + skippedText(plan.skipped) + '.') : null,
+                    m('label', { class: 'flex items-center gap-2 text-xs' }, [
+                        m('input', { 'data-testid': 'pb-loc-render-all-rerender', type: 'checkbox', checked: includeRendered, onchange: function (e) { includeRendered = e.target.checked; } }),
+                        'Also re-render locations that already have an unapproved render'
+                    ])
+                ]);
+            }
+        },
+        actions: [
+            { label: 'Cancel', icon: 'cancel', onclick: function () { Dialog.close(); } },
+            {
+                label: 'Render all', icon: 'brush', primary: true, attrs: { 'data-testid': 'pb-loc-render-all-confirm' },
+                onclick: function () { Dialog.close(); renderAll(includeRendered); }
+            }
+        ]
+    });
 }
 
 export async function unpinAndRender(loc, variant) {
@@ -1022,6 +1242,11 @@ export function renderProposalsPanel() {
             m('span', { class: 'font-semibold text-sm' }, 'Proposals'),
             m('span', { 'data-testid': 'pb-loc-proposal-count', class: CHIP }, String(proposals.length)),
             m('span', { class: 'flex-1' }),
+            proposalFilter === 'PROPOSED' && proposals.length ? m('button', {
+                'data-testid': 'pb-loc-proposal-accept-all', class: BTN_PRIMARY, disabled: !!bulk || proposalsLoading,
+                title: 'Accept every open proposal, one after another (each proposal\'s overwrite box is honoured)',
+                onclick: confirmAcceptAll
+            }, [m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' }, 'done_all'), 'Accept all']) : null,
             m('select', { 'data-testid': 'pb-loc-proposal-filter', class: 'text-xs px-1 py-0.5 rounded border dark:border-gray-600 bg-white dark:bg-gray-800', value: proposalFilter, onchange: function (e) { setProposalFilter(e.target.value); } },
                 PROPOSAL_STATUSES.map(function (s) { return m('option', { value: s, selected: s === proposalFilter }, s.toLowerCase()); }))
         ]),
@@ -1037,7 +1262,9 @@ export function renderProposalsPanel() {
 export function locationsToolbarOpts() {
     return {
         title: 'Locations',
-        meta: [metaText(locations.length + ' location' + (locations.length === 1 ? '' : 's'), { 'data-testid': 'pb-loc-count' })],
+        meta: [metaText(locations.length + ' location' + (locations.length === 1 ? '' : 's'), { 'data-testid': 'pb-loc-count' }),
+            bulk ? metaText(bulk.label + ' ' + Math.min(bulk.done + 1, bulk.total) + ' of ' + bulk.total + (bulk.failed ? ' · ' + bulk.failed + ' failed' : '') + (bulk.stopping ? ' · stopping…' : ''),
+                { 'data-testid': 'pb-loc-bulk-progress', 'data-bulk-kind': bulk.kind, 'data-done': String(bulk.done), 'data-total': String(bulk.total) }) : null].filter(Boolean),
         refresh: { testid: 'pb-loc-refresh', disabled: loading, onclick: function () { loadLocations(); } },
         actions: [renderChatConfigControl({
             testid: 'pb-loc-chatconfig', ref: chatConfigRef, resolving: chatConfigResolving,
@@ -1050,6 +1277,20 @@ export function locationsToolbarOpts() {
             onclick: propose
         }, [m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' + (proposing ? ' animate-spin' : '') }, proposing ? 'progress_activity' : 'auto_awesome'),
             proposing ? 'Proposing…' + (proposeJob && proposeJob.phase ? ' ' + proposeJob.phase : '') : 'Propose from scenes']),
+        bulk ? m('button', {
+            'data-testid': 'pb-loc-bulk-stop', class: BTN_DANGER, disabled: bulk.stopping,
+            title: 'Stop after the item in flight (a render already submitted carries on)', onclick: stopBulk
+        }, [m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' }, 'stop'), 'Stop']) : null,
+        m('button', {
+            'data-testid': 'pb-loc-approve-all', class: BTN, disabled: !!bulk || loading || !locations.length,
+            title: 'Approve the current render of every location / variant that has no approved render yet',
+            onclick: confirmApproveAll
+        }, [m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' }, 'done_all'), 'Approve all renders']),
+        m('button', {
+            'data-testid': 'pb-loc-render-all', class: BTN, disabled: !!bulk || loading || !locations.length,
+            title: 'Render every location / variant without an approved render, one job at a time',
+            onclick: openRenderAllDialog
+        }, [m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' + (bulk && bulk.kind === 'render' ? ' animate-spin' : '') }, bulk && bulk.kind === 'render' ? 'progress_activity' : 'brush'), 'Render all']),
         m('button', {
             'data-testid': 'pb-loc-new', class: BTN_PRIMARY, disabled: loading,
             onclick: openNewLocationDialog
@@ -1204,7 +1445,7 @@ export const locationsSection = {
 // ── Test seams ─────────────────────────────────────────────────────────
 
 export function __locationsStateForTest() {
-    return { bookObjectId, locations, worldObjectId, loading, error, proposals, proposalFilter, proposalsLoading, proposalsError, proposing, proposeJob, busy, edits, describing, runs, runAborts, pinnedRefusals, overwrite, imageUrls, pollIntervalMs, chatConfigRef, chatConfigResolving, openProposalCount, selectedId, selectedIndex, wsKind };
+    return { bookObjectId, locations, worldObjectId, loading, error, proposals, proposalFilter, proposalsLoading, proposalsError, proposing, proposeJob, busy, edits, describing, runs, runAborts, pinnedRefusals, overwrite, imageUrls, pollIntervalMs, chatConfigRef, chatConfigResolving, openProposalCount, selectedId, selectedIndex, wsKind, bulk };
 }
 
 export function __setLocationsStateForTest(s) {
@@ -1229,6 +1470,7 @@ export function __setLocationsStateForTest(s) {
     if ('runs' in s) runs = s.runs || {};
     if ('pinnedRefusals' in s) pinnedRefusals = s.pinnedRefusals || {};
     if ('overwrite' in s) overwrite = s.overwrite || {};
+    if ('bulk' in s) bulk = s.bulk || null;
     if ('imageUrls' in s) imageUrls = s.imageUrls || {};
     if ('pollIntervalMs' in s) pollIntervalMs = s.pollIntervalMs;
     if ('loadSeq' in s) loadSeq = s.loadSeq;

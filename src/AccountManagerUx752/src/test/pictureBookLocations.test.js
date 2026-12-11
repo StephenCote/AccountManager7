@@ -144,7 +144,7 @@ function freshState(extra) {
     return Object.assign({
         bookObjectId: BOOK, locations: [], worldObjectId: null, loading: false, error: null, proposals: [], proposalFilter: 'PROPOSED',
         proposalsLoading: false, proposalsError: null, proposing: false, proposeJob: null, busy: {}, edits: {}, describing: {}, runs: {}, pinnedRefusals: {}, overwrite: {},
-        imageUrls: {}, pollIntervalMs: 1, loadSeq: 0, chatConfigRef: null, chatConfigResolving: false, chatConfigPending: null
+        imageUrls: {}, pollIntervalMs: 1, loadSeq: 0, chatConfigRef: null, chatConfigResolving: false, chatConfigPending: null, bulk: null
     }, extra || {});
 }
 
@@ -1356,5 +1356,198 @@ describe('canvas LOCATION nodes', () => {
         expect(findByTestId(sc, 'pb-canvas-type-accent')).toBeNull();
         expect(sc.attrs.style).toContain('border:2px solid #e2e8f0');
         expect(cv.renderNodeCard({ objectId: 'n9', nodeType: 'LOCATION' })).toBeNull();
+    });
+});
+
+// ─────────────── bulk actions: Accept all proposals / Approve all renders / Render all ───────────────
+//
+// Why: each is a client loop over the per-item routes (accept / approve / render), strictly one item at a time —
+// accepts repoint scenes and renders share the job cap and one GPU — with one summary toast and one refetch at the
+// end; a refused item does not stop the rest; rejected renders are never approved; Stop ends after the item in flight.
+
+describe('bulk: target selection', () => {
+    it('approveAllTargets: the selected pending revision, else the newest pending; skips locked / approved / all-rejected; unrendered is not counted', () => {
+        let list = [
+            tavern({ node: node({ chain: [artifact({ objectId: 'a1', revision: 1, selected: true }), artifact({ objectId: 'a2', revision: 2 })] }),
+                variants: [{ objectId: 'V1', name: 'dusk', usedByScenes: [], node: node({ objectId: 'n2', chain: [artifact({ objectId: 'v1', revision: 1, reviewStatus: 'REJECTED', selected: true }), artifact({ objectId: 'v2', revision: 2 })] }) }] }),
+            wf.normalizeLocation(quayWire({ node: node({ objectId: 'n3', chain: [artifact({ objectId: 'q1', reviewStatus: 'REJECTED' })] }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L3', name: 'Approved', approvedRenderObjectId: 'x', node: node({ objectId: 'n4', chain: [artifact({ objectId: 'x' , reviewStatus: 'APPROVED' })] }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L4', name: 'Locked', locked: true, node: node({ objectId: 'n5', chain: [artifact({ objectId: 'k1' })] }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L5', name: 'Unrendered' }))
+        ];
+        let plan = lib.approveAllTargets(list);
+        expect(plan.targets.map(t => t.artifact.objectId)).toEqual(['a1', 'v2']);
+        expect(plan.targets[1].variant.objectId).toBe('V1');
+        expect(plan.skipped).toEqual({ locked: 1, approved: 1, none: 1 });
+    });
+    it('renderAllTargets: by default only never-rendered subjects; includeRendered adds unapproved renders; locked / approved / pinned are skipped', () => {
+        let list = [
+            tavern({ variants: [{ objectId: 'V1', name: 'dusk', usedByScenes: [] }] }),                          // L1 rendered (unapproved), V1 never rendered
+            wf.normalizeLocation(quayWire()),                                                                     // L2 never rendered
+            wf.normalizeLocation(quayWire({ objectId: 'L3', name: 'Approved', approvedRenderObjectId: 'x', node: node({ objectId: 'n4' }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L4', name: 'Pinned', node: node({ objectId: 'n5', pinned: true }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L5', name: 'Locked', locked: true }))
+        ];
+        let d = lib.renderAllTargets(list, false);
+        expect(d.targets.map(t => lib.subjectKey(t.loc, t.variant))).toEqual(['V1', 'L2']);
+        expect(d.skipped).toEqual({ locked: 1, approved: 1, pinned: 1, rendered: 1, running: 0 });
+        let all = lib.renderAllTargets(list, true);
+        expect(all.targets.map(t => lib.subjectKey(t.loc, t.variant))).toEqual(['L1', 'V1', 'L2']);
+        expect(all.skipped.rendered).toBe(0);
+    });
+    it('renderAllTargets: a location whose every render was rejected / archived is rendered by default (nothing usable left)', () => {
+        let list = [
+            wf.normalizeLocation(quayWire({ node: node({ objectId: 'n3', chain: [artifact({ objectId: 'q1', reviewStatus: 'REJECTED', selected: true }), artifact({ objectId: 'q0', reviewStatus: 'ARCHIVED' })] }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L3', name: 'Mixed', node: node({ objectId: 'n4', chain: [artifact({ objectId: 'm1', reviewStatus: 'REJECTED' }), artifact({ objectId: 'm2' })] }) }))
+        ];
+        let d = lib.renderAllTargets(list, false);
+        expect(d.targets.map(t => t.loc.objectId)).toEqual(['L2']);
+        expect(d.skipped.rendered).toBe(1);
+    });
+});
+
+describe('bulk: Accept all proposals', () => {
+    it('POSTs …/proposed/{p}/accept for each open proposal in order with its own overwrite flag; a refusal does not stop the rest; one summary toast, one refetch', async () => {
+        let calls = wire({
+            route: (mth, url) => {
+                if (mth !== 'POST') return null;
+                if (url === PB + '/locations/proposed/P1/accept') return jsonResponse(200, { locationObjectId: 'L1', locationCreated: true, scenesRepointed: 2 });
+                if (url === PB + '/locations/proposed/P2/accept') return jsonResponse(409, { error: 'Proposal P2 is not PROPOSED' });
+                if (url === PB + '/locations/proposed/P3/accept') return jsonResponse(200, { locationObjectId: 'L1', locationCreated: false, scenesRepointed: 1 });
+                return null;
+            }
+        });
+        lib.__setLocationsStateForTest({
+            proposals: [wf.normalizeProposal(proposalWire()), wf.normalizeProposal(proposalWire({ objectId: 'P2', proposedName: 'Quay' })), wf.normalizeProposal(proposalWire({ objectId: 'P3', proposedName: 'Anchor' }))],
+            overwrite: { P3: true }
+        });
+        let res = await lib.acceptAllProposals();
+        expect(only(calls, /POST/).map(c => [c.url.replace(PB, ''), c.body])).toEqual([
+            ['/locations/proposed/P1/accept', { overwrite: false }],
+            ['/locations/proposed/P2/accept', { overwrite: false }],
+            ['/locations/proposed/P3/accept', { overwrite: true }]
+        ]);
+        expect(res).toMatchObject({ done: 3, total: 3, failed: 1, stopped: false });
+        expect(page.toast).toHaveBeenCalledTimes(1);
+        expect(page.toast.mock.calls[0][0]).toBe('warn');
+        expect(page.toast.mock.calls[0][1]).toContain('Accepted 2 of 3, 1 failed ((409) Proposal P2 is not PROPOSED)');
+        expect(page.toast.mock.calls[0][1]).toContain('1 location created, 3 scenes repointed');
+        expect(only(calls, /GET .*\/locations$/).length).toBe(1);
+        expect(lib.bulkState()).toBeNull();
+    });
+    it('the button shows only for open proposals, confirms, then accepts', async () => {
+        let calls = wire({ route: (mth, url) => mth === 'POST' && /\/accept$/.test(url) ? jsonResponse(200, { locationCreated: true, scenesRepointed: 1 }) : null });
+        lib.__setLocationsStateForTest({ proposals: [wf.normalizeProposal(proposalWire())] });
+        let btn = findByTestId(lib.renderProposalsPanel(), 'pb-loc-proposal-accept-all');
+        expect(btn.attrs.disabled).toBe(false);
+        let p = btn.attrs.onclick();
+        let c = renderDialogsInto();
+        expect(c.textContent).toContain('Accept all 1 open proposal?');
+        let ok = Array.from(c.querySelectorAll('button')).find(b => b.textContent.indexOf('Accept all') >= 0);
+        ok.click();
+        await p;
+        expect(only(calls, /POST/).map(x => x.url)).toEqual([PB + '/locations/proposed/P1/accept']);
+        lib.__setLocationsStateForTest({ proposalFilter: 'ACCEPTED' });
+        expect(findByTestId(lib.renderProposalsPanel(), 'pb-loc-proposal-accept-all')).toBeNull();
+        lib.__setLocationsStateForTest({ proposalFilter: 'PROPOSED', proposals: [] });
+        expect(findByTestId(lib.renderProposalsPanel(), 'pb-loc-proposal-accept-all')).toBeNull();
+    });
+});
+
+describe('bulk: Approve all renders', () => {
+    it('PUTs …/artifact/{a}/approve for each pick, toasts the skipped counts, refetches once', async () => {
+        let calls = wire({ route: (mth, url) => mth === 'PUT' && /\/approve$/.test(url) ? jsonResponse(200, { approved: true }) : null });
+        lib.__setLocationsStateForTest({ locations: [
+            tavern({ variants: [] }),
+            wf.normalizeLocation(quayWire({ node: node({ objectId: 'n3', chain: [artifact({ objectId: 'q1', revision: 1 }), artifact({ objectId: 'q2', revision: 2 })] }) })),
+            wf.normalizeLocation(quayWire({ objectId: 'L4', name: 'Locked', locked: true, node: node({ objectId: 'n5', chain: [artifact({ objectId: 'k1' })] }) }))
+        ] });
+        let res = await lib.approveAllRenders();
+        expect(only(calls, /PUT/).map(c => c.url)).toEqual([PB + '/artifact/a1/approve', PB + '/artifact/q2/approve']);
+        expect(res).toMatchObject({ done: 2, failed: 0 });
+        expect(page.toast).toHaveBeenCalledWith('success', 'Approved 2 of 2 · skipped 1 locked');
+        expect(only(calls, /GET .*\/locations$/).length).toBe(1);
+    });
+    it('nothing to approve: an info toast, no dialog, no call', async () => {
+        let calls = wire();
+        lib.__setLocationsStateForTest({ locations: [wf.normalizeLocation(quayWire())] });
+        await lib.confirmApproveAll();
+        expect(page.toast).toHaveBeenCalledWith('info', 'Nothing to approve: no location has an unapproved render');
+        expect(Dialog.loadDialogs() ? renderDialogsInto().textContent : '').not.toContain('Approve all renders');
+        expect(calls.length).toBe(0);
+    });
+});
+
+describe('bulk: Render all', () => {
+    it('submits one render, watches it to its end, then the next; quiet per run; progress shown; one summary toast', async () => {
+        let release;
+        let gate = new Promise(r => { release = r; });
+        let calls = wire({
+            route: (mth, url) => {
+                if (mth === 'POST' && url === PB + '/location/L2/render') return jsonResponse(202, { jobId: 'j2', runObjectId: 'r2', planned: [{ handle: 'location-quay' }] });
+                if (mth === 'POST' && url === PB + '/location/L1/render?variant=V1') return jsonResponse(202, { jobId: 'j3', runObjectId: 'r3', planned: [{ handle: 'location-tavern-dusk' }] });
+                return null;
+            },
+            job: (id) => id === 'j3' ? gate.then(() => jsonResponse(200, doneJob({ jobId: 'j3' }))) : jsonResponse(200, doneJob({ jobId: id })),
+            locations: () => []
+        });
+        lib.__setLocationsStateForTest({ locations: [tavern(), wf.normalizeLocation(quayWire())] });   // L1 rendered (skipped), V1 + L2 never rendered
+        let p = lib.renderAll(false);
+        await waitFor(() => only(calls, /POST/).length === 1);
+        expect(only(calls, /POST/)[0].url).toBe(PB + '/location/L1/render?variant=V1');
+        let tb = lib.locationsToolbarOpts();
+        let prog = tb.meta.find(v => v && v.attrs && v.attrs['data-testid'] === 'pb-loc-bulk-progress');
+        expect(textOf(prog)).toContain('Rendering locations 1 of 2');
+        expect(tb.actions.some(a => a && a.attrs && a.attrs['data-testid'] === 'pb-loc-bulk-stop')).toBe(true);
+        expect(tb.actions.find(a => a && a.attrs && a.attrs['data-testid'] === 'pb-loc-render-all').attrs.disabled).toBe(true);
+        await flushPromises();
+        expect(only(calls, /POST/).length, 'the second render waits for the first job to end').toBe(1);
+        release();
+        let res = await p;
+        expect(only(calls, /POST/).map(c => c.url)).toEqual([PB + '/location/L1/render?variant=V1', PB + '/location/L2/render']);
+        let seq = seqOf(calls);
+        expect(seq.indexOf('GET /rest/job/j3')).toBeLessThan(seq.indexOf('POST ' + PB + '/location/L2/render'));
+        expect(res).toMatchObject({ done: 2, total: 2, failed: 0 });
+        expect(page.toast).toHaveBeenCalledTimes(1);
+        expect(page.toast).toHaveBeenCalledWith('success', 'Rendered 2 of 2 · skipped 1 already rendered');
+        expect(getActivity(BOOK, 'location-render:L2')).toBeTruthy();
+    });
+    it('a refused submit is counted and the loop goes on; a pinned refusal offers "Unpin and render"; Stop ends after the item in flight', async () => {
+        let calls = wire({
+            route: (mth, url) => {
+                if (mth !== 'POST') return null;
+                if (url === PB + '/location/L2/render') return jsonResponse(409, { error: PINNED_MSG });
+                if (url === PB + '/location/L3/render') { lib.stopBulk(); return jsonResponse(202, { jobId: 'j3', planned: [] }); }
+                if (url === PB + '/location/L4/render') return jsonResponse(202, { jobId: 'j4', planned: [] });
+                return null;
+            },
+            job: (id) => jsonResponse(200, doneJob({ jobId: id })),
+            locations: () => []
+        });
+        lib.__setLocationsStateForTest({ locations: [
+            wf.normalizeLocation(quayWire()), wf.normalizeLocation(quayWire({ objectId: 'L3', name: 'Three' })), wf.normalizeLocation(quayWire({ objectId: 'L4', name: 'Four' }))
+        ] });
+        let res = await lib.renderAll(false);
+        expect(only(calls, /POST/).map(c => c.url)).toEqual([PB + '/location/L2/render', PB + '/location/L3/render']);
+        expect(res).toMatchObject({ done: 2, total: 3, failed: 1, stopped: true });
+        expect(lib.__locationsStateForTest().pinnedRefusals.L2.message).toBe('(409) ' + PINNED_MSG);
+        expect(page.toast).toHaveBeenCalledWith('warn', 'Rendered 1 of 3, 1 failed ((409) ' + PINNED_MSG + '), stopped');
+    });
+    it('the dialog counts targets, the re-render box widens them, and Render all starts the loop', async () => {
+        let calls = wire({ route: (mth, url) => mth === 'POST' && /\/render/.test(url) ? jsonResponse(202, { jobId: 'j1', planned: [] }) : null, job: () => jsonResponse(200, doneJob()), locations: () => [] });
+        lib.__setLocationsStateForTest({ locations: [tavern({ variants: [] }), wf.normalizeLocation(quayWire())] });
+        let tb = lib.locationsToolbarOpts();
+        tb.actions.find(a => a && a.attrs && a.attrs['data-testid'] === 'pb-loc-render-all').attrs.onclick();
+        let c = renderDialogsInto();
+        expect(c.querySelector('[data-testid="pb-loc-render-all-summary"]').textContent).toContain('Render 1 location/variant');
+        expect(c.textContent).toContain('Will be skipped 1 already rendered.');
+        let box = c.querySelector('[data-testid="pb-loc-render-all-rerender"]');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        rerender(c);
+        expect(c.querySelector('[data-testid="pb-loc-render-all-summary"]').textContent).toContain('Render 2 locations/variants');
+        clickTestId(c, 'pb-loc-render-all-confirm');
+        await waitFor(() => page.toast.mock.calls.length > 0);
+        expect(only(calls, /POST/).map(x => x.url)).toEqual([PB + '/location/L1/render', PB + '/location/L2/render']);
     });
 });

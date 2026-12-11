@@ -158,11 +158,15 @@ async function setTaskModel(page, task, value) {
     else await el.fill(value);
 }
 
-/** Dropdown iff the inventory read and listed models (taskModelOptions); the options are those supported for the task. */
+/** Dropdown iff the inventory read and listed models (taskModelOptions); the options are every installed model, usable for the task first. */
 function inventoryDropdown(inv) { return !!(inv && !(inv.inventory && inv.inventory.error) && Array.isArray(inv.models)); }
 function supportedNames(inv) {
     return (inv && Array.isArray(inv.models) ? inv.models : []).filter(x => typeof x === 'string' || (x && x.supportedForTask !== false))
         .map(x => typeof x === 'string' ? x : x.listedName).filter(Boolean);
+}
+function orderedNames(inv) {
+    const skipped = (inv && Array.isArray(inv.models) ? inv.models : []).filter(x => x && typeof x === 'object' && x.supportedForTask === false).map(x => x.listedName).filter(Boolean);
+    return supportedNames(inv).concat(skipped);
 }
 
 let bookObjectId = null;
@@ -305,7 +309,7 @@ test.describe('PictureBook V3 P2-9 — book style editor', () => {
             // the options are (inherit) + exactly the installed models the server marks supported for portrait
             const opts = await portraitCtl.locator('option').evaluateAll(os => os.map(o => ({ value: o.value, label: o.textContent })));
             expect(opts[0]).toEqual({ value: '', label: '(inherit)' });
-            expect(opts.slice(1).map(o => o.value)).toEqual(supportedNames(fx.inventory));
+            expect(opts.slice(1).map(o => o.value)).toEqual(orderedNames(fx.inventory));
             await expect(page.getByTestId('pb2-style-model-missing-portrait')).toHaveCount(0);
             await expect(page.getByTestId('pb2-style-taskModel-fallback-portrait')).toHaveCount(0);
         } else {

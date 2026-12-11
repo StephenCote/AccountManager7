@@ -18,7 +18,8 @@ import { btn, BTN, BTN_PRIMARY, BTN_DANGER } from '../components/buttons.js';
 import { chip, metaText } from '../components/pageHeader.js';
 import { registerDirty, unregisterDirty, guardedRoute, guardDirty } from '../components/dirtyGuard.js';
 import { renderChatConfigControl } from '../components/pbChatConfig.js';
-import { summarizeHealth, planScene, normalizePlan, listLocationProposals } from '../workflows/pictureBookWorkflow.js';
+import { summarizeHealth, planScene, normalizePlan, listLocationProposals, getLocation } from '../workflows/pictureBookWorkflow.js';
+import { resolveImageUrl } from '../workflows/sceneExtractor.js';
 import { editLink, editRoute, readRoute, ensureSelection } from '../workflows/bookWorkspaceNav.js';
 import { pbBookApi } from './pictureBook.js';
 import { imageViewAttrs } from '../components/imageViewLink.js';
@@ -401,10 +402,58 @@ export function backgroundSummary(plan) {
         locationId: loc.locationId || null,
         variantId: loc.variantId || null,
         hasRender: !!loc.renderArtifactId,
+        renderArtifactId: loc.renderArtifactId || null,
         text: String(loc.description || '').trim(),
         override: override,
         textOnlyReason: textOnly ? (textOnly.message || 'No approved render for the location') : null
     };
+}
+
+/**
+ * The approved render the BASE stage will reference, found by the plan's renderArtifactId in the location's own chain
+ * or a variant's: {artifactObjectId, dataObjectId, variantName} or null (not in any chain, or no image bytes). Pure.
+ */
+export function approvedRenderOf(location, renderArtifactId) {
+    if (!location || !renderArtifactId) return null;
+    let chains = [{ node: location.node, variantName: null }].concat((location.variants || []).map(function (v) { return { node: v.node, variantName: v.name || null }; }));
+    for (let i = 0; i < chains.length; i++) {
+        let chain = chains[i].node && Array.isArray(chains[i].node.chain) ? chains[i].node.chain : [];
+        let a = chain.find(function (x) { return x && x.objectId === renderArtifactId; });
+        if (a) return a.dataObjectId ? { artifactObjectId: a.objectId, dataObjectId: a.dataObjectId, variantName: chains[i].variantName } : null;
+    }
+    return null;
+}
+
+/// The location's approved render the plan references: GET the location (its chains carry each artifact's image
+/// record id), then resolve that record to a media URL. Failures leave the text line alone; the image is optional.
+function loadBackgroundImage(st0, key, bookId, sm) {
+    st0.bgImage = { loading: true };
+    getLocation(bookId, sm.locationId).then(function (loc) {
+        let a = approvedRenderOf(loc, sm.renderArtifactId);
+        if (!a) return null;
+        return resolveImageUrl(a.dataObjectId).then(function (url) { return url ? Object.assign({ url: url }, a) : null; });
+    }).then(function (img) {
+        if (st0.key !== key) return;
+        st0.bgImage = img || { missing: true };
+        m.redraw();
+    }, function () {
+        if (st0.key !== key) return;
+        st0.bgImage = { missing: true };
+        m.redraw();
+    });
+}
+
+function renderBackgroundImage(st0, scene) {
+    let bi = st0.bgImage;
+    if (!bi || bi.loading) return m('div', { class: 'text-xs text-gray-500 mt-1' }, 'Loading the approved render…');
+    if (bi.missing) return m('div', { 'data-testid': 'pb-render-bg-image-missing', class: 'text-xs text-gray-500 mt-1' }, 'The approved render’s image could not be loaded.');
+    let label = 'Background reference: ' + (scene.locationName || 'location') + (bi.variantName ? ' / ' + bi.variantName : '');
+    return m('figure', { class: 'mt-2', 'data-testid': 'pb-render-bg-image-wrap', 'data-artifact-id': bi.artifactObjectId }, [
+        m('img', Object.assign({ src: bi.url, alt: label, 'data-testid': 'pb-render-bg-image',
+            class: 'rounded border border-gray-200 dark:border-gray-700 cursor-pointer', style: 'max-height:180px;max-width:100%;object-fit:contain;' },
+            imageViewAttrs(bi.url, label))),
+        m('figcaption', { class: 'text-[11px] text-gray-500 mt-0.5' }, label + ' — the scene render starts from this.')
+    ]);
 }
 
 /** The Background panel: what the BASE stage will be sent, before anything expensive runs. Re-plans on mount and when the scene's location binding changes. */
@@ -428,8 +477,10 @@ export const BackgroundPanel = {
             if (st0.key !== key) return;
             st0.summary = backgroundSummary(plan);
             st0.loading = false;
+            st0.bgImage = null;
             m.redraw();
             if (!st0.summary.locationId && pendingProposalCount(bookId) == null) refreshPendingProposals(bookId);
+            if (st0.summary.locationId && st0.summary.renderArtifactId) loadBackgroundImage(st0, key, bookId, st0.summary);
         }, function (e) {
             if (st0.key !== key) return;
             st0.summary = null;
@@ -477,7 +528,8 @@ export const BackgroundPanel = {
                     ? m('div', { 'data-testid': sm.hasRender ? 'pb-render-bg-has-render' : 'pb-render-bg-text-only', class: 'text-xs ' + (sm.hasRender ? 'text-green-700 dark:text-green-300' : 'text-amber-700 dark:text-amber-300') },
                         sm.hasRender ? 'The location has an approved render; it is used as the background reference.'
                             : 'No approved render for the location yet: the background is described in text only. Render and approve the location first for a consistent background.')
-                    : null
+                    : null,
+                sm.hasRender ? renderBackgroundImage(st0, scene) : null
             ];
         }
         return m('div', { 'data-testid': 'pb-render-background', class: 'mb-3 border border-gray-200 dark:border-gray-700 rounded p-2' }, [
