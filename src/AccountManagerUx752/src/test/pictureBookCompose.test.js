@@ -422,6 +422,42 @@ describe('board', () => {
         expect(textOf(one(v, 'pb-cmp-recompose-warning'))).toBe('Hand-edited: re-composing overwrites it');
         expect(textOf(one(v, 'pb-cmp-status'))).toContain('no location');
     });
+    it('the location chip opens the scene-location dialog; an empty library names the open proposals', async () => {
+        seedBoard({ board: boardWire({ composition: compositionWire({ locationObjectId: null }) }) });
+        let calls = wire({ route: (method, url) => {
+            if (method === 'GET' && url === PB + '/locations') return jsonResponse(200, { bookObjectId: BOOK });
+            if (method === 'GET' && url === PB + '/locations/proposed?status=proposed') return jsonResponse(200, { proposals: [{ objectId: 'p1', proposedName: 'Bedroom' }, { objectId: 'p2', proposedName: 'Subway' }] });
+            return null;
+        } });
+        let chip = one(view(), 'pb-cmp-location');
+        expect(textOf(chip)).toBe('no location · set');
+        chip.attrs.onclick();
+        await waitFor(() => calls.some(c => c.url === PB + '/locations/proposed?status=proposed'));
+        let container = document.createElement('div');
+        await waitFor(() => { m.render(container, Dialog.loadDialogs()); return !!container.querySelector('[data-testid=pb-scene-location-pending]'); });
+        expect(container.querySelector('[data-testid=pb-scene-location-empty]').getAttribute('data-pending')).toBe('2');
+        expect(container.querySelector('[data-testid=pb-scene-location-pending]').textContent).toContain('2 location proposals are waiting for a decision');
+        expect(container.querySelector('[data-testid=pb-scene-location-empty] a').textContent).toBe('Review proposals in Locations');
+        m.render(container, null);
+        Dialog._reset();
+    });
+    it('a located board\'s chip opens the dialog on the current location', async () => {
+        seedBoard();
+        let locId = st().board.composition.locationObjectId;
+        let calls = wire({ route: (method, url) => method === 'GET' && url === PB + '/locations'
+            ? jsonResponse(200, { bookObjectId: BOOK, locations: [{ objectId: locId, name: 'Tavern', variants: [] }, { objectId: 'L-other', name: 'Harbour', variants: [] }] }) : null });
+        let chip = one(view(), 'pb-cmp-location');
+        expect(textOf(chip)).toBe('location set');
+        expect(chip.attrs['data-location-id']).toBe(locId);
+        chip.attrs.onclick();
+        await waitFor(() => calls.some(c => c.url === PB + '/locations'));
+        let container = document.createElement('div');
+        await waitFor(() => { m.render(container, Dialog.loadDialogs()); return !!container.querySelector('[data-testid=pb-scene-location-select]'); });
+        expect(container.querySelector('[data-testid=pb-scene-location-select]').value).toBe(locId);
+        expect(calls.some(c => /\/locations\/proposed/.test(c.url))).toBe(false);
+        m.render(container, null);
+        Dialog._reset();
+    });
     it('renders the camera fields from the composition with the fallback enum vocabulary', () => {
         seedBoard();
         let v = view();

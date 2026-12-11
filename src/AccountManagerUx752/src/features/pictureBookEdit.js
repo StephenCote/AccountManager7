@@ -209,6 +209,11 @@ function registerStoryGuard() {
 }
 
 function composeApi() { return composeMod.composeApi || null; }
+/// The Composition board's location chip sets the scene's location itself; re-read the book so the Page tab's
+/// "Set location" label, the Render tab's Background panel and the scene list all see the new pointer.
+if (composeMod.composeApi) {
+    composeMod.composeApi.onSceneLocationChanged = async function () { await pbBookApi.refresh(); };
+}
 
 function selectedScene(ctx) {
     let pages = st().pages;

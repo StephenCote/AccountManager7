@@ -44,6 +44,7 @@ import { registerDirty, guardDirty } from '../components/dirtyGuard.js';
 import { setActivity, clearActivity } from '../workflows/bookActivity.js';
 import { editLink } from '../workflows/bookWorkspaceNav.js';
 import { imageViewAttrs } from '../components/imageViewLink.js';
+import { openSceneLocationDialog } from '../workflows/sceneAuthoring.js';
 import {
     COMPOSITION_ENUMS, enumOptions, boardDelta, getSceneComposition, patchComposition,
     addActor, patchActor, deleteActor, addElement, patchElement, deleteElement, promoteElement,
@@ -1637,8 +1638,39 @@ function renderStatus() {
         c.userEdited ? m('span', { 'data-testid': 'pb-cmp-user-edited', class: WARN_CHIP, title: coverMode ? 'Edited by hand' : 'Edited by hand; Re-compose overwrites it' }, 'user-edited') : null,
         c.promptLocked ? m('span', { 'data-testid': 'pb-cmp-locked', class: WARN_CHIP }, 'prompt locked') : null,
         stale ? m('span', { 'data-testid': 'pb-cmp-stale', class: WARN_CHIP, title: coverMode ? 'The cover render node is stale after this edit' : 'The scene render node is stale after this edit' }, 'render stale' + (lastEdit.nodeStatus ? ' · ' + lastEdit.nodeStatus : '')) : null,
-        coverMode ? null : (c.locationObjectId ? m('span', { class: CHIP, title: 'Scene location' }, 'location set') : m('span', { class: WARN_CHIP }, 'no location'))
+        coverMode ? null : renderLocationChip(c)
     ]);
+}
+
+/** The scene-location chip: a button opening the same dialog as Edit › Scenes › Page "Set location". */
+function renderLocationChip(c) {
+    let located = !!c.locationObjectId;
+    return m('button', {
+        type: 'button', 'data-testid': 'pb-cmp-location',
+        'data-location-id': c.locationObjectId || '',
+        class: (located ? CHIP : WARN_CHIP) + ' cursor-pointer hover:underline',
+        title: located ? 'Change or clear this scene\'s location' : 'Point this scene at a location from the book\'s Locations library',
+        onclick: openBoardLocation
+    }, located ? 'location set' : 'no location · set');
+}
+
+export function openBoardLocation() {
+    let c = board && board.composition;
+    if (!c || !sceneObjectId || isCoverMode()) return;
+    let sceneOid = sceneObjectId;
+    openSceneLocationDialog({
+        bookObjectId: bookObjectId,
+        scene: { objectId: sceneOid, title: sceneTitle(), locationObjectId: c.locationObjectId || null, locationVariantObjectId: c.locationVariantObjectId || null },
+        onOpenLocations: function () {
+            let route = editLink('pb', bookObjectId, { type: 'location' });
+            guardDirty(function () { m.route.set(route); }, [currentDirtyKey()]);
+        },
+        onDone: async function () {
+            am7client.clearCache('olio.pb.scene', true);
+            if (sceneOid === sceneObjectId && !isCoverMode()) await loadBoard(true);
+            if (composeApi.onSceneLocationChanged) await composeApi.onSceneLocationChanged(sceneOid);
+        }
+    });
 }
 
 function renderDegradations() {
@@ -2059,6 +2091,8 @@ function composeBookButton() {
  */
 export const composeApi = {
     dirtyKey: COMPOSE_DIRTY_KEY,
+    /** Set by the Edit workspace: called after the board's location chip changed the scene's location. */
+    onSceneLocationChanged: null,
     init: function (bookOid, sceneOid) {
         return init({ attrs: { bookObjectId: bookOid, sceneObjectId: sceneOid || null } });
     },

@@ -15,7 +15,7 @@
 import m from 'mithril';
 import { page } from '../core/pageClient.js';
 import { Dialog } from '../components/dialogCore.js';
-import { addScene, setSceneCharacters, setSceneLocation, listLocations } from './pictureBookWorkflow.js';
+import { addScene, setSceneCharacters, setSceneLocation, listLocations, listLocationProposals } from './pictureBookWorkflow.js';
 import { listCharacters } from './sceneExtractor.js';
 
 const SELECT = 'w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm';
@@ -207,9 +207,17 @@ export function openSceneLocationDialog(o) {
     let locOid = o.scene.locationObjectId || null;
     let varOid = o.scene.locationVariantObjectId || null;
     let saving = false;
+    let pending = null;    // open proposals, asked only when the library is empty (the Locations badge counts these)
+    let loadPending = function () {
+        Promise.resolve().then(function () { return listLocationProposals(o.bookObjectId, 'PROPOSED'); }).then(function (p) {
+            pending = (p && p.proposals ? p.proposals.length : 0);
+            m.redraw();
+        }).catch(function () { /* the plain empty state stands */ });
+    };
     listLocations(o.bookObjectId).then(function (r) {
         locs = (r && r.locations) || [];
         m.redraw();
+        if (!locs.length) loadPending();
     }).catch(function (e) {
         loadError = (e && e.message) || 'Load locations failed';
         locs = [];
@@ -244,9 +252,12 @@ export function openSceneLocationDialog(o) {
                 return m('div', { 'data-testid': 'pb-scene-location-dialog', class: 'space-y-3 text-sm' }, [
                     loadError ? m('div', { class: 'text-red-600', 'data-testid': 'pb-scene-location-error' }, loadError) : null,
                     locs == null ? m('div', { class: 'text-gray-500' }, 'Loading locations…') : null,
-                    locs && !locs.length && !loadError ? m('div', { class: 'text-gray-500', 'data-testid': 'pb-scene-location-empty' }, [
-                        'This book has no locations yet. ',
-                        o.onOpenLocations ? m('a', { href: '#', class: 'underline text-teal-700 dark:text-teal-300', onclick: function (e) { e.preventDefault(); Dialog.close(); o.onOpenLocations(); } }, 'Add them in Locations') : null
+                    locs && !locs.length && !loadError ? m('div', { class: 'text-gray-500', 'data-testid': 'pb-scene-location-empty', 'data-pending': pending != null ? String(pending) : '' }, [
+                        pending
+                            ? m('span', { 'data-testid': 'pb-scene-location-pending' }, 'This book has no locations yet, but ' + pending + ' location proposal' + (pending === 1 ? ' is' : 's are')
+                                + ' waiting for a decision. Accepting a proposal creates the location and points its scenes at it. ')
+                            : 'This book has no locations yet. ',
+                        o.onOpenLocations ? m('a', { href: '#', class: 'underline text-teal-700 dark:text-teal-300', onclick: function (e) { e.preventDefault(); Dialog.close(); o.onOpenLocations(); } }, pending ? 'Review proposals in Locations' : 'Add them in Locations') : null
                     ]) : null,
                     locs && locs.length ? m('label', { class: 'block' }, [
                         m('span', { class: LABEL }, 'Location'),

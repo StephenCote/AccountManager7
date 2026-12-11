@@ -25,11 +25,13 @@ const setSceneCharacters = vi.fn();
 const setSceneLocation = vi.fn();
 const listLocations = vi.fn();
 const listCharacters = vi.fn();
+const listLocationProposals = vi.fn();
 vi.mock('../workflows/pictureBookWorkflow.js', () => ({
     addScene: (...a) => addScene(...a),
     setSceneCharacters: (...a) => setSceneCharacters(...a),
     setSceneLocation: (...a) => setSceneLocation(...a),
-    listLocations: (...a) => listLocations(...a)
+    listLocations: (...a) => listLocations(...a),
+    listLocationProposals: (...a) => listLocationProposals(...a)
 }));
 vi.mock('../workflows/sceneExtractor.js', () => ({ listCharacters: (...a) => listCharacters(...a) }));
 
@@ -178,5 +180,40 @@ describe('openSceneLocationDialog', () => {
         expect(empty).not.toBeNull();
         empty.children[1].attrs.onclick({ preventDefault: () => {} });
         expect(onOpenLocations).toHaveBeenCalled();
+    });
+
+    it('an empty library with open proposals says so and links to review them (the Locations badge counts proposals)', async () => {
+        listLocations.mockResolvedValue({ locations: [] });
+        listLocationProposals.mockResolvedValue({ proposals: Array.from({ length: 41 }, (_, i) => ({ objectId: 'p' + i })) });
+        const onOpenLocations = vi.fn();
+        openSceneLocationDialog({ bookObjectId: 'bk', scene: { objectId: 's3' }, onOpenLocations });
+        await flush();
+        await flush();
+        expect(listLocationProposals).toHaveBeenCalledWith('bk', 'PROPOSED');
+        let empty = find(view(), 'pb-scene-location-empty');
+        expect(empty.attrs['data-pending']).toBe('41');
+        expect(JSON.stringify(find(view(), 'pb-scene-location-pending'))).toContain('41 location proposals are waiting for a decision');
+        expect(JSON.stringify(empty.children[1])).toContain('Review proposals in Locations');
+        empty.children[1].attrs.onclick({ preventDefault: () => {} });
+        expect(onOpenLocations).toHaveBeenCalled();
+    });
+
+    it('a failed proposals read leaves the plain empty state, never an error', async () => {
+        listLocations.mockResolvedValue({ locations: [] });
+        listLocationProposals.mockRejectedValue(new Error('boom'));
+        openSceneLocationDialog({ bookObjectId: 'bk', scene: { objectId: 's4' } });
+        await flush();
+        await flush();
+        expect(find(view(), 'pb-scene-location-error')).toBeNull();
+        expect(find(view(), 'pb-scene-location-pending')).toBeNull();
+        expect(JSON.stringify(find(view(), 'pb-scene-location-empty'))).toContain('This book has no locations yet.');
+    });
+
+    it('a populated library never asks for proposals', async () => {
+        listLocationProposals.mockClear();
+        listLocations.mockResolvedValue(LOCS);
+        openSceneLocationDialog({ bookObjectId: 'bk', scene: { objectId: 's5' } });
+        await flush();
+        expect(listLocationProposals).not.toHaveBeenCalled();
     });
 });

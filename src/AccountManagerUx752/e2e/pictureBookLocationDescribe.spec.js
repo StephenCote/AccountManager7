@@ -136,6 +136,45 @@ test('Render tab shows the Background panel before the first render', async ({ p
     await expect(page.locator('[data-testid="pb-loc-card"][data-location-id="' + locationObjectId + '"]')).toBeVisible({ timeout: 30000 });
 });
 
+test('Composition board: the location chip clears and sets the scene location', async ({ page, request }) => {
+    test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set (composing the scene needs the live LLM)');
+    test.setTimeout(5 * 60 * 1000);
+    const chatConfigName = await ensureChatConfig(request, null);
+    const comp = await expectStatus(await api.post(PB + '/' + bookObjectId + '/scene/' + sceneObjectId + '/compose', { data: { chatConfigName }, timeout: 240000 }), 200, 'compose scene');
+    console.log(TAG + ' compose -> ' + JSON.stringify(comp).slice(0, 200));
+
+    await loginAsSharedUser(page);
+    await page.goto('/#!/picture-book/' + bookObjectId + '/edit/scenes/' + sceneObjectId + '?tab=composition', { timeout: 30000 });
+    const chip = page.getByTestId('pb-cmp-location');
+    await expect(chip).toHaveText('location set', { timeout: 60000 });
+    await expect(chip).toHaveAttribute('data-location-id', locationObjectId);
+
+    // Clear through the dialog the chip opens
+    await chip.click();
+    const dlg = page.getByTestId('pb-scene-location-dialog');
+    await expect(dlg).toBeVisible({ timeout: 30000 });
+    await expect(page.getByTestId('pb-scene-location-select')).toHaveValue(locationObjectId, { timeout: 30000 });
+    let put = page.waitForResponse(r => r.url().includes('/scene/' + sceneObjectId + '/location') && r.request().method() === 'PUT', { timeout: 60000 });
+    await page.getByTestId('pb-scene-location-clear').click();
+    expect((await put).status(), 'clear PUT').toBe(200);
+    await expect(chip).toHaveText('no location · set', { timeout: 30000 });
+
+    // Set it again
+    await chip.click();
+    await expect(dlg).toBeVisible({ timeout: 30000 });
+    await page.getByTestId('pb-scene-location-select').selectOption(locationObjectId);
+    put = page.waitForResponse(r => r.url().includes('/scene/' + sceneObjectId + '/location') && r.request().method() === 'PUT', { timeout: 60000 });
+    await page.getByTestId('pb-scene-location-apply').click();
+    const putResp = await put;
+    expect(putResp.status(), 'set PUT').toBe(200);
+    expect(putResp.request().postDataJSON().locationObjectId).toBe(locationObjectId);
+    await expect(chip).toHaveText('location set', { timeout: 30000 });
+
+    // The Edit workspace re-read the book, so the Page tab's button names the location
+    await page.getByTestId('pb-scene-tab-page').click();
+    await expect(page.getByTestId('pb-page-set-location')).toContainText(LOC.name, { timeout: 30000 });
+});
+
 test('Describe visually proposes a description; only Save persists it', async ({ page, request }) => {
     test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set (live LLM)');
     test.setTimeout(5 * 60 * 1000);
