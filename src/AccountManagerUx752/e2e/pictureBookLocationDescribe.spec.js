@@ -136,6 +136,31 @@ test('Render tab shows the Background panel before the first render', async ({ p
     await expect(page.locator('[data-testid="pb-loc-card"][data-location-id="' + locationObjectId + '"]')).toBeVisible({ timeout: 30000 });
 });
 
+test('Render section warns before generating when scenes have no location', async ({ page }) => {
+    test.setTimeout(3 * 60 * 1000);
+    const sr = await expectStatus(await api.post(REST + '/model/search', {
+        data: { schema: 'io.query', type: 'olio.pb.book', fields: [{ name: 'objectId', comparator: 'equals', value: bookObjectId }],
+            request: ['id', 'objectId', 'groupId', 'groupPath'], recordCount: 1, cache: false }
+    }), 200, 'olio.pb.book search');
+    const book = sr.results[0];
+    await expectStatus(await api.post(REST + '/model', {
+        data: { schema: 'olio.pb.scene', name: 'Scene ' + bookSlug + ' 2', groupId: book.groupId, groupPath: book.groupPath,
+            book: { schema: 'olio.pb.book', id: book.id, objectId: bookObjectId }, sceneIndex: 2, title: 'The Road Out', setting: 'A windswept hill road at dusk' }
+    }), 200, 'POST unlocated scene 2');
+
+    await loginAsSharedUser(page);
+    const proposalsRead = page.waitForResponse(r => /\/locations\/proposed\?status=proposed$/.test(r.url()), { timeout: 60000 });
+    await page.goto('/#!/picture-book/' + bookObjectId + '/edit/render', { timeout: 30000 });
+    expect((await proposalsRead).status(), 'Render reads the open proposals').toBe(200);
+    const warn = page.getByTestId('pb-render-location-warning');
+    await expect(warn).toBeVisible({ timeout: 30000 });
+    await expect(warn).toHaveAttribute('data-unlocated', '1');
+    await expect(warn).toHaveAttribute('data-pending', '0');
+    await expect(warn).toContainText('1 of 2 scenes have no location');
+    await page.getByTestId('pb-render-location-warning-link').click();
+    await expect(page).toHaveURL(new RegExp('#!/picture-book/' + bookObjectId + '/edit/locations'), { timeout: 30000 });
+});
+
 test('Composition board: the location chip clears and sets the scene location', async ({ page, request }) => {
     test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set (composing the scene needs the live LLM)');
     test.setTimeout(5 * 60 * 1000);

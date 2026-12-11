@@ -29,19 +29,24 @@ const BOUND_PLAN = {
     intent: { promptOverride: null, raw: false }
 };
 
-let edit, origFetch, calls, nextPlan;
+let edit, origFetch, calls, nextPlan, nextProposals;
 
 beforeEach(async () => {
     origFetch = global.fetch;
     edit = await import('../features/pictureBookEdit.js');
     calls = [];
     nextPlan = BOUND_PLAN;
+    nextProposals = 0;
     global.fetch = vi.fn(async (u, init) => {
         let url = restPath(u);
         let method = (init && init.method) || 'GET';
         calls.push({ method, url, body: init && typeof init.body === 'string' ? JSON.parse(init.body) : null });
         if (method === 'POST' && /\/scene\/[^/]+\/plan$/.test(url)) {
             return typeof nextPlan === 'number' ? jsonResponse(nextPlan, { error: 'Scene not found' }) : jsonResponse(200, nextPlan);
+        }
+        if (method === 'GET' && /\/locations\/proposed\?status=proposed$/.test(url)) {
+            if (nextProposals === 'fail') return jsonResponse(500, { error: 'boom' });
+            return jsonResponse(200, { proposals: Array.from({ length: nextProposals }, (_, i) => ({ objectId: 'p' + i, proposedName: 'P' + i })) });
         }
         return jsonResponse(404, { error: 'unexpected ' + method + ' ' + url });
     });
@@ -111,5 +116,52 @@ describe('BackgroundPanel', () => {
         q(root, 'pb-render-bg-refresh').click();
         await waitFor(() => q(root, 'pb-render-bg-text'));
         expect(calls.filter(c => /\/plan$/.test(c.url))).toHaveLength(2);
+    });
+    it('an unbound scene in a book with open proposals names them; a bound scene never asks', async () => {
+        nextProposals = 41;
+        let root = mount({ objectId: 's1', locationObjectId: 'L1', locationName: 'The Quay' });
+        await waitFor(() => q(root, 'pb-render-bg-text'));
+        await new Promise(r => setTimeout(r, 10));
+        expect(calls.some(c => /\/locations\/proposed/.test(c.url))).toBe(false);
+        m.mount(root, null);
+
+        nextPlan = { location: { description: 'Rain on the docks.' }, degradations: [], intent: {} };
+        edit.__resetPendingProposalsForTest();
+        root = mount({ objectId: 's2' });
+        await waitFor(() => q(root, 'pb-render-bg-pending'));
+        expect(q(root, 'pb-render-bg-pending').textContent).toContain('41 location proposals are waiting in Locations');
+        expect(calls.filter(c => /\/locations\/proposed\?status=proposed$/.test(c.url))).toHaveLength(1);
+    });
+});
+
+describe('locationWarning (pre-render)', () => {
+    const P = (loc) => ({ objectId: 'x', locationObjectId: loc || null });
+    it('is null when every scene has a location', () => {
+        expect(edit.locationWarning([P('L1'), P('L2')], 3)).toBeNull();
+        expect(edit.locationWarning([], 3)).toBeNull();
+    });
+    it('names the unlocated scenes and the open proposals', () => {
+        let w = edit.locationWarning([P(), P('L1'), P()], 41);
+        expect(w).toMatchObject({ unlocated: 2, total: 3, pending: 41, action: 'Review proposals' });
+        expect(w.text).toBe('2 of 3 scenes have no location: their backgrounds come only from setting text, so the same place can look different from page to page.'
+            + ' 41 location proposals are waiting in Locations; accepting them creates the locations and points their scenes at them.');
+    });
+    it('all unlocated with no proposals (or an unknown count) points at Locations', () => {
+        let w = edit.locationWarning([P(), P()], 0);
+        expect(w.text).toBe('None of the 2 scenes has a location: their backgrounds come only from setting text, so the same place can look different from page to page.');
+        expect(w.action).toBe('Open Locations');
+        expect(edit.locationWarning([P()], null)).toMatchObject({ pending: 0, action: 'Open Locations' });
+        expect(edit.locationWarning([P()], 1).text).toContain('This scene has no location');
+        expect(edit.locationWarning([P(), P()], 1).text).toContain('1 location proposal is waiting');
+    });
+    it('a failed proposals read leaves the count unknown', async () => {
+        nextProposals = 'fail';
+        edit.__resetPendingProposalsForTest();
+        expect(await edit.refreshPendingProposals('B1')).toBeNull();
+        expect(edit.pendingProposalCount('B1')).toBeNull();
+        nextProposals = 5;
+        expect(await edit.refreshPendingProposals('B1')).toBe(5);
+        expect(edit.pendingProposalCount('B1')).toBe(5);
+        expect(edit.pendingProposalCount('B2')).toBeNull();
     });
 });

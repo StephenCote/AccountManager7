@@ -18,7 +18,7 @@ import { btn, BTN, BTN_PRIMARY, BTN_DANGER } from '../components/buttons.js';
 import { chip, metaText } from '../components/pageHeader.js';
 import { registerDirty, unregisterDirty, guardedRoute, guardDirty } from '../components/dirtyGuard.js';
 import { renderChatConfigControl } from '../components/pbChatConfig.js';
-import { summarizeHealth, planScene, normalizePlan } from '../workflows/pictureBookWorkflow.js';
+import { summarizeHealth, planScene, normalizePlan, listLocationProposals } from '../workflows/pictureBookWorkflow.js';
 import { editLink, editRoute, readRoute, ensureSelection } from '../workflows/bookWorkspaceNav.js';
 import { pbBookApi } from './pictureBook.js';
 import { imageViewAttrs } from '../components/imageViewLink.js';
@@ -429,6 +429,7 @@ export const BackgroundPanel = {
             st0.summary = backgroundSummary(plan);
             st0.loading = false;
             m.redraw();
+            if (!st0.summary.locationId && pendingProposalCount(bookId) == null) refreshPendingProposals(bookId);
         }, function (e) {
             if (st0.key !== key) return;
             st0.summary = null;
@@ -459,8 +460,13 @@ export const BackgroundPanel = {
                     ? [m('span', { class: 'text-gray-500' }, 'Location: '), m('span', { 'data-testid': 'pb-render-bg-location' },
                         (scene.locationName || 'bound location') + (scene.locationVariantName ? ' / ' + scene.locationVariantName : '')),
                         ' · ', locLink('Edit description / render it')]
-                    : m('span', { 'data-testid': 'pb-render-bg-unbound', class: 'text-amber-700 dark:text-amber-300' },
-                        'No location is set for this scene, so the background comes only from the scene’s own setting text. Set a location to give it a reviewed description and a rendered background.')),
+                    : m('span', { 'data-testid': 'pb-render-bg-unbound', class: 'text-amber-700 dark:text-amber-300' }, [
+                        'No location is set for this scene, so the background comes only from the scene’s own setting text. Set a location to give it a reviewed description and a rendered background.',
+                        pendingProposalCount(ctx.bookObjectId)
+                            ? m('span', { 'data-testid': 'pb-render-bg-pending' }, ' ' + pendingProposalCount(ctx.bookObjectId) + ' location proposal'
+                                + (pendingProposalCount(ctx.bookObjectId) === 1 ? ' is' : 's are') + ' waiting in Locations; accepting one creates the location and points its scenes at it.')
+                            : null
+                    ])),
                 sm.override
                     ? m('div', { 'data-testid': 'pb-render-bg-override', class: 'text-xs text-amber-700 dark:text-amber-300 mb-1' },
                         'This scene has a Prompt override on its Composition board; it replaces the background text below.')
@@ -621,8 +627,61 @@ export const scenesSection = {
 
 // ── Render ──────────────────────────────────────────────────────────────
 
+// Open location proposals for the book, read when Render (section or a scene's tab) is entered. A proposal is not a
+// location until it is accepted, so scenes it would cover still render with a text-only background.
+let pendingProposals = { bookId: null, count: null };
+
+export function refreshPendingProposals(bookId) {
+    if (!bookId) return Promise.resolve(null);
+    pendingProposals = { bookId: bookId, count: pendingProposals.bookId === bookId ? pendingProposals.count : null };
+    return Promise.resolve().then(function () { return listLocationProposals(bookId, 'PROPOSED'); }).then(function (r) {
+        if (pendingProposals.bookId !== bookId) return null;
+        pendingProposals.count = (r && r.proposals ? r.proposals.length : 0);
+        m.redraw();
+        return pendingProposals.count;
+    }).catch(function () { return null; });   // unknown stays null: the warning then names only the unlocated scenes
+}
+
+export function pendingProposalCount(bookId) {
+    return pendingProposals.bookId === bookId ? pendingProposals.count : null;
+}
+
+export function __resetPendingProposalsForTest() { pendingProposals = { bookId: null, count: null }; }
+
+/**
+ * The pre-render location warning, pure: null when every scene has a location. `pending` is the open proposal count
+ * (null = unknown). Scenes without a location get a background from their own setting text only, so it can differ
+ * from page to page; accepting proposals creates the locations and points their scenes at them.
+ */
+export function locationWarning(pages, pending) {
+    let list = Array.isArray(pages) ? pages : [];
+    let unlocated = list.filter(function (p) { return p && !p.locationObjectId; }).length;
+    if (!unlocated) return null;
+    let head = unlocated === list.length
+        ? (list.length === 1 ? 'This scene has no location' : 'None of the ' + list.length + ' scenes has a location')
+        : unlocated + ' of ' + list.length + ' scenes have no location';
+    let text = head + ': their backgrounds come only from setting text, so the same place can look different from page to page.';
+    if (pending) {
+        text += ' ' + pending + ' location proposal' + (pending === 1 ? ' is' : 's are') + ' waiting in Locations; accepting them creates the locations and points their scenes at them.';
+    }
+    return { unlocated: unlocated, total: list.length, pending: pending || 0, text: text, action: pending ? 'Review proposals' : 'Open Locations' };
+}
+
+function renderLocationWarning(ctx, pages, testid) {
+    let w = locationWarning(pages, pendingProposalCount(ctx.bookObjectId));
+    if (!w) return null;
+    return m('div', { 'data-testid': testid, 'data-unlocated': String(w.unlocated), 'data-pending': String(w.pending), class: 'p-3 rounded bg-amber-50 dark:bg-amber-900/20 text-sm text-amber-800 dark:text-amber-200' }, [
+        m('span', { class: 'material-symbols-outlined text-sm align-middle mr-1' }, 'warning'),
+        w.text + ' ',
+        m('a', {
+            href: '#!' + editLink('pb', ctx.bookObjectId, { type: 'location' }), 'data-testid': testid + '-link',
+            class: 'underline', onclick: function (e) { e.preventDefault(); guardedRoute(editLink('pb', ctx.bookObjectId, { type: 'location' })); }
+        }, w.action)
+    ]);
+}
+
 export const renderSection = {
-    init: function (ctx) { pbBookApi.ensureBook(ctx.bookObjectId); pbBookApi.loadStyleDescribed(); },
+    init: function (ctx) { pbBookApi.ensureBook(ctx.bookObjectId); pbBookApi.loadStyleDescribed(); refreshPendingProposals(ctx.bookObjectId); },
     status: function (ctx) {
         let s = st();
         if (s.bookObjectId !== ctx.bookObjectId || s.loading) return null;
@@ -649,6 +708,7 @@ export const renderSection = {
         let gate = pbBookApi.renderGate();
         return m('div', { class: 'max-w-4xl space-y-4', 'data-testid': 'pb-render-section' }, [
             gate.needsStyle ? m('div', { class: 'p-3 rounded bg-amber-50 dark:bg-amber-900/20' }, pbBookApi.renderNeedsStyle('pb2-render-needs-style')) : null,
+            s.loading && !s.pages.length ? null : renderLocationWarning(ctx, s.pages, 'pb-render-location-warning'),
             pbBookApi.renderRenderSettings(),
             m('div', { class: 'max-w-md' }, renderChatConfigControl({
                 testid: 'pb-render-chat-config', ref: s.chatConfig, resolving: s.chatConfigResolving,
