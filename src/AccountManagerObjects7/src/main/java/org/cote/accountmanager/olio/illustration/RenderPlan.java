@@ -991,6 +991,9 @@ public final class RenderPlan {
 		private final String policy;
 		private final boolean referenced;
 		private final String referenceStage;
+		/// How many figures a text (extra / crowd) row stands for: the olio.pb.sceneActor count. 0 = not known
+		/// (a legacy row, a character row, a plan built without a composition); written only when known.
+		private final int count;
 
 		public Actor(String actorId, String name, String role, String description, boolean referenced) {
 			this(new Builder(actorId).name(name).role(role).identity(description == null ? null : new Identity(null, null, description)).referenced(referenced));
@@ -1014,6 +1017,12 @@ public final class RenderPlan {
 			this.referenced = b.referenced;
 			/// a referenced actor with no stage named is a pre-P5-2 plan: its reference went into BASE
 			this.referenceStage = (b.referenced && b.referenceStage == null ? STAGE_BASE : b.referenceStage);
+			this.count = Math.max(0, b.count);
+		}
+
+		/// The figure count of a text row; 0 when not known. See the field.
+		public int getCount() {
+			return count;
 		}
 
 		public String getActorId() {
@@ -1111,6 +1120,9 @@ public final class RenderPlan {
 			m.put("policy", policy);
 			m.put("referenced", referenced);
 			m.put("referenceStage", referenceStage);
+			if(count > 0) {
+				m.put("count", count);
+			}
 			return m;
 		}
 
@@ -1129,7 +1141,8 @@ public final class RenderPlan {
 				.outfit(Outfit.fromMap(mapOf(m, "outfit")))
 				.policy(str(m, "policy"))
 				.referenced(boolOf(m, "referenced"))
-				.referenceStage(str(m, "referenceStage"));
+				.referenceStage(str(m, "referenceStage"))
+				.count(intOf(m, "count", 0));
 			Identity identity = Identity.fromMap(mapOf(m, "identity"));
 			if(identity == null) {
 				String legacy = str(m, "description");
@@ -1157,9 +1170,16 @@ public final class RenderPlan {
 			private String policy;
 			private boolean referenced;
 			private String referenceStage;
+			private int count;
 
 			public Builder(String actorId) {
 				this.actorId = actorId;
+			}
+
+			/// The figure count of a text row; 0 (the default) = not known.
+			public Builder count(int count) {
+				this.count = count;
+				return this;
 			}
 
 			public Builder characterId(String characterId) {

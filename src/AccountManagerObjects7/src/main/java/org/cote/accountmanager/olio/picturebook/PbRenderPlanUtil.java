@@ -953,7 +953,9 @@ public final class PbRenderPlanUtil {
 				String text = (count > 1 && rowText != null ? count + " " + rowText : rowText);
 				actorId = rowOid;
 				name = rowName;
-				b = new RenderPlan.Actor.Builder(actorId).name(name).identity(new RenderPlan.Identity(null, null, text));
+				/// the count travels too, so the compiler can tell one figure (count 1) from an unknown count (0) - without it
+				/// a single CROWD / EXTRA row ("his wife") compiled as "Several his wife."
+				b = new RenderPlan.Actor.Builder(actorId).name(name).identity(new RenderPlan.Identity(null, null, text)).count(count);
 				entry = new ActorEntry(b, name, actorId, priority, order, false);
 			}
 			else {

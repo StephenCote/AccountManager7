@@ -18,7 +18,8 @@ import org.cote.accountmanager.schema.type.PbStrategyEnumType;
 /// the strategy is DIRECT_REFERENCE and the actor carries a reference, otherwise "Place the people
 /// described below in ..." - wrapped around MAIN, the promptOverride else the location description),
 /// one sentence per actor (foreground roles as "The first person is ...", named background as "In the
-/// background, ...", extras and crowds as "Several ..."), elements grouped by importance as "With a;
+/// background, ...", extras and crowds as "Several ..." - or "In the background, ..." for a row whose count is 1,
+/// or the planner's "N ..." for a count above 1), elements grouped by importance as "With a;
 /// b. ", STYLE once, then the fixed composition rules ported from SWUtil.buildFlux2ScenePrompt. LoRA
 /// tags are appended outside the budget.
 ///
@@ -136,7 +137,7 @@ public final class Flux2Compiler implements PromptCompiler {
 				if(body == null) {
 					continue;
 				}
-				extras.add((startsWithDigit(body) ? body : "Several " + body) + SENTENCE_END);
+				extras.add(extraSentence(body, a.getCount()));
 				extraNames.add(name != null ? name : text);
 			}
 			else {
@@ -267,6 +268,19 @@ public final class Flux2Compiler implements PromptCompiler {
 
 		String prompt = SDUtil.appendLoraTags(joined, loras);
 		return new CompiledPrompt(prompt, negative, tokens);
+	}
+
+	/// One extra / crowd row's sentence. A body that already leads with a number (the planner writes "3 guards" for a
+	/// count above 1) is spoken as-is; a row known to be ONE figure takes the background sentence ("In the background,
+	/// his wife."); only an unknown count (0: legacy rows, plans built without a composition) says "Several ...".
+	static String extraSentence(String body, int count) {
+		if(startsWithDigit(body)) {
+			return body + SENTENCE_END;
+		}
+		if(count == 1) {
+			return "In the background, " + body + SENTENCE_END;
+		}
+		return "Several " + body + SENTENCE_END;
 	}
 
 	/// "<name>, <identity.text>[, <outfit.text>][, <pose>][, <expression>][, <action>][, facing <facing>]", or null

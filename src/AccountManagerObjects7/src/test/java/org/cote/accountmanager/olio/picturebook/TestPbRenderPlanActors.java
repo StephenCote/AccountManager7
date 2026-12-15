@@ -35,6 +35,7 @@ import org.cote.accountmanager.olio.CivilUtil;
 import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.OlioContextUtil;
 import org.cote.accountmanager.olio.illustration.CompiledPrompt;
+import org.cote.accountmanager.olio.illustration.Flux2Compiler;
 import org.cote.accountmanager.olio.illustration.ModelResolver;
 import org.cote.accountmanager.olio.illustration.ModelTaskKeys;
 import org.cote.accountmanager.olio.illustration.QualityPresets;
@@ -254,6 +255,18 @@ public class TestPbRenderPlanActors extends BaseTest {
 				assertFalse("no compose handle reaches a compiled prompt: " + cp.getPrompt(), cp.getPrompt().contains(PbComposeUtil.ACTOR_NAME_PREFIX + oidOf(comp)));
 				assertFalse("no bare count reaches a compiled prompt: " + cp.getPrompt(), cp.getPrompt().contains("1 a pile"));
 			}
+
+			/// The row's count travels on the plan (and through the persisted JSON), so the FLUX.2 compiler can tell one
+			/// figure from an unknown count: Strains scene 2 compiled a count-1 CROWD row as "Several his wife."
+			assertEquals("crowd count on the plan", 3, crowdA.getCount());
+			assertEquals("single extra count on the plan", 1, pileA.getCount());
+			RenderPlan reread = RenderPlan.fromJson(plan.toJson());
+			assertEquals("count survives the plan JSON", 1, actorById(reread.getActors(), oidOf(pileRow)).getCount());
+			String fluxPrompt = new Flux2Compiler().compile(reread, RenderPlan.STAGE_BASE, null).getPrompt();
+			log("flux2 prompt: " + fluxPrompt);
+			assertFalse("a count-1 row is not 'Several': " + fluxPrompt, fluxPrompt.contains("Several a pile"));
+			assertTrue("a count-1 row is one background figure: " + fluxPrompt, fluxPrompt.contains("In the background, a pile of belongings. "));
+			assertTrue("a crowd keeps its number: " + fluxPrompt, fluxPrompt.contains("3 dockhands. "));
 
 			List<RenderPlan.Element> elements = plan.getElements();
 			assertEquals("two elements", 2, elements.size());

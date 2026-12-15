@@ -272,6 +272,30 @@ public class TestFlux2Compiler {
 		assertFalse(Flux2Compiler.usesReferences(null));
 	}
 
+	/// Strains scene 2 ("The Emergency Request"): the composer stored the wife as a CROWD row, count 1, no character.
+	/// That compiled as "Several his wife." and the render staged four women. A count-1 row is one figure.
+	@Test
+	public void crowdRowOfOneIsNotSeveral() {
+		RenderPlan p = base(PbStrategyEnumType.DIRECT_REFERENCE)
+			.actor(actor("a1", "Alex", RenderPlan.ROLE_HERO, "a tall man", true, 1))
+			.actor(new Actor.Builder("a2").role(RenderPlan.ROLE_CROWD).identity(new RenderPlan.Identity(null, null, "his wife")).count(1).build())
+			.actor(new Actor.Builder("a3").role(RenderPlan.ROLE_NAMED_BACKGROUND).identity(new RenderPlan.Identity(null, null, "dog named Blix")).build())
+			.build();
+		String prompt = compiler.compile(p, RenderPlan.STAGE_BASE, null).getPrompt();
+		assertFalse(prompt, prompt.contains("Several"));
+		assertTrue(prompt, prompt.contains("In the background, dog named Blix. In the background, his wife. "));
+
+		/// the round trip keeps the count, so a re-read plan compiles the same
+		RenderPlan back = RenderPlan.fromJson(p.toJson());
+		assertEquals(1, back.getActors().get(1).getCount());
+		assertEquals(prompt, compiler.compile(back, RenderPlan.STAGE_BASE, null).getPrompt());
+
+		/// the other two shapes are unchanged: a count above 1 is spoken by the planner as "N ...", an unknown count says Several
+		assertEquals("3 guards. ", Flux2Compiler.extraSentence("3 guards", 3));
+		assertEquals("Several onlookers. ", Flux2Compiler.extraSentence("onlookers", 0));
+		assertEquals("Several onlookers. ", Flux2Compiler.extraSentence("onlookers", 4));
+	}
+
 	@Test
 	public void everyRoleHasItsSentence() {
 		Actor hero = new Actor.Builder("a1").characterId("ch-1").name("Jideon").role(RenderPlan.ROLE_HERO).priority(1)
