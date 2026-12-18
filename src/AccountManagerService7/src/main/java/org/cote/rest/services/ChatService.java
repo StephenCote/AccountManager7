@@ -293,8 +293,22 @@ public class ChatService {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response initializePromptLibrary(@Context HttpServletRequest request){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
-		ChatLibraryUtil.populatePromptDefaults(user);
-		return Response.status(200).entity("{\"status\":\"ok\"}").build();
+		/// Reports what the seed did: {status, created[], exists[], failed[]}. status is "error" when the
+		/// seed could not run (no org context / library dir) or any entry failed, otherwise "ok".
+		java.util.Map<String, java.util.List<String>> seed = ChatLibraryUtil.populatePromptDefaults(user);
+		java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+		boolean ran = !seed.isEmpty();
+		boolean anyFailed = ran && !seed.get(ChatLibraryUtil.SEED_FAILED).isEmpty();
+		out.put("status", (!ran || anyFailed) ? "error" : "ok");
+		out.put(ChatLibraryUtil.SEED_CREATED, ran ? seed.get(ChatLibraryUtil.SEED_CREATED) : java.util.List.of());
+		out.put(ChatLibraryUtil.SEED_EXISTS, ran ? seed.get(ChatLibraryUtil.SEED_EXISTS) : java.util.List.of());
+		out.put(ChatLibraryUtil.SEED_FAILED, ran ? seed.get(ChatLibraryUtil.SEED_FAILED) : java.util.List.of());
+		try {
+			return Response.status(200).entity(new ObjectMapper().writeValueAsString(out)).build();
+		} catch (Exception e) {
+			logger.error("Failed to serialize prompt library seed result: " + e.getMessage());
+			return Response.status(500).entity("{\"status\":\"error\"}").build();
+		}
 	}
 
 	@RolesAllowed({"admin","user"})

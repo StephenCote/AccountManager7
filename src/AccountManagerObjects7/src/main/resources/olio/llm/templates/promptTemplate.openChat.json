@@ -1,6 +1,6 @@
 {
 	"schema": "olio.llm.promptTemplate",
-	"name": "Open Chat Template",
+	"name": "openChat",
 	"description": "Simple open chat template without character roleplay or episodes",
 	"templateVersion": 1,
 	"role": "system",

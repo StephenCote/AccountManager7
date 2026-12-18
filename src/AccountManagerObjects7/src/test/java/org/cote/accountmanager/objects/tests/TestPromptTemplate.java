@@ -86,7 +86,7 @@ public class TestPromptTemplate extends BaseTest {
 
 		try {
 			// Load structured template from resource
-			BaseRecord template = loadTemplate("olio/llm/prompt.openChat.json");
+			BaseRecord template = loadTemplate("olio/llm/templates/promptTemplate.openChat.json");
 			assertNotNull("Open Chat template should load", template);
 
 			// Create OlioContext with characters (required for token resolution in dynamic rules)
@@ -135,7 +135,7 @@ public class TestPromptTemplate extends BaseTest {
 
 		try {
 			// Load structured template
-			BaseRecord template = loadTemplate("olio/llm/prompt.rpg.json");
+			BaseRecord template = loadTemplate("olio/llm/templates/promptTemplate.rpg.json");
 			assertNotNull("RPG template should load", template);
 
 			// Create a full OlioContext with characters
@@ -196,6 +196,24 @@ public class TestPromptTemplate extends BaseTest {
 				iPics = composed.indexOf("PICS: "), iWard = composed.indexOf("WARDROBE: ");
 			assertTrue("Sections out of order: rules=" + iRules + " age=" + iAge + " format=" + iFmt + " pics=" + iPics + " wardrobe=" + iWard,
 				iRules >= 0 && iRules < iAge && iAge < iFmt && iFmt < iPics && iPics < iWard);
+			/// Rules and gender perspectives are folded into the template (alg2), not pulled from the
+			/// promptConfig's responseRules / malePerspective / femalePerspective via ${dynamicRules}.
+			assertTrue("RPG should carry its own response rules", composed.contains("Respond ONLY FOR " + sysFirstName));
+			assertTrue("RPG should carry its own revision rules", composed.contains("ALWAYS Revise Response When You (assistant playing"));
+			assertTrue("RPG should carry the consent boundary rule", composed.contains("without clear prior consent or established mutual context"));
+			String sysGender = chatConfig.get("systemCharacter.gender");
+			String malePerspective = "rather than defaulting to aggression or status-seeking";
+			String femalePerspective = "rather than defaulting to pet names or emotional framing";
+			if ("male".equalsIgnoreCase(sysGender)) {
+				assertTrue("Male system character should get the male perspective", composed.contains(malePerspective));
+				assertFalse("Male system character must not get the female perspective", composed.contains(femalePerspective));
+			} else if ("female".equalsIgnoreCase(sysGender)) {
+				assertTrue("Female system character should get the female perspective", composed.contains(femalePerspective));
+				assertFalse("Female system character must not get the male perspective", composed.contains(malePerspective));
+			}
+			assertFalse("Old promptConfig male perspective must not appear", composed.contains("Stoicism is strength"));
+			assertFalse("Old promptConfig female perspective must not appear", composed.contains("Incorporate phrases like"));
+			logger.info("RPG system character gender=" + sysGender);
 			logger.info("RPG composed system prompt:\n" + composed);
 
 			logger.info("Composed RPG system (" + composed.length() + " chars), user (" + userComposed.length() + " chars), assistant (" + assistComposed.length() + " chars)");
@@ -219,7 +237,7 @@ public class TestPromptTemplate extends BaseTest {
 
 		try {
 			// Load structured template
-			BaseRecord template = loadTemplate("olio/llm/prompt.sms.json");
+			BaseRecord template = loadTemplate("olio/llm/templates/promptTemplate.sms.json");
 			assertNotNull("SMS template should load", template);
 
 			// Create OlioContext for characters
@@ -275,7 +293,7 @@ public class TestPromptTemplate extends BaseTest {
 
 		try {
 			// Load structured template
-			BaseRecord template = loadTemplate("olio/llm/prompt.memoryChat.json");
+			BaseRecord template = loadTemplate("olio/llm/templates/promptTemplate.memoryChat.json");
 			assertNotNull("Memory Chat template should load", template);
 
 			// Create OlioContext with characters
@@ -346,7 +364,7 @@ public class TestPromptTemplate extends BaseTest {
 
 		try {
 			// Load template
-			BaseRecord template = loadTemplate("olio/llm/prompt.openChat.json");
+			BaseRecord template = loadTemplate("olio/llm/templates/promptTemplate.openChat.json");
 			assertNotNull("Template should load", template);
 
 			// Create OlioContext with characters
@@ -423,7 +441,7 @@ public class TestPromptTemplate extends BaseTest {
 
 		try {
 			// Load RPG template
-			BaseRecord template = loadTemplate("olio/llm/prompt.rpg.json");
+			BaseRecord template = loadTemplate("olio/llm/templates/promptTemplate.rpg.json");
 			assertNotNull("RPG template should load", template);
 
 			// Create full OlioContext

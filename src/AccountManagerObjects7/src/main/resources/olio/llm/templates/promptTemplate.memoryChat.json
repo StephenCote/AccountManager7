@@ -1,6 +1,6 @@
 {
 	"schema": "olio.llm.promptTemplate",
-	"name": "Memory Chat Template",
+	"name": "memoryChat",
 	"description": "Chat template with full memory injection support for cross-session continuity",
 	"templateVersion": 1,
 	"role": "system",

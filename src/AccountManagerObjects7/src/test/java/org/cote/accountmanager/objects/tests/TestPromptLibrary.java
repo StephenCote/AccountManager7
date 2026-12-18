@@ -189,7 +189,8 @@ public class TestPromptLibrary extends BaseTest {
 				"contentAnalysis", "coding", "summary",
 				"pictureBook.extract-scenes", "pictureBook.extract-chunk", "pictureBook.extract-character",
 				"pictureBook.scene-blurb", "pictureBook.landscape-prompt", "pictureBook.scene-image-prompt",
-				"pictureBook.compose-scene" }) {
+				"pictureBook.compose-scene",
+				"rpg", "openChat", "sms", "memoryChat" }) {
 			assertTrue("Should include '" + required + "' — got " + nameList, nameList.contains(required));
 		}
 		assertEquals("Template names must be unique", nameList.size(), new java.util.HashSet<>(nameList).size());
@@ -392,6 +393,54 @@ public class TestPromptLibrary extends BaseTest {
 			logger.error(e);
 			e.printStackTrace();
 			fail("testPromptOnlyPopulation failed: " + e.getMessage());
+		}
+	}
+
+	/// The chat-session templates (rpg, openChat, sms, memoryChat) used to live outside
+	/// templates/ and were never seeded. populatePromptDefaults must now put each into the library
+	/// exactly once, report it, and create nothing on a re-run (the LLM Debug "Load default prompts"
+	/// button calls this through POST /rest/chat/library/prompt/init).
+	@Test
+	public void testPopulatePromptDefaultsSeedsChatTemplates() {
+		OrganizationContext testOrgContext = getTestOrganization("/Development/PromptLibTest2");
+		BaseRecord testUser = ioContext.getFactory().getCreateUser(testOrgContext.getAdminUser(), "plTestUser2", testOrgContext.getOrganizationId());
+		assertNotNull("Test user should not be null", testUser);
+		String[] chatTemplates = {"rpg", "openChat", "sms", "memoryChat"};
+
+		Map<String, List<String>> first = ChatLibraryUtil.populatePromptDefaults(testUser);
+		logger.info("First seed: " + first);
+		assertFalse("Seed should have run", first.isEmpty());
+		assertTrue("No entry should fail: " + first.get(ChatLibraryUtil.SEED_FAILED), first.get(ChatLibraryUtil.SEED_FAILED).isEmpty());
+		for (String n : chatTemplates) {
+			String key = "promptTemplate:" + n;
+			assertTrue(key + " should be created or already present: " + first,
+				first.get(ChatLibraryUtil.SEED_CREATED).contains(key) || first.get(ChatLibraryUtil.SEED_EXISTS).contains(key));
+		}
+
+		Map<String, List<String>> second = ChatLibraryUtil.populatePromptDefaults(testUser);
+		logger.info("Second seed: " + second);
+		assertTrue("Re-run must create nothing: " + second.get(ChatLibraryUtil.SEED_CREATED), second.get(ChatLibraryUtil.SEED_CREATED).isEmpty());
+		assertTrue("Re-run must not fail: " + second.get(ChatLibraryUtil.SEED_FAILED), second.get(ChatLibraryUtil.SEED_FAILED).isEmpty());
+
+		BaseRecord ptLibDir = ChatLibraryUtil.findLibraryDir(testUser, ChatLibraryUtil.LIBRARY_PROMPT_TEMPLATES);
+		assertNotNull("Prompt template library dir should exist", ptLibDir);
+		for (String n : chatTemplates) {
+			assertTrue("promptTemplate:" + n + " should be reported as existing on re-run",
+				second.get(ChatLibraryUtil.SEED_EXISTS).contains("promptTemplate:" + n));
+			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PROMPT_TEMPLATE, FieldNames.FIELD_NAME, n);
+			q.field(FieldNames.FIELD_GROUP_ID, ptLibDir.get(FieldNames.FIELD_ID));
+			q.setCache(false);
+			assertEquals("Exactly one '" + n + "' template in the library", 1, IOSystem.getActiveContext().getSearch().count(q));
+
+			Query fq = QueryUtil.createQuery(OlioModelNames.MODEL_PROMPT_TEMPLATE, FieldNames.FIELD_NAME, n);
+			fq.field(FieldNames.FIELD_GROUP_ID, ptLibDir.get(FieldNames.FIELD_ID));
+			fq.planMost(true);
+			fq.setCache(false);
+			BaseRecord found = IOSystem.getActiveContext().getSearch().findRecord(fq);
+			assertNotNull("'" + n + "' should be readable from the library", found);
+			List<BaseRecord> sections = found.get("sections");
+			assertTrue("'" + n + "' should have persisted sections", sections != null && !sections.isEmpty());
+			logger.info("  library template " + n + ": " + sections.size() + " sections");
 		}
 	}
 

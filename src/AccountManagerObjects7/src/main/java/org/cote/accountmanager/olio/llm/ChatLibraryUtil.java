@@ -19,6 +19,11 @@ import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.GroupEnumType;
 import org.cote.accountmanager.util.LibraryUtil;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 public class ChatLibraryUtil {
 
 	private static final Logger logger = LogManager.getLogger(ChatLibraryUtil.class);
@@ -115,38 +120,49 @@ public class ChatLibraryUtil {
 		return IOSystem.getActiveContext().getSearch().findRecord(q) != null;
 	}
 
-	public static void populatePromptDefaults(BaseRecord user) {
+	/// Outcome of one library seed entry.
+	public static final String SEED_CREATED = "created";
+	public static final String SEED_EXISTS = "exists";
+	public static final String SEED_FAILED = "failed";
+
+	/// Result: each seeded entry ("promptConfig:<name>" / "promptTemplate:<name>") filed under
+	/// SEED_CREATED, SEED_EXISTS or SEED_FAILED (a missing resource counts as failed). An empty map
+	/// means the seed could not run at all (no organization context or library directory).
+	public static Map<String, List<String>> populatePromptDefaults(BaseRecord user) {
+		Map<String, List<String>> result = new LinkedHashMap<>();
 		IOContext ctx = IOSystem.getActiveContext();
 		OrganizationContext octx = ctx.getOrganizationContext(user.get(FieldNames.FIELD_ORGANIZATION_PATH), null);
 		if (octx == null) {
 			logger.error("Failed to find organization context");
-			return;
+			return result;
 		}
 		BaseRecord adminUser = octx.getAdminUser();
 		BaseRecord promptLibDir = getCreatePromptConfigLibrary(user);
 		BaseRecord promptTemplateLibDir = getCreatePromptTemplateLibrary(user);
 		if (promptLibDir == null || promptTemplateLibDir == null) {
 			logger.error("Failed to create prompt library directories");
-			return;
+			return result;
 		}
+		result.put(SEED_CREATED, new ArrayList<>());
+		result.put(SEED_EXISTS, new ArrayList<>());
+		result.put(SEED_FAILED, new ArrayList<>());
 
 		/// Prompt config library entries from templates
 		String[] promptConfigNames = ChatUtil.getPromptConfigTemplateNames();
 		for (String pcName : promptConfigNames) {
 			BaseRecord pcTemplate = ChatUtil.loadPromptConfigTemplate(pcName);
-			if (pcTemplate != null) {
-				createLibraryPromptConfig(adminUser, promptLibDir, pcName, pcTemplate);
-			}
+			String outcome = (pcTemplate != null) ? createLibraryPromptConfig(adminUser, promptLibDir, pcName, pcTemplate) : SEED_FAILED;
+			result.get(outcome).add("promptConfig:" + pcName);
 		}
 
 		/// Prompt template library entries (preferred new format)
 		String[] promptTemplateNames = ChatUtil.getPromptTemplateTemplateNames();
 		for (String ptName : promptTemplateNames) {
 			BaseRecord ptTemplate = ChatUtil.loadPromptTemplateTemplate(ptName);
-			if (ptTemplate != null) {
-				createLibraryPromptTemplate(adminUser, promptTemplateLibDir, ptName, ptTemplate);
-			}
+			String outcome = (ptTemplate != null) ? createLibraryPromptTemplate(adminUser, promptTemplateLibDir, ptName, ptTemplate) : SEED_FAILED;
+			result.get(outcome).add("promptTemplate:" + ptName);
 		}
+		return result;
 	}
 
 	public static void populateDefaults(BaseRecord user, String serverUrl, String model, String serviceType) {
@@ -259,39 +275,36 @@ public class ChatLibraryUtil {
 		return null;
 	}
 
-	private static void createLibraryPromptConfig(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PROMPT_CONFIG, FieldNames.FIELD_NAME, name);
-		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
-		if (IOSystem.getActiveContext().getSearch().findRecord(q) != null) {
-			return;
-		}
-
-		try {
-			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, libDir.get("path"));
-			plist.parameter(FieldNames.FIELD_NAME, name);
-			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_PROMPT_CONFIG, adminUser, template, plist);
-
-			IOSystem.getActiveContext().getAccessPoint().create(adminUser, cfg);
-		} catch (FactoryException e) {
-			logger.error("Failed to create library prompt config '" + name + "': " + e.getMessage());
-		}
+	private static String createLibraryPromptConfig(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
+		return createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_CONFIG, adminUser, libDir, name, template);
 	}
 
-	private static void createLibraryPromptTemplate(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PROMPT_TEMPLATE, FieldNames.FIELD_NAME, name);
+	private static String createLibraryPromptTemplate(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
+		return createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_TEMPLATE, adminUser, libDir, name, template);
+	}
+
+	/// Idempotent: SEED_EXISTS when a record with this name is already in libDir, otherwise creates it
+	/// and returns SEED_CREATED, or SEED_FAILED when the factory throws or the create returns null.
+	private static String createLibraryPromptRecord(String model, BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
+		Query q = QueryUtil.createQuery(model, FieldNames.FIELD_NAME, name);
 		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
 		if (IOSystem.getActiveContext().getSearch().findRecord(q) != null) {
-			return;
+			return SEED_EXISTS;
 		}
 
 		try {
 			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, libDir.get("path"));
 			plist.parameter(FieldNames.FIELD_NAME, name);
-			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_PROMPT_TEMPLATE, adminUser, template, plist);
+			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(model, adminUser, template, plist);
 
-			IOSystem.getActiveContext().getAccessPoint().create(adminUser, cfg);
+			if (IOSystem.getActiveContext().getAccessPoint().create(adminUser, cfg) == null) {
+				logger.error("Failed to create library " + model + " '" + name + "': create returned null");
+				return SEED_FAILED;
+			}
+			return SEED_CREATED;
 		} catch (FactoryException e) {
-			logger.error("Failed to create library prompt template '" + name + "': " + e.getMessage());
+			logger.error("Failed to create library " + model + " '" + name + "': " + e.getMessage());
+			return SEED_FAILED;
 		}
 	}
 }

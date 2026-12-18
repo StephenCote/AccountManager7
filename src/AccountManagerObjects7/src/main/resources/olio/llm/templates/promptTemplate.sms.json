@@ -1,6 +1,6 @@
 {
 	"schema": "olio.llm.promptTemplate",
-	"name": "SMS Template",
+	"name": "sms",
 	"description": "Short-form messaging template supporting image and audio tokens",
 	"templateVersion": 1,
 	"role": "system",

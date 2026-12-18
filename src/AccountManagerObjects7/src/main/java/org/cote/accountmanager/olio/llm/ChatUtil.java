@@ -492,7 +492,12 @@ public class ChatUtil {
 		"chapBook.landscape-prompt", "chapBook.poem-analysis",
 		"pictureBook.compose-scene",
 		/// V3 §14: the landscape-prompt call survives only as location description authoring.
-		"pictureBook.location-describe"
+		"pictureBook.location-describe",
+		/// Chat-session templates (RPG, open chat, SMS, memory chat). These shipped outside
+		/// templates/ as olio/llm/prompt.<name>.json and were never seeded, so no org had them in its
+		/// PromptTemplates library. prompt.magic8.json is deliberately NOT seeded: Magic8 loads its
+		/// director prompt dynamically when used, and the template is system-only by design.
+		"rpg", "openChat", "sms", "memoryChat"
 	};
 
 	public static String[] getPromptTemplateTemplateNames() {
