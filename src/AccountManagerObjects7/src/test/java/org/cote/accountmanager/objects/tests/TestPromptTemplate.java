@@ -181,9 +181,28 @@ public class TestPromptTemplate extends BaseTest {
 
 			/// Sections added 2026-11-17 (parity with the alg2 promptConfig): guidance, format, media, wardrobe,
 			/// and the intro pics. Runtime tokens must survive composition; composition tokens must resolve.
-			assertTrue("RPG should include resolved age guidance", composed.contains("AGE: ") && !composed.contains("${ageGuidance}"));
-			assertTrue("RPG should include resolved profile comparison", composed.contains("RELATIVE TO ") && !composed.contains("${profileComparison}"));
-			assertTrue("RPG should include format rule", composed.contains("FORMAT: Format your response with markdown"));
+			assertTrue("RPG should include resolved age guidance", composed.contains("10) ") && !composed.contains("${ageGuidance}"));
+			assertTrue("RPG should include resolved profile comparison", composed.contains("11) RELATIVE TO ") && !composed.contains("${profileComparison}"));
+			assertTrue("RPG should include format rule", composed.contains("6) Format your response with markdown"));
+
+			/// 2026-12-19 restructure (alg2 rule structure): everything is a numbered item inside RULES, the role
+			/// line carries the perspective inline, and memories come last, just before the scene. Memories above
+			/// RULES and loose unnumbered headers after the revision rule let the model write for the user.
+			int rulesAt = composed.indexOf("RULES:");
+			assertTrue("RULES header expected", rulesAt > 0);
+			assertTrue("No dangling role header", !composed.contains("3) YOU (assistant playing"));
+			String[] numbered = {"3) Create a response for", "5) ALWAYS Revise Response", "6) Format your response", "7) PICS:", "8) VOICE CLIPS:", "9) WARDROBE:", "10) ", "11) RELATIVE TO "};
+			int prev = rulesAt;
+			for (String marker : numbered) {
+				int at = composed.indexOf(marker, prev);
+				assertTrue("Rule '" + marker + "' should follow the previous rule inside RULES", at > prev);
+				prev = at;
+			}
+			int memAt = composed.indexOf("12) MEMORIES:");
+			if (memAt >= 0) {
+				assertTrue("Memories must come after the numbered rules", memAt > prev);
+			}
+			assertTrue("Memories must not precede RULES", !composed.substring(0, rulesAt).contains("MEMORIES:"));
 			assertTrue("RPG should teach image tokens", composed.contains("${image.selfie,casual}"));
 			assertTrue("RPG should teach audio tokens", composed.contains("${audio.oh my god stop}"));
 			assertTrue("RPG should teach wardrobe tokens", composed.contains("${outfit:clothing:boxer shorts:BASE:m:waist") && composed.contains("${dress.me.up}"));
@@ -191,11 +210,7 @@ public class TestPromptTemplate extends BaseTest {
 			assertTrue("RPG assistant intro should include a pic", assistComposed.contains("${image.casual,public}"));
 			assertTrue("No unreplaced tokens in user role: " + PromptTemplateComposer.findUnreplacedTokens(userComposed),
 				PromptTemplateComposer.findUnreplacedTokens(userComposed).isEmpty());
-			/// Section order: rules -> guidance -> format -> media -> wardrobe
-			int iRules = composed.indexOf("RULES:"), iAge = composed.indexOf("AGE: "), iFmt = composed.indexOf("FORMAT: "),
-				iPics = composed.indexOf("PICS: "), iWard = composed.indexOf("WARDROBE: ");
-			assertTrue("Sections out of order: rules=" + iRules + " age=" + iAge + " format=" + iFmt + " pics=" + iPics + " wardrobe=" + iWard,
-				iRules >= 0 && iRules < iAge && iAge < iFmt && iFmt < iPics && iPics < iWard);
+			/// Section order (rules -> format -> media -> wardrobe -> guidance -> memories) is asserted above.
 			/// Rules and gender perspectives are folded into the template (alg2), not pulled from the
 			/// promptConfig's responseRules / malePerspective / femalePerspective via ${dynamicRules}.
 			assertTrue("RPG should carry its own response rules", composed.contains("Respond ONLY FOR " + sysFirstName));

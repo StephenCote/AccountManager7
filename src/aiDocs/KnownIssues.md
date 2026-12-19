@@ -2,7 +2,7 @@
 
 Running list of known issues and out-of-scope refactors surfaced during development. Add entries with date + context. This is a tracker, not a commitment — scheduled work moves into the relevant phase/plan.
 
-Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-92**.
+Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-100**.
 
 > **Phase 10 (2026-11-10): PB1 and FLUX Kontext are removed from the build** (`PictureBookV3Design.md` §28.1 Stage 4 and §37;
 > `PictureBookV3Implementation.md` §6.C 270–274). Any entry below that names `PictureBookUtil.generateSceneImage` / `prepareImages`, the
@@ -4322,3 +4322,11 @@ and runs in U-3 — their results land in the ledger, not here). Q4 is done (202
 **Cause.** Both New-session entry points (`features/chat.js:1239-1248` the "New Session" button, `:1368-1377` `ConversationManager.onNewSession`) reset `newSessionName = ""`, open the dialog, then `await loadNewSessionDefaults()` (`:1038` — up to five REST calls: library group + `olio.llm.chatConfig` list, library group + `olio.llm.promptTemplate` list, then the `olio.llm.promptConfig` fallback) and `await updateNewSessionDefaultName()` (`:1092` — one more `GET …/chatConfig/…/full`, then `newSessionName = name` at `:1128` **unconditionally**). The input is bound `value: newSessionName` (`:1177`), so anything the user typed before that chain settles is replaced. Solo, the chain settles inside the spec's 2 s wait; under the 2-worker gate it took longer and the overwrite landed after the fill.
 
 **Spec correction (mine, 2026-11-15, §6.C 317).** `chatDeleteE2E.spec.js` is in the §24 diff (the §6.C 145 (c)(1) locator correction), so its red is my defect to correct: the spec now waits for the dialog to populate its default name (`expect(nameInput).not.toHaveValue("")`) before replacing it — what a user sees before typing — and keeps every assertion; solo `--retries=0` re-run quoted in §6.C 317. **Product question, not fixed:** `updateNewSessionDefaultName()` should not replace a name the user has already typed (set the default only while `newSessionName === ""` or still equals the previous default) — chat v1, pre-§24, outside PictureBook V3's scope. Default: leave.
+
+## Auth / tokens (2026-12-19)
+
+### KI-99. The `${jwt}` JAAS login checks only the token's signature — the user is resolved from the request's org + the token's `sub`, never bound to the token identity — and the websocket's simple JWT has no expiry — OPEN (design correction written; fix deferred by Stephen)
+
+**Found** 2026-12-19 while investigating "logout doesn't work": with two tabs open, the tab that did not log out reconnected through `pageClient.js` `reconnect()` → `loginWithPassword(org, "${jwt}", page.token)` and re-established the shared session. That auto-relogin is by design (it survives server restarts). The defects are in the token: `TokenService.createSimpleJWTToken` sets no `exp`, and `AM7LoginModule` (`:127-131`) verifies the signature, then logs in the user named `sub` in whatever org the request names. Stephen confirmed the lookup reading. Not yet demonstrated by a test.
+
+**Design correction:** `JwtLoginCorrection.md`. §3: check name, org claim and `user.urn == jti (== kid)`. §4: add `exp` and catch `JwtException` in all three consumers. §5: `createJWTToken` treats the seconds-valued `TOKEN_EXPIRY_*` constants as minutes, so "1 week" tokens last about 420 days. §6: to verify — owner readability of the `jwt` key spool combined with `sbi` header trust, and `LoginService:216` logging tokens. §7: logout revocation and the incomplete Ux752 `page.logout()` teardown, out of scope. §8: the tests the fix needs.
