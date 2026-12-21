@@ -50,6 +50,14 @@ if (typeof window !== 'undefined') {
 }
 
 // ---------------------------------------------------------------------------
+//  Module-level: the route that was showing when the user clicked the Favorites
+//  toolbar button, keyed by base list type, so a second click can return to it.
+//  Module scope because entering Favorites is a route change (m.route.set with a
+//  fresh key), which remounts the list and discards per-instance state.
+// ---------------------------------------------------------------------------
+const _preFavoritesRoute = {};
+
+// ---------------------------------------------------------------------------
 //  newListControl  --  factory that returns a list-page controller + view
 //  Pure controller: state, navigation, selection, toolbar, keyboard.
 //  ALL rendering delegated to decorator.js via getListController().
@@ -713,9 +721,56 @@ function newListControl() {
         navigateToPathId(og);
     }
 
+    // Picker/embedded lists navigate in place (no remount), so per-instance state is enough there.
+    let preFavoritesContainerId = null;
+
+    // Favorites toolbar button is a toggle: the first click enters ~/Favorites and remembers where the
+    // list was; a click while in Favorites returns there — or, with nothing remembered (e.g. the page
+    // was loaded directly on Favorites), to the type's system library, else the user's home path for
+    // the type, else the home directory.
     async function openFavorites() {
         let fav = await page.favorites();
-        navigateToPathId(fav);
+        if (!fav) { page.toast('warn', 'Favorites group not available'); return; }
+        let cnt = pagination.pages().container;
+        let inFavorites = (cnt && cnt.objectId === fav.objectId) || listContainerId === fav.objectId;
+        let inPlace = embeddedMode || pickerMode;
+        if (!inFavorites) {
+            if (inPlace) preFavoritesContainerId = listContainerId;
+            else _preFavoritesRoute[baseListType] = m.route.get();
+            navigateToPathId(fav);
+            return;
+        }
+        if (inPlace) {
+            let back = preFavoritesContainerId;
+            preFavoritesContainerId = null;
+            if (back && back !== fav.objectId) { navigateToPathId({ objectId: back }); return; }
+        } else {
+            let back = _preFavoritesRoute[baseListType];
+            delete _preFavoritesRoute[baseListType];
+            if (back) {
+                let qi = back.indexOf('?');
+                let path = qi > -1 ? back.substring(0, qi) : back;
+                let params = qi > -1 ? m.parseQueryString(back.substring(qi + 1)) : {};
+                params.key = Date.now();
+                m.route.set(path, params);
+                return;
+            }
+        }
+        await leaveFavoritesFallback();
+    }
+
+    async function leaveFavoritesFallback() {
+        if (am7model.system && am7model.system.library && am7model.system.library[baseListType]) {
+            await openSystemLibrary();
+            return;
+        }
+        let paths = [am7view.pathForType(baseListType), am7view.pathForType('auth.group')];
+        for (let p of paths) {
+            if (!p) continue;
+            let grp = await page.findObject('auth.group', 'DATA', p);
+            if (grp) { navigateToPathId(grp); return; }
+        }
+        page.toast('info', 'No previous path to return to');
     }
 
     async function openPath(path) {
@@ -1038,7 +1093,11 @@ function newListControl() {
         // The admin-only listSystemType toggle (filter-to-system-records) only
         // applies for non-library types like auth.role / auth.permission.
         let isLibraryType = am7model.system && am7model.system.library && am7model.system.library[type];
-        if (isLibraryType) {
+        // In a picker that already has its own Library source button (getPickerButtons), don't show a
+        // second one — it duplicated the button and navigated outside the picker's source tracking.
+        if (isLibraryType && pickerMode && pickerLibraryContainerId) {
+            // picker source button covers it
+        } else if (isLibraryType) {
             if (cnt && cnt.path && cnt.path.match(/^\/Library/gi)) favSel = ' bg-orange-200 active';
             buttons.push(pagination.button('button mr-4' + (systemList ? ' active' + favSel : ''), 'admin_panel_settings', '', openSystemLibrary));
         } else if (rs.accountAdmin || (rs.roleReader && type && type.match(/^auth\.role$/gi)) || (rs.permissionReader && type && type.match(/^auth\.permission$/gi))) {
@@ -1139,6 +1198,8 @@ function newListControl() {
 
     function getFavoriteButtons() {
         let buttons = [];
+        // A picker with its own Favorites source button (getPickerButtons 'star') doesn't need this one too.
+        if (pickerMode && pickerFavoritesContainerId) return buttons;
         let cnt = pagination.pages().container;
         let favSel = '';
         if (cnt && cnt.name && cnt.name.match(/favorites/gi)) favSel = ' bg-orange-200 active';
@@ -1541,7 +1602,19 @@ function newListControl() {
         // breadcrumb loads via navigation component
     }
 
+    // One list control serves every picker (picker.js keeps a single instance), so in-place navigation
+    // state from the previous picker must not survive: initParams prefers navContainerId over the new
+    // picker's containerId, and a stale one opened e.g. the System Character picker on /Library/Connections
+    // after the Connection picker had navigated there.
+    function resetPickerNavState() {
+        navContainerId = null;
+        navigateByParent = false;
+        preFavoritesContainerId = null;
+        pickerGroupNavMode = false;
+    }
+
     listPage.openForPicker = function (opts) {
+        resetPickerNavState();
         pickerMode = true;
         pickerHandler = opts.onSelect;
         pickerType = opts.type;
@@ -1578,7 +1651,7 @@ function newListControl() {
 
     listPage.closePickerMode = function () {
         pickerMode = false;
-        pickerGroupNavMode = false;
+        resetPickerNavState();
         pickerHandler = null;
         pickerCancel = null;
         pickerType = null;

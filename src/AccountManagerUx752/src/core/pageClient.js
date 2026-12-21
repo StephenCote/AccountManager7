@@ -751,6 +751,10 @@ async function systemLibrary(model) {
 }
 
 let favGroup = null;
+/// Bumped whenever contextModel.favorites changes. Memoized renderers (decorator.js TabularMemo)
+/// include it in their memo key — without it, toggling a row's heart updated the state but the
+/// memoized table skipped the redraw, so the icon never changed until the view was refreshed.
+let favRev = 0;
 
 async function favorites() {
     if (!page.user) return null;
@@ -801,6 +805,7 @@ async function toggleFavorite(obj) {
         contextModel.favorites[type] = contextModel.favorites[type]
             .filter(function (o) { return o.objectId !== obj.objectId; });
     }
+    favRev++;
     m.redraw();
 
     let b = await new Promise(function (resolve) {
@@ -818,6 +823,7 @@ async function toggleFavorite(obj) {
         } else {
             contextModel.favorites[type].push({ objectId: obj.objectId });
         }
+        favRev++;
         m.redraw();
         return false;
     }
@@ -841,6 +847,7 @@ async function checkFavorites(itype) {
     await new Promise(function (resolve) {
         am7client.members(fav[am7model.jsonModelKey], fav.objectId, type, 0, 100, function (v) {
             contextModel.favorites[type] = v || [];
+            favRev++;
             m.redraw();
             resolve();
         });
@@ -901,6 +908,7 @@ const page = {
     isFavorite: isFavorite,
     toggleFavorite: toggleFavorite,
     checkFavorites: checkFavorites,
+    favoritesRevision: function () { return favRev; },
     logout: async function () {
         clearPageCache();
         await uwm.logout();

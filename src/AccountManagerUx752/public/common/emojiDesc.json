@@ -1,0 +1,5900 @@
+[
+    {
+        "emoji": "😀",
+        "description": "Grinning Face"
+    },
+    {
+        "emoji": "😃",
+        "description": "Smiling Face with Open Mouth"
+    },
+    {
+        "emoji": "😄",
+        "description": "Smiling Face with Open Mouth and Smiling Eyes"
+    },
+    {
+        "emoji": "😁",
+        "description": "Grinning Face with Smiling Eyes"
+    },
+    {
+        "emoji": "😆",
+        "description": "Smiling Face with Open Mouth and Tightly-Closed Eyes"
+    },
+    {
+        "emoji": "😅",
+        "description": "Smiling Face with Open Mouth and Cold Sweat"
+    },
+    {
+        "emoji": "🤣",
+        "description": "Rolling on the Floor Laughing"
+    },
+    {
+        "emoji": "😂",
+        "description": "Face with Tears of Joy"
+    },
+    {
+        "emoji": "🙂",
+        "description": "Slightly Smiling Face"
+    },
+    {
+        "emoji": "🙃",
+        "description": "Upside-Down Face"
+    },
+    {
+        "emoji": "🫠",
+        "alt": "Used to express annoyance about something"
+    },
+    {
+        "emoji": "😉",
+        "description": "Winking Face"
+    },
+    {
+        "emoji": "😊",
+        "description": "Smiling Face with Smiling Eyes"
+    },
+    {
+        "emoji": "😇",
+        "description": "Smiling Face with Halo"
+    },
+    {
+        "emoji": "🥰",
+        "description": "Smiling Face with Smiling Eyes and Three Hearts"
+    },
+    {
+        "emoji": "😍",
+        "description": "Smiling Face with Heart-Shaped Eyes"
+    },
+    {
+        "emoji": "🤩",
+        "description": "Grinning Face with Star Eyes"
+    },
+    {
+        "emoji": "😘",
+        "description": "Face Throwing a Kiss"
+    },
+    {
+        "emoji": "😗"
+    },
+    {
+        "emoji": "☺"
+    },
+    {
+        "emoji": "😚",
+        "description": "Kissing Face with Closed Eyes"
+    },
+    {
+        "emoji": "😙"
+    },
+    {
+        "emoji": "🥲"
+    },
+    {
+        "emoji": "😋",
+        "description": "Face Savoring Delicious Food"
+    },
+    {
+        "emoji": "😛",
+        "description": "Face with Stuck-Out Tongue"
+    },
+    {
+        "emoji": "😜",
+        "description": "Face with Stuck-Out Tongue and Winking Eye"
+    },
+    {
+        "emoji": "🤪",
+        "description": "Grinning Face with One Large and One Small Eye"
+    },
+    {
+        "emoji": "😝",
+        "description": "Face with Stuck-Out Tongue and Tightly-Closed Eyes"
+    },
+    {
+        "emoji": "🤑"
+    },
+    {
+        "emoji": "🤗",
+        "description": "Hugging Face"
+    },
+    {
+        "emoji": "🤭",
+        "description": "Smiling Face with Smiling Eyes and Hand Covering Mouth"
+    },
+    {
+        "emoji": "🫢"
+    },
+    {
+        "emoji": "🫣"
+    },
+    {
+        "emoji": "🤫"
+    },
+    {
+        "emoji": "🤔",
+        "description": "Thinking Face"
+    },
+    {
+        "emoji": "🫡"
+    },
+    {
+        "emoji": "🤐"
+    },
+    {
+        "emoji": "🤨",
+        "description": "Face with One Eyebrow Raised"
+    },
+    {
+        "emoji": "😐",
+        "description": "Neutral Face"
+    },
+    {
+        "emoji": "😑",
+        "description": "Expressionless Face"
+    },
+    {
+        "emoji": "😶"
+    },
+    {
+        "emoji": "🫥"
+    },
+    {
+        "emoji": "😶‍🌫️"
+    },
+    {
+        "emoji": "😏",
+        "description": "Smirking Face"
+    },
+    {
+        "emoji": "😒",
+        "description": "Unamused Face"
+    },
+    {
+        "emoji": "🙄",
+        "description": "Face with Rolling Eyes"
+    },
+    {
+        "emoji": "😬",
+        "description": "Grimacing Face"
+    },
+    {
+        "emoji": "😮‍💨"
+    },
+    {
+        "emoji": "🤥"
+    },
+    {
+        "emoji": "🫨"
+    },
+    {
+        "emoji": "🙂‍↔️"
+    },
+    {
+        "emoji": "🙂‍↕️"
+    },
+    {
+        "emoji": "😌",
+        "description": "Relieved Face"
+    },
+    {
+        "emoji": "😔",
+        "description": "Pensive Face"
+    },
+    {
+        "emoji": "😪"
+    },
+    {
+        "emoji": "🤤",
+        "description": "Drooling Face",
+        "alt": "Desiring someone sexually, oral sex"
+    },
+    {
+        "emoji": "😴",
+        "description": "Sleeping Face"
+    },
+    {
+        "emoji": "🫩"
+    },
+    {
+        "emoji": "😷"
+    },
+    {
+        "emoji": "🤒"
+    },
+    {
+        "emoji": "🤕"
+    },
+    {
+        "emoji": "🤢",
+        "description": "Nauseated Face"
+    },
+    {
+        "emoji": "🤮",
+        "description": "Face with Open Mouth Vomiting"
+    },
+    {
+        "emoji": "🤧"
+    },
+    {
+        "emoji": "🥵",
+        "description": "Overheated Face",
+        "alt": "Means \"hot\" in a sexual sense"
+    },
+    {
+        "emoji": "🥶",
+        "alt": "Often used in response to a snarky or \"savage\" comment (as in, \"That was cold\")"
+    },
+    {
+        "emoji": "🥴",
+        "description": "Face with Uneven Eyes and Wavy Mouth",
+        "alt": "Used to express drunkenness, sexual arousal, or a grimace"
+    },
+    {
+        "emoji": "😵"
+    },
+    {
+        "emoji": "😵‍💫"
+    },
+    {
+        "emoji": "🤯",
+        "description": "Shocked Face with Exploding Head"
+    },
+    {
+        "emoji": "🤠",
+        "description": "Face with Cowboy Hat"
+    },
+    {
+        "emoji": "🥳",
+        "description": "Face with Party Horn and Party Hat"
+    },
+    {
+        "emoji": "🥸"
+    },
+    {
+        "emoji": "😎",
+        "description": "Smiling Face with Sunglasses"
+    },
+    {
+        "emoji": "🤓"
+    },
+    {
+        "emoji": "🧐",
+        "description": "Face with Monocle"
+    },
+    {
+        "emoji": "😕",
+        "description": "Confused Face"
+    },
+    {
+        "emoji": "🫤"
+    },
+    {
+        "emoji": "😟",
+        "description": "Worried Face"
+    },
+    {
+        "emoji": "🙁"
+    },
+    {
+        "emoji": "☹"
+    },
+    {
+        "emoji": "😮"
+    },
+    {
+        "emoji": "😯"
+    },
+    {
+        "emoji": "😲",
+        "description": "Astonished Face"
+    },
+    {
+        "emoji": "😳",
+        "description": "Flushed Face"
+    },
+    {
+        "emoji": "🥺",
+        "description": "Face with Pleading Eyes"
+    },
+    {
+        "emoji": "🥹"
+    },
+    {
+        "emoji": "😦"
+    },
+    {
+        "emoji": "😧"
+    },
+    {
+        "emoji": "😨"
+    },
+    {
+        "emoji": "😰"
+    },
+    {
+        "emoji": "😥",
+        "description": "Disappointed but Relieved Face"
+    },
+    {
+        "emoji": "😢",
+        "description": "Crying Face"
+    },
+    {
+        "emoji": "😭",
+        "description": "Loudly Crying Face"
+    },
+    {
+        "emoji": "😱",
+        "description": "Face Screaming in Fear"
+    },
+    {
+        "emoji": "😖"
+    },
+    {
+        "emoji": "😣",
+        "description": "Persevering Face"
+    },
+    {
+        "emoji": "😞",
+        "description": "Disappointed Face"
+    },
+    {
+        "emoji": "😓",
+        "description": "Face with Cold Sweat"
+    },
+    {
+        "emoji": "😩",
+        "description": "Weary Face"
+    },
+    {
+        "emoji": "😫",
+        "description": "Tired Face"
+    },
+    {
+        "emoji": "🥱"
+    },
+    {
+        "emoji": "😤",
+        "description": "Face with Look of Triumph"
+    },
+    {
+        "emoji": "😡",
+        "description": "Pouting Face"
+    },
+    {
+        "emoji": "😠",
+        "description": "Angry Face"
+    },
+    {
+        "emoji": "🤬",
+        "description": "Serious Face with Symbols Covering Mouth"
+    },
+    {
+        "emoji": "😈",
+        "description": "Smiling Face with Horns",
+        "alt": "Feeling frisky or naughty"
+    },
+    {
+        "emoji": "👿",
+        "alt": "Feeling frisky or naughty"
+    },
+    {
+        "emoji": "💀",
+        "description": "Skull"
+    },
+    {
+        "emoji": "☠"
+    },
+    {
+        "emoji": "💩",
+        "description": "Pile of Poo"
+    },
+    {
+        "emoji": "🤡",
+        "alt": "Used when getting caught in a mistake or when feeling like a fraud"
+    },
+    {
+        "emoji": "👹"
+    },
+    {
+        "emoji": "👺"
+    },
+    {
+        "emoji": "👻",
+        "alt": "Indicates being “ghosted” (dumped with no explanation)"
+    },
+    {
+        "emoji": "👽"
+    },
+    {
+        "emoji": "👾"
+    },
+    {
+        "emoji": "🤖"
+    },
+    {
+        "emoji": "😺"
+    },
+    {
+        "emoji": "😸"
+    },
+    {
+        "emoji": "😹",
+        "description": "Cat Face with Tears of Joy"
+    },
+    {
+        "emoji": "😻",
+        "description": "Smiling Cat Face with Heart-Shaped Eyes"
+    },
+    {
+        "emoji": "😼"
+    },
+    {
+        "emoji": "😽"
+    },
+    {
+        "emoji": "🙀"
+    },
+    {
+        "emoji": "😿"
+    },
+    {
+        "emoji": "😾"
+    },
+    {
+        "emoji": "🙈",
+        "description": "See-No-Evil Monkey"
+    },
+    {
+        "emoji": "🙉"
+    },
+    {
+        "emoji": "🙊",
+        "description": "Speak-No-Evil Monkey"
+    },
+    {
+        "emoji": "💌"
+    },
+    {
+        "emoji": "💘",
+        "description": "Heart with Arrow"
+    },
+    {
+        "emoji": "💝",
+        "description": "Heart with Ribbon"
+    },
+    {
+        "emoji": "💖",
+        "description": "Sparkling Heart"
+    },
+    {
+        "emoji": "💗",
+        "description": "Growing Heart"
+    },
+    {
+        "emoji": "💓",
+        "description": "Beating Heart"
+    },
+    {
+        "emoji": "💞",
+        "description": "Revolving Hearts"
+    },
+    {
+        "emoji": "💕",
+        "description": "Two Hearts"
+    },
+    {
+        "emoji": "💟"
+    },
+    {
+        "emoji": "❣"
+    },
+    {
+        "emoji": "💔",
+        "description": "Broken Heart"
+    },
+    {
+        "emoji": "❤️‍🔥"
+    },
+    {
+        "emoji": "❤️‍🩹"
+    },
+    {
+        "emoji": "❤"
+    },
+    {
+        "emoji": "🩷"
+    },
+    {
+        "emoji": "🧡"
+    },
+    {
+        "emoji": "💛",
+        "description": "Yellow Heart"
+    },
+    {
+        "emoji": "💚",
+        "description": "Green Heart"
+    },
+    {
+        "emoji": "💙",
+        "description": "Blue Heart"
+    },
+    {
+        "emoji": "🩵"
+    },
+    {
+        "emoji": "💜",
+        "description": "Purple Heart"
+    },
+    {
+        "emoji": "🤎"
+    },
+    {
+        "emoji": "🖤",
+        "description": "Black Heart"
+    },
+    {
+        "emoji": "🩶"
+    },
+    {
+        "emoji": "🤍"
+    },
+    {
+        "emoji": "💋",
+        "description": "Kiss Mark"
+    },
+    {
+        "emoji": "💯",
+        "description": "Hundred Points Symbol",
+        "alt": "Stamp of approval; “I agree”"
+    },
+    {
+        "emoji": "💢"
+    },
+    {
+        "emoji": "💥",
+        "description": "Collision Symbol"
+    },
+    {
+        "emoji": "💫"
+    },
+    {
+        "emoji": "💦",
+        "description": "Splashing Sweat Symbol",
+        "alt": "Ejaculation"
+    },
+    {
+        "emoji": "💨"
+    },
+    {
+        "emoji": "🕳"
+    },
+    {
+        "emoji": "💬"
+    },
+    {
+        "emoji": "👁️‍🗨️"
+    },
+    {
+        "emoji": "🗨"
+    },
+    {
+        "emoji": "🗯"
+    },
+    {
+        "emoji": "💭"
+    },
+    {
+        "emoji": "💤",
+        "description": "Sleeping Symbol"
+    },
+    {
+        "emoji": "👋",
+        "description": "Waving Hand Sign"
+    },
+    {
+        "emoji": "🤚"
+    },
+    {
+        "emoji": "🖐"
+    },
+    {
+        "emoji": "✋"
+    },
+    {
+        "emoji": "🖖"
+    },
+    {
+        "emoji": "🫱"
+    },
+    {
+        "emoji": "🫲"
+    },
+    {
+        "emoji": "🫳"
+    },
+    {
+        "emoji": "🫴"
+    },
+    {
+        "emoji": "🫷"
+    },
+    {
+        "emoji": "🫸"
+    },
+    {
+        "emoji": "👌",
+        "description": "OK Hand Sign"
+    },
+    {
+        "emoji": "🤌"
+    },
+    {
+        "emoji": "🤏"
+    },
+    {
+        "emoji": "✌"
+    },
+    {
+        "emoji": "🤞",
+        "description": "Hand with Index and Middle Fingers Crossed"
+    },
+    {
+        "emoji": "🫰"
+    },
+    {
+        "emoji": "🤟"
+    },
+    {
+        "emoji": "🤘",
+        "description": "Sign of the Horns"
+    },
+    {
+        "emoji": "🤙",
+        "description": "Call Me Hand"
+    },
+    {
+        "emoji": "👈",
+        "description": "White Left Pointing Backhand Index"
+    },
+    {
+        "emoji": "👉",
+        "description": "White Right Pointing Backhand Index"
+    },
+    {
+        "emoji": "👆"
+    },
+    {
+        "emoji": "🖕",
+        "description": "Reversed Hand with Middle Finger Extended"
+    },
+    {
+        "emoji": "👇",
+        "description": "White Down Pointing Backhand Index"
+    },
+    {
+        "emoji": "☝"
+    },
+    {
+        "emoji": "🫵"
+    },
+    {
+        "emoji": "👍",
+        "description": "Thumbs Up Sign"
+    },
+    {
+        "emoji": "👎"
+    },
+    {
+        "emoji": "✊"
+    },
+    {
+        "emoji": "👊",
+        "description": "Fisted Hand Sign"
+    },
+    {
+        "emoji": "🤛"
+    },
+    {
+        "emoji": "🤜"
+    },
+    {
+        "emoji": "👏",
+        "description": "Clapping Hands Sign"
+    },
+    {
+        "emoji": "🙌",
+        "description": "Person Raising Both Hands in Celebration"
+    },
+    {
+        "emoji": "🫶"
+    },
+    {
+        "emoji": "👐"
+    },
+    {
+        "emoji": "🤲"
+    },
+    {
+        "emoji": "🤝",
+        "description": "Handshake"
+    },
+    {
+        "emoji": "🙏",
+        "description": "Person with Folded Hands"
+    },
+    {
+        "emoji": "✍"
+    },
+    {
+        "emoji": "💅"
+    },
+    {
+        "emoji": "🤳"
+    },
+    {
+        "emoji": "💪",
+        "description": "Flexed Biceps"
+    },
+    {
+        "emoji": "🦾"
+    },
+    {
+        "emoji": "🦿"
+    },
+    {
+        "emoji": "🦵"
+    },
+    {
+        "emoji": "🦶"
+    },
+    {
+        "emoji": "👂"
+    },
+    {
+        "emoji": "🦻"
+    },
+    {
+        "emoji": "👃"
+    },
+    {
+        "emoji": "🧠",
+        "alt": "Oral sex"
+    },
+    {
+        "emoji": "🫀"
+    },
+    {
+        "emoji": "🫁"
+    },
+    {
+        "emoji": "🦷"
+    },
+    {
+        "emoji": "🦴"
+    },
+    {
+        "emoji": "👀",
+        "description": "Eyes",
+        "alt": "Leering; used when sending or receiving nudes"
+    },
+    {
+        "emoji": "👁"
+    },
+    {
+        "emoji": "👅",
+        "alt": "May indicate sexual activity, especially oral sex"
+    },
+    {
+        "emoji": "👄"
+    },
+    {
+        "emoji": "🫦"
+    },
+    {
+        "emoji": "👶"
+    },
+    {
+        "emoji": "🧒"
+    },
+    {
+        "emoji": "👦"
+    },
+    {
+        "emoji": "👧"
+    },
+    {
+        "emoji": "🧑"
+    },
+    {
+        "emoji": "👱"
+    },
+    {
+        "emoji": "👨"
+    },
+    {
+        "emoji": "🧔"
+    },
+    {
+        "emoji": "🧔‍♂️"
+    },
+    {
+        "emoji": "🧔‍♀️"
+    },
+    {
+        "emoji": "👨‍🦰"
+    },
+    {
+        "emoji": "👨‍🦱"
+    },
+    {
+        "emoji": "👨‍🦳"
+    },
+    {
+        "emoji": "👨‍🦲"
+    },
+    {
+        "emoji": "👩"
+    },
+    {
+        "emoji": "👩‍🦰"
+    },
+    {
+        "emoji": "🧑‍🦰"
+    },
+    {
+        "emoji": "👩‍🦱"
+    },
+    {
+        "emoji": "🧑‍🦱"
+    },
+    {
+        "emoji": "👩‍🦳"
+    },
+    {
+        "emoji": "🧑‍🦳"
+    },
+    {
+        "emoji": "👩‍🦲"
+    },
+    {
+        "emoji": "🧑‍🦲"
+    },
+    {
+        "emoji": "👱‍♀️"
+    },
+    {
+        "emoji": "👱‍♂️"
+    },
+    {
+        "emoji": "🧓"
+    },
+    {
+        "emoji": "👴"
+    },
+    {
+        "emoji": "👵"
+    },
+    {
+        "emoji": "🙍"
+    },
+    {
+        "emoji": "🙍‍♂️"
+    },
+    {
+        "emoji": "🙍‍♀️"
+    },
+    {
+        "emoji": "🙎"
+    },
+    {
+        "emoji": "🙎‍♂️"
+    },
+    {
+        "emoji": "🙎‍♀️"
+    },
+    {
+        "emoji": "🙅"
+    },
+    {
+        "emoji": "🙅‍♂️"
+    },
+    {
+        "emoji": "🙅‍♀️"
+    },
+    {
+        "emoji": "🙆"
+    },
+    {
+        "emoji": "🙆‍♂️"
+    },
+    {
+        "emoji": "🙆‍♀️"
+    },
+    {
+        "emoji": "💁"
+    },
+    {
+        "emoji": "💁‍♂️"
+    },
+    {
+        "emoji": "💁‍♀️"
+    },
+    {
+        "emoji": "🙋",
+        "description": "Happy Person Raising One Hand"
+    },
+    {
+        "emoji": "🙋‍♂️"
+    },
+    {
+        "emoji": "🙋‍♀️"
+    },
+    {
+        "emoji": "🧏"
+    },
+    {
+        "emoji": "🧏‍♂️"
+    },
+    {
+        "emoji": "🧏‍♀️"
+    },
+    {
+        "emoji": "🙇"
+    },
+    {
+        "emoji": "🙇‍♂️"
+    },
+    {
+        "emoji": "🙇‍♀️"
+    },
+    {
+        "emoji": "🤦",
+        "description": "Face Palm"
+    },
+    {
+        "emoji": "🤦‍♂️"
+    },
+    {
+        "emoji": "🤦‍♀️"
+    },
+    {
+        "emoji": "🤷",
+        "description": "Shrug"
+    },
+    {
+        "emoji": "🤷‍♂️"
+    },
+    {
+        "emoji": "🤷‍♀️"
+    },
+    {
+        "emoji": "🧑‍⚕️"
+    },
+    {
+        "emoji": "👨‍⚕️"
+    },
+    {
+        "emoji": "👩‍⚕️"
+    },
+    {
+        "emoji": "🧑‍🎓"
+    },
+    {
+        "emoji": "👨‍🎓"
+    },
+    {
+        "emoji": "👩‍🎓"
+    },
+    {
+        "emoji": "🧑‍🏫"
+    },
+    {
+        "emoji": "👨‍🏫"
+    },
+    {
+        "emoji": "👩‍🏫"
+    },
+    {
+        "emoji": "🧑‍⚖️"
+    },
+    {
+        "emoji": "👨‍⚖️"
+    },
+    {
+        "emoji": "👩‍⚖️"
+    },
+    {
+        "emoji": "🧑‍🌾"
+    },
+    {
+        "emoji": "👨‍🌾"
+    },
+    {
+        "emoji": "👩‍🌾"
+    },
+    {
+        "emoji": "🧑‍🍳"
+    },
+    {
+        "emoji": "👨‍🍳"
+    },
+    {
+        "emoji": "👩‍🍳"
+    },
+    {
+        "emoji": "🧑‍🔧"
+    },
+    {
+        "emoji": "👨‍🔧"
+    },
+    {
+        "emoji": "👩‍🔧"
+    },
+    {
+        "emoji": "🧑‍🏭"
+    },
+    {
+        "emoji": "👨‍🏭"
+    },
+    {
+        "emoji": "👩‍🏭"
+    },
+    {
+        "emoji": "🧑‍💼"
+    },
+    {
+        "emoji": "👨‍💼"
+    },
+    {
+        "emoji": "👩‍💼"
+    },
+    {
+        "emoji": "🧑‍🔬"
+    },
+    {
+        "emoji": "👨‍🔬"
+    },
+    {
+        "emoji": "👩‍🔬"
+    },
+    {
+        "emoji": "🧑‍💻"
+    },
+    {
+        "emoji": "👨‍💻"
+    },
+    {
+        "emoji": "👩‍💻"
+    },
+    {
+        "emoji": "🧑‍🎤"
+    },
+    {
+        "emoji": "👨‍🎤"
+    },
+    {
+        "emoji": "👩‍🎤"
+    },
+    {
+        "emoji": "🧑‍🎨"
+    },
+    {
+        "emoji": "👨‍🎨"
+    },
+    {
+        "emoji": "👩‍🎨"
+    },
+    {
+        "emoji": "🧑‍✈️"
+    },
+    {
+        "emoji": "👨‍✈️"
+    },
+    {
+        "emoji": "👩‍✈️"
+    },
+    {
+        "emoji": "🧑‍🚀"
+    },
+    {
+        "emoji": "👨‍🚀"
+    },
+    {
+        "emoji": "👩‍🚀"
+    },
+    {
+        "emoji": "🧑‍🚒"
+    },
+    {
+        "emoji": "👨‍🚒"
+    },
+    {
+        "emoji": "👩‍🚒"
+    },
+    {
+        "emoji": "👮"
+    },
+    {
+        "emoji": "👮‍♂️"
+    },
+    {
+        "emoji": "👮‍♀️"
+    },
+    {
+        "emoji": "🕵"
+    },
+    {
+        "emoji": "🕵️‍♂️"
+    },
+    {
+        "emoji": "🕵️‍♀️"
+    },
+    {
+        "emoji": "💂"
+    },
+    {
+        "emoji": "💂‍♂️"
+    },
+    {
+        "emoji": "💂‍♀️"
+    },
+    {
+        "emoji": "🥷"
+    },
+    {
+        "emoji": "👷"
+    },
+    {
+        "emoji": "👷‍♂️"
+    },
+    {
+        "emoji": "👷‍♀️"
+    },
+    {
+        "emoji": "🫅"
+    },
+    {
+        "emoji": "🤴"
+    },
+    {
+        "emoji": "👸"
+    },
+    {
+        "emoji": "👳"
+    },
+    {
+        "emoji": "👳‍♂️"
+    },
+    {
+        "emoji": "👳‍♀️"
+    },
+    {
+        "emoji": "👲"
+    },
+    {
+        "emoji": "🧕"
+    },
+    {
+        "emoji": "🤵"
+    },
+    {
+        "emoji": "🤵‍♂️"
+    },
+    {
+        "emoji": "🤵‍♀️"
+    },
+    {
+        "emoji": "👰"
+    },
+    {
+        "emoji": "👰‍♂️"
+    },
+    {
+        "emoji": "👰‍♀️"
+    },
+    {
+        "emoji": "🤰"
+    },
+    {
+        "emoji": "🫃"
+    },
+    {
+        "emoji": "🫄"
+    },
+    {
+        "emoji": "🤱"
+    },
+    {
+        "emoji": "👩‍🍼"
+    },
+    {
+        "emoji": "👨‍🍼"
+    },
+    {
+        "emoji": "🧑‍🍼"
+    },
+    {
+        "emoji": "👼"
+    },
+    {
+        "emoji": "🎅"
+    },
+    {
+        "emoji": "🤶"
+    },
+    {
+        "emoji": "🧑‍🎄"
+    },
+    {
+        "emoji": "🦸"
+    },
+    {
+        "emoji": "🦸‍♂️"
+    },
+    {
+        "emoji": "🦸‍♀️"
+    },
+    {
+        "emoji": "🦹"
+    },
+    {
+        "emoji": "🦹‍♂️"
+    },
+    {
+        "emoji": "🦹‍♀️"
+    },
+    {
+        "emoji": "🧙"
+    },
+    {
+        "emoji": "🧙‍♂️"
+    },
+    {
+        "emoji": "🧙‍♀️"
+    },
+    {
+        "emoji": "🧚"
+    },
+    {
+        "emoji": "🧚‍♂️"
+    },
+    {
+        "emoji": "🧚‍♀️"
+    },
+    {
+        "emoji": "🧛"
+    },
+    {
+        "emoji": "🧛‍♂️"
+    },
+    {
+        "emoji": "🧛‍♀️"
+    },
+    {
+        "emoji": "🧜"
+    },
+    {
+        "emoji": "🧜‍♂️"
+    },
+    {
+        "emoji": "🧜‍♀️"
+    },
+    {
+        "emoji": "🧝"
+    },
+    {
+        "emoji": "🧝‍♂️"
+    },
+    {
+        "emoji": "🧝‍♀️"
+    },
+    {
+        "emoji": "🧞"
+    },
+    {
+        "emoji": "🧞‍♂️"
+    },
+    {
+        "emoji": "🧞‍♀️"
+    },
+    {
+        "emoji": "🧟"
+    },
+    {
+        "emoji": "🧟‍♂️"
+    },
+    {
+        "emoji": "🧟‍♀️"
+    },
+    {
+        "emoji": "🧌"
+    },
+    {
+        "emoji": "💆"
+    },
+    {
+        "emoji": "💆‍♂️"
+    },
+    {
+        "emoji": "💆‍♀️"
+    },
+    {
+        "emoji": "💇"
+    },
+    {
+        "emoji": "💇‍♂️"
+    },
+    {
+        "emoji": "💇‍♀️"
+    },
+    {
+        "emoji": "🚶"
+    },
+    {
+        "emoji": "🚶‍♂️"
+    },
+    {
+        "emoji": "🚶‍♀️"
+    },
+    {
+        "emoji": "🚶‍➡️"
+    },
+    {
+        "emoji": "🚶‍♀️‍➡️"
+    },
+    {
+        "emoji": "🚶‍♂️‍➡️"
+    },
+    {
+        "emoji": "🧍"
+    },
+    {
+        "emoji": "🧍‍♂️"
+    },
+    {
+        "emoji": "🧍‍♀️"
+    },
+    {
+        "emoji": "🧎"
+    },
+    {
+        "emoji": "🧎‍♂️"
+    },
+    {
+        "emoji": "🧎‍♀️"
+    },
+    {
+        "emoji": "🧎‍➡️"
+    },
+    {
+        "emoji": "🧎‍♀️‍➡️"
+    },
+    {
+        "emoji": "🧎‍♂️‍➡️"
+    },
+    {
+        "emoji": "🧑‍🦯"
+    },
+    {
+        "emoji": "🧑‍🦯‍➡️"
+    },
+    {
+        "emoji": "👨‍🦯"
+    },
+    {
+        "emoji": "👨‍🦯‍➡️"
+    },
+    {
+        "emoji": "👩‍🦯"
+    },
+    {
+        "emoji": "👩‍🦯‍➡️"
+    },
+    {
+        "emoji": "🧑‍🦼"
+    },
+    {
+        "emoji": "🧑‍🦼‍➡️"
+    },
+    {
+        "emoji": "👨‍🦼"
+    },
+    {
+        "emoji": "👨‍🦼‍➡️"
+    },
+    {
+        "emoji": "👩‍🦼"
+    },
+    {
+        "emoji": "👩‍🦼‍➡️"
+    },
+    {
+        "emoji": "🧑‍🦽"
+    },
+    {
+        "emoji": "🧑‍🦽‍➡️"
+    },
+    {
+        "emoji": "👨‍🦽"
+    },
+    {
+        "emoji": "👨‍🦽‍➡️"
+    },
+    {
+        "emoji": "👩‍🦽"
+    },
+    {
+        "emoji": "👩‍🦽‍➡️"
+    },
+    {
+        "emoji": "🏃",
+        "description": "Runner"
+    },
+    {
+        "emoji": "🏃‍♂️"
+    },
+    {
+        "emoji": "🏃‍♀️"
+    },
+    {
+        "emoji": "🏃‍➡️"
+    },
+    {
+        "emoji": "🏃‍♀️‍➡️"
+    },
+    {
+        "emoji": "🏃‍♂️‍➡️"
+    },
+    {
+        "emoji": "💃",
+        "description": "Dancer"
+    },
+    {
+        "emoji": "🕺"
+    },
+    {
+        "emoji": "🕴"
+    },
+    {
+        "emoji": "👯"
+    },
+    {
+        "emoji": "👯‍♂️"
+    },
+    {
+        "emoji": "👯‍♀️"
+    },
+    {
+        "emoji": "🧖"
+    },
+    {
+        "emoji": "🧖‍♂️"
+    },
+    {
+        "emoji": "🧖‍♀️"
+    },
+    {
+        "emoji": "🧗"
+    },
+    {
+        "emoji": "🧗‍♂️"
+    },
+    {
+        "emoji": "🧗‍♀️"
+    },
+    {
+        "emoji": "🤺"
+    },
+    {
+        "emoji": "🏇"
+    },
+    {
+        "emoji": "⛷"
+    },
+    {
+        "emoji": "🏂"
+    },
+    {
+        "emoji": "🏌"
+    },
+    {
+        "emoji": "🏌️‍♂️"
+    },
+    {
+        "emoji": "🏌️‍♀️"
+    },
+    {
+        "emoji": "🏄"
+    },
+    {
+        "emoji": "🏄‍♂️"
+    },
+    {
+        "emoji": "🏄‍♀️"
+    },
+    {
+        "emoji": "🚣"
+    },
+    {
+        "emoji": "🚣‍♂️"
+    },
+    {
+        "emoji": "🚣‍♀️"
+    },
+    {
+        "emoji": "🏊"
+    },
+    {
+        "emoji": "🏊‍♂️"
+    },
+    {
+        "emoji": "🏊‍♀️"
+    },
+    {
+        "emoji": "⛹"
+    },
+    {
+        "emoji": "⛹️‍♂️"
+    },
+    {
+        "emoji": "⛹️‍♀️"
+    },
+    {
+        "emoji": "🏋"
+    },
+    {
+        "emoji": "🏋️‍♂️"
+    },
+    {
+        "emoji": "🏋️‍♀️"
+    },
+    {
+        "emoji": "🚴"
+    },
+    {
+        "emoji": "🚴‍♂️"
+    },
+    {
+        "emoji": "🚴‍♀️"
+    },
+    {
+        "emoji": "🚵"
+    },
+    {
+        "emoji": "🚵‍♂️"
+    },
+    {
+        "emoji": "🚵‍♀️"
+    },
+    {
+        "emoji": "🤸"
+    },
+    {
+        "emoji": "🤸‍♂️"
+    },
+    {
+        "emoji": "🤸‍♀️"
+    },
+    {
+        "emoji": "🤼"
+    },
+    {
+        "emoji": "🤼‍♂️"
+    },
+    {
+        "emoji": "🤼‍♀️"
+    },
+    {
+        "emoji": "🤽"
+    },
+    {
+        "emoji": "🤽‍♂️"
+    },
+    {
+        "emoji": "🤽‍♀️"
+    },
+    {
+        "emoji": "🤾"
+    },
+    {
+        "emoji": "🤾‍♂️"
+    },
+    {
+        "emoji": "🤾‍♀️"
+    },
+    {
+        "emoji": "🤹"
+    },
+    {
+        "emoji": "🤹‍♂️"
+    },
+    {
+        "emoji": "🤹‍♀️"
+    },
+    {
+        "emoji": "🧘"
+    },
+    {
+        "emoji": "🧘‍♂️"
+    },
+    {
+        "emoji": "🧘‍♀️"
+    },
+    {
+        "emoji": "🛀"
+    },
+    {
+        "emoji": "🛌"
+    },
+    {
+        "emoji": "🧑‍🤝‍🧑"
+    },
+    {
+        "emoji": "👭"
+    },
+    {
+        "emoji": "👫"
+    },
+    {
+        "emoji": "👬"
+    },
+    {
+        "emoji": "💏"
+    },
+    {
+        "emoji": "👩‍❤️‍💋‍👨"
+    },
+    {
+        "emoji": "👨‍❤️‍💋‍👨"
+    },
+    {
+        "emoji": "👩‍❤️‍💋‍👩"
+    },
+    {
+        "emoji": "💑"
+    },
+    {
+        "emoji": "👩‍❤️‍👨"
+    },
+    {
+        "emoji": "👨‍❤️‍👨"
+    },
+    {
+        "emoji": "👩‍❤️‍👩"
+    },
+    {
+        "emoji": "👨‍👩‍👦"
+    },
+    {
+        "emoji": "👨‍👩‍👧"
+    },
+    {
+        "emoji": "👨‍👩‍👧‍👦"
+    },
+    {
+        "emoji": "👨‍👩‍👦‍👦"
+    },
+    {
+        "emoji": "👨‍👩‍👧‍👧"
+    },
+    {
+        "emoji": "👨‍👨‍👦"
+    },
+    {
+        "emoji": "👨‍👨‍👧"
+    },
+    {
+        "emoji": "👨‍👨‍👧‍👦"
+    },
+    {
+        "emoji": "👨‍👨‍👦‍👦"
+    },
+    {
+        "emoji": "👨‍👨‍👧‍👧"
+    },
+    {
+        "emoji": "👩‍👩‍👦"
+    },
+    {
+        "emoji": "👩‍👩‍👧"
+    },
+    {
+        "emoji": "👩‍👩‍👧‍👦"
+    },
+    {
+        "emoji": "👩‍👩‍👦‍👦"
+    },
+    {
+        "emoji": "👩‍👩‍👧‍👧"
+    },
+    {
+        "emoji": "👨‍👦"
+    },
+    {
+        "emoji": "👨‍👦‍👦"
+    },
+    {
+        "emoji": "👨‍👧"
+    },
+    {
+        "emoji": "👨‍👧‍👦"
+    },
+    {
+        "emoji": "👨‍👧‍👧"
+    },
+    {
+        "emoji": "👩‍👦"
+    },
+    {
+        "emoji": "👩‍👦‍👦"
+    },
+    {
+        "emoji": "👩‍👧"
+    },
+    {
+        "emoji": "👩‍👧‍👦"
+    },
+    {
+        "emoji": "👩‍👧‍👧"
+    },
+    {
+        "emoji": "🗣"
+    },
+    {
+        "emoji": "👤"
+    },
+    {
+        "emoji": "👥"
+    },
+    {
+        "emoji": "🫂"
+    },
+    {
+        "emoji": "👪"
+    },
+    {
+        "emoji": "🧑‍🧑‍🧒"
+    },
+    {
+        "emoji": "🧑‍🧑‍🧒‍🧒"
+    },
+    {
+        "emoji": "🧑‍🧒"
+    },
+    {
+        "emoji": "🧑‍🧒‍🧒"
+    },
+    {
+        "emoji": "👣"
+    },
+    {
+        "emoji": "🫆"
+    },
+    {
+        "emoji": "🦰"
+    },
+    {
+        "emoji": "🦱"
+    },
+    {
+        "emoji": "🦳"
+    },
+    {
+        "emoji": "🦲"
+    },
+    {
+        "emoji": "🐵"
+    },
+    {
+        "emoji": "🐒"
+    },
+    {
+        "emoji": "🦍"
+    },
+    {
+        "emoji": "🦧"
+    },
+    {
+        "emoji": "🐶"
+    },
+    {
+        "emoji": "🐕"
+    },
+    {
+        "emoji": "🦮"
+    },
+    {
+        "emoji": "🐕‍🦺"
+    },
+    {
+        "emoji": "🐩"
+    },
+    {
+        "emoji": "🐺"
+    },
+    {
+        "emoji": "🦊"
+    },
+    {
+        "emoji": "🦝"
+    },
+    {
+        "emoji": "🐱"
+    },
+    {
+        "emoji": "🐈"
+    },
+    {
+        "emoji": "🐈‍⬛"
+    },
+    {
+        "emoji": "🦁"
+    },
+    {
+        "emoji": "🐯"
+    },
+    {
+        "emoji": "🐅"
+    },
+    {
+        "emoji": "🐆"
+    },
+    {
+        "emoji": "🐴"
+    },
+    {
+        "emoji": "🫎"
+    },
+    {
+        "emoji": "🫏"
+    },
+    {
+        "emoji": "🐎"
+    },
+    {
+        "emoji": "🦄"
+    },
+    {
+        "emoji": "🦓"
+    },
+    {
+        "emoji": "🦌"
+    },
+    {
+        "emoji": "🦬"
+    },
+    {
+        "emoji": "🐮"
+    },
+    {
+        "emoji": "🐂"
+    },
+    {
+        "emoji": "🐃"
+    },
+    {
+        "emoji": "🐄"
+    },
+    {
+        "emoji": "🐷"
+    },
+    {
+        "emoji": "🐖"
+    },
+    {
+        "emoji": "🐗"
+    },
+    {
+        "emoji": "🐽"
+    },
+    {
+        "emoji": "🐏"
+    },
+    {
+        "emoji": "🐑"
+    },
+    {
+        "emoji": "🐐"
+    },
+    {
+        "emoji": "🐪"
+    },
+    {
+        "emoji": "🐫"
+    },
+    {
+        "emoji": "🦙"
+    },
+    {
+        "emoji": "🦒"
+    },
+    {
+        "emoji": "🐘"
+    },
+    {
+        "emoji": "🦣"
+    },
+    {
+        "emoji": "🦏"
+    },
+    {
+        "emoji": "🦛"
+    },
+    {
+        "emoji": "🐭"
+    },
+    {
+        "emoji": "🐁"
+    },
+    {
+        "emoji": "🐀"
+    },
+    {
+        "emoji": "🐹"
+    },
+    {
+        "emoji": "🐰",
+        "description": "Rabbit Face"
+    },
+    {
+        "emoji": "🐇"
+    },
+    {
+        "emoji": "🐿"
+    },
+    {
+        "emoji": "🦫"
+    },
+    {
+        "emoji": "🦔"
+    },
+    {
+        "emoji": "🦇"
+    },
+    {
+        "emoji": "🐻"
+    },
+    {
+        "emoji": "🐻‍❄️"
+    },
+    {
+        "emoji": "🐨"
+    },
+    {
+        "emoji": "🐼"
+    },
+    {
+        "emoji": "🦥"
+    },
+    {
+        "emoji": "🦦"
+    },
+    {
+        "emoji": "🦨"
+    },
+    {
+        "emoji": "🦘"
+    },
+    {
+        "emoji": "🦡"
+    },
+    {
+        "emoji": "🐾"
+    },
+    {
+        "emoji": "🦃"
+    },
+    {
+        "emoji": "🐔"
+    },
+    {
+        "emoji": "🐓"
+    },
+    {
+        "emoji": "🐣"
+    },
+    {
+        "emoji": "🐤"
+    },
+    {
+        "emoji": "🐥"
+    },
+    {
+        "emoji": "🐦"
+    },
+    {
+        "emoji": "🐧"
+    },
+    {
+        "emoji": "🕊"
+    },
+    {
+        "emoji": "🦅"
+    },
+    {
+        "emoji": "🦆"
+    },
+    {
+        "emoji": "🦢"
+    },
+    {
+        "emoji": "🦉"
+    },
+    {
+        "emoji": "🦤"
+    },
+    {
+        "emoji": "🪶"
+    },
+    {
+        "emoji": "🦩"
+    },
+    {
+        "emoji": "🦚"
+    },
+    {
+        "emoji": "🦜"
+    },
+    {
+        "emoji": "🪽"
+    },
+    {
+        "emoji": "🐦‍⬛"
+    },
+    {
+        "emoji": "🪿"
+    },
+    {
+        "emoji": "🐦‍🔥"
+    },
+    {
+        "emoji": "🐸"
+    },
+    {
+        "emoji": "🐊"
+    },
+    {
+        "emoji": "🐢"
+    },
+    {
+        "emoji": "🦎"
+    },
+    {
+        "emoji": "🐍"
+    },
+    {
+        "emoji": "🐲"
+    },
+    {
+        "emoji": "🐉"
+    },
+    {
+        "emoji": "🦕"
+    },
+    {
+        "emoji": "🦖"
+    },
+    {
+        "emoji": "🐳"
+    },
+    {
+        "emoji": "🐋"
+    },
+    {
+        "emoji": "🐬"
+    },
+    {
+        "emoji": "🦭"
+    },
+    {
+        "emoji": "🐟"
+    },
+    {
+        "emoji": "🐠"
+    },
+    {
+        "emoji": "🐡"
+    },
+    {
+        "emoji": "🦈"
+    },
+    {
+        "emoji": "🐙"
+    },
+    {
+        "emoji": "🐚"
+    },
+    {
+        "emoji": "🪸"
+    },
+    {
+        "emoji": "🪼"
+    },
+    {
+        "emoji": "🦀"
+    },
+    {
+        "emoji": "🦞"
+    },
+    {
+        "emoji": "🦐"
+    },
+    {
+        "emoji": "🦑"
+    },
+    {
+        "emoji": "🦪"
+    },
+    {
+        "emoji": "🐌"
+    },
+    {
+        "emoji": "🦋",
+        "description": "Butterfly"
+    },
+    {
+        "emoji": "🐛"
+    },
+    {
+        "emoji": "🐜"
+    },
+    {
+        "emoji": "🐝"
+    },
+    {
+        "emoji": "🪲"
+    },
+    {
+        "emoji": "🐞"
+    },
+    {
+        "emoji": "🦗"
+    },
+    {
+        "emoji": "🪳"
+    },
+    {
+        "emoji": "🕷"
+    },
+    {
+        "emoji": "🕸"
+    },
+    {
+        "emoji": "🦂"
+    },
+    {
+        "emoji": "🦟"
+    },
+    {
+        "emoji": "🪰"
+    },
+    {
+        "emoji": "🪱"
+    },
+    {
+        "emoji": "🦠"
+    },
+    {
+        "emoji": "💐",
+        "description": "Bouquet"
+    },
+    {
+        "emoji": "🌸",
+        "description": "Cherry Blossom"
+    },
+    {
+        "emoji": "💮"
+    },
+    {
+        "emoji": "🪷"
+    },
+    {
+        "emoji": "🏵"
+    },
+    {
+        "emoji": "🌹",
+        "description": "Rose"
+    },
+    {
+        "emoji": "🥀"
+    },
+    {
+        "emoji": "🌺",
+        "description": "Hibiscus"
+    },
+    {
+        "emoji": "🌻",
+        "description": "Sunflower"
+    },
+    {
+        "emoji": "🌼"
+    },
+    {
+        "emoji": "🌷",
+        "description": "Tulip"
+    },
+    {
+        "emoji": "🪻"
+    },
+    {
+        "emoji": "🌱"
+    },
+    {
+        "emoji": "🪴"
+    },
+    {
+        "emoji": "🌲"
+    },
+    {
+        "emoji": "🌳"
+    },
+    {
+        "emoji": "🌴"
+    },
+    {
+        "emoji": "🌵"
+    },
+    {
+        "emoji": "🌾"
+    },
+    {
+        "emoji": "🌿"
+    },
+    {
+        "emoji": "☘"
+    },
+    {
+        "emoji": "🍀",
+        "description": "Four Leaf Clover"
+    },
+    {
+        "emoji": "🍁"
+    },
+    {
+        "emoji": "🍂"
+    },
+    {
+        "emoji": "🍃",
+        "alt": "Emoji slang for Marijuana/weed"
+    },
+    {
+        "emoji": "🪹"
+    },
+    {
+        "emoji": "🪺"
+    },
+    {
+        "emoji": "🍄"
+    },
+    {
+        "emoji": "🪾"
+    },
+    {
+        "emoji": "🍇"
+    },
+    {
+        "emoji": "🍈"
+    },
+    {
+        "emoji": "🍉"
+    },
+    {
+        "emoji": "🍊"
+    },
+    {
+        "emoji": "🍋"
+    },
+    {
+        "emoji": "🍋‍🟩"
+    },
+    {
+        "emoji": "🍌"
+    },
+    {
+        "emoji": "🍍"
+    },
+    {
+        "emoji": "🥭"
+    },
+    {
+        "emoji": "🍎"
+    },
+    {
+        "emoji": "🍏"
+    },
+    {
+        "emoji": "🍐"
+    },
+    {
+        "emoji": "🍑",
+        "alt": "Butt"
+    },
+    {
+        "emoji": "🍒",
+        "alt": "Breasts/testicles/virginity"
+    },
+    {
+        "emoji": "🍓"
+    },
+    {
+        "emoji": "🫐"
+    },
+    {
+        "emoji": "🥝"
+    },
+    {
+        "emoji": "🍅"
+    },
+    {
+        "emoji": "🫒"
+    },
+    {
+        "emoji": "🥥"
+    },
+    {
+        "emoji": "🥑"
+    },
+    {
+        "emoji": "🍆",
+        "alt": "Penis"
+    },
+    {
+        "emoji": "🥔"
+    },
+    {
+        "emoji": "🥕"
+    },
+    {
+        "emoji": "🌽",
+        "alt": "Represents \"porn\""
+    },
+    {
+        "emoji": "🌶"
+    },
+    {
+        "emoji": "🫑"
+    },
+    {
+        "emoji": "🥒"
+    },
+    {
+        "emoji": "🥬"
+    },
+    {
+        "emoji": "🥦"
+    },
+    {
+        "emoji": "🧄"
+    },
+    {
+        "emoji": "🧅"
+    },
+    {
+        "emoji": "🥜"
+    },
+    {
+        "emoji": "🫘"
+    },
+    {
+        "emoji": "🌰"
+    },
+    {
+        "emoji": "🫚"
+    },
+    {
+        "emoji": "🫛"
+    },
+    {
+        "emoji": "🍄‍🟫"
+    },
+    {
+        "emoji": "🫜"
+    },
+    {
+        "emoji": "🍞"
+    },
+    {
+        "emoji": "🥐"
+    },
+    {
+        "emoji": "🥖"
+    },
+    {
+        "emoji": "🫓"
+    },
+    {
+        "emoji": "🥨"
+    },
+    {
+        "emoji": "🥯"
+    },
+    {
+        "emoji": "🥞"
+    },
+    {
+        "emoji": "🧇"
+    },
+    {
+        "emoji": "🧀"
+    },
+    {
+        "emoji": "🍖"
+    },
+    {
+        "emoji": "🍗"
+    },
+    {
+        "emoji": "🥩"
+    },
+    {
+        "emoji": "🥓"
+    },
+    {
+        "emoji": "🍔"
+    },
+    {
+        "emoji": "🍟"
+    },
+    {
+        "emoji": "🍕"
+    },
+    {
+        "emoji": "🌭"
+    },
+    {
+        "emoji": "🥪"
+    },
+    {
+        "emoji": "🌮",
+        "alt": "Vagina"
+    },
+    {
+        "emoji": "🌯"
+    },
+    {
+        "emoji": "🫔"
+    },
+    {
+        "emoji": "🥙"
+    },
+    {
+        "emoji": "🧆"
+    },
+    {
+        "emoji": "🥚"
+    },
+    {
+        "emoji": "🍳"
+    },
+    {
+        "emoji": "🥘"
+    },
+    {
+        "emoji": "🍲"
+    },
+    {
+        "emoji": "🫕"
+    },
+    {
+        "emoji": "🥣"
+    },
+    {
+        "emoji": "🥗"
+    },
+    {
+        "emoji": "🍿"
+    },
+    {
+        "emoji": "🧈"
+    },
+    {
+        "emoji": "🧂"
+    },
+    {
+        "emoji": "🥫"
+    },
+    {
+        "emoji": "🍱"
+    },
+    {
+        "emoji": "🍘"
+    },
+    {
+        "emoji": "🍙"
+    },
+    {
+        "emoji": "🍚"
+    },
+    {
+        "emoji": "🍛"
+    },
+    {
+        "emoji": "🍜"
+    },
+    {
+        "emoji": "🍝",
+        "alt": "Represents nudes, which are often called “noods”"
+    },
+    {
+        "emoji": "🍠"
+    },
+    {
+        "emoji": "🍢"
+    },
+    {
+        "emoji": "🍣"
+    },
+    {
+        "emoji": "🍤"
+    },
+    {
+        "emoji": "🍥"
+    },
+    {
+        "emoji": "🥮"
+    },
+    {
+        "emoji": "🍡"
+    },
+    {
+        "emoji": "🥟"
+    },
+    {
+        "emoji": "🥠"
+    },
+    {
+        "emoji": "🥡"
+    },
+    {
+        "emoji": "🍦"
+    },
+    {
+        "emoji": "🍧"
+    },
+    {
+        "emoji": "🍨"
+    },
+    {
+        "emoji": "🍩"
+    },
+    {
+        "emoji": "🍪"
+    },
+    {
+        "emoji": "🎂",
+        "description": "Birthday Cake"
+    },
+    {
+        "emoji": "🍰"
+    },
+    {
+        "emoji": "🧁"
+    },
+    {
+        "emoji": "🥧"
+    },
+    {
+        "emoji": "🍫"
+    },
+    {
+        "emoji": "🍬"
+    },
+    {
+        "emoji": "🍭"
+    },
+    {
+        "emoji": "🍮"
+    },
+    {
+        "emoji": "🍯"
+    },
+    {
+        "emoji": "🍼"
+    },
+    {
+        "emoji": "🥛"
+    },
+    {
+        "emoji": "☕",
+        "description": "Hot Beverage"
+    },
+    {
+        "emoji": "🫖"
+    },
+    {
+        "emoji": "🍵"
+    },
+    {
+        "emoji": "🍶"
+    },
+    {
+        "emoji": "🍾"
+    },
+    {
+        "emoji": "🍷"
+    },
+    {
+        "emoji": "🍸"
+    },
+    {
+        "emoji": "🍹"
+    },
+    {
+        "emoji": "🍺"
+    },
+    {
+        "emoji": "🍻",
+        "description": "Clinking Beer Mugs"
+    },
+    {
+        "emoji": "🥂"
+    },
+    {
+        "emoji": "🥃"
+    },
+    {
+        "emoji": "🫗"
+    },
+    {
+        "emoji": "🥤"
+    },
+    {
+        "emoji": "🧋"
+    },
+    {
+        "emoji": "🧃"
+    },
+    {
+        "emoji": "🧉"
+    },
+    {
+        "emoji": "🧊"
+    },
+    {
+        "emoji": "🥢"
+    },
+    {
+        "emoji": "🍽"
+    },
+    {
+        "emoji": "🍴"
+    },
+    {
+        "emoji": "🥄"
+    },
+    {
+        "emoji": "🔪"
+    },
+    {
+        "emoji": "🫙"
+    },
+    {
+        "emoji": "🏺"
+    },
+    {
+        "emoji": "🌍"
+    },
+    {
+        "emoji": "🌎"
+    },
+    {
+        "emoji": "🌏"
+    },
+    {
+        "emoji": "🌐"
+    },
+    {
+        "emoji": "🗺"
+    },
+    {
+        "emoji": "🗾"
+    },
+    {
+        "emoji": "🧭"
+    },
+    {
+        "emoji": "🏔"
+    },
+    {
+        "emoji": "⛰"
+    },
+    {
+        "emoji": "🌋"
+    },
+    {
+        "emoji": "🗻"
+    },
+    {
+        "emoji": "🏕"
+    },
+    {
+        "emoji": "🏖"
+    },
+    {
+        "emoji": "🏜"
+    },
+    {
+        "emoji": "🏝"
+    },
+    {
+        "emoji": "🏞"
+    },
+    {
+        "emoji": "🏟"
+    },
+    {
+        "emoji": "🏛"
+    },
+    {
+        "emoji": "🏗"
+    },
+    {
+        "emoji": "🧱"
+    },
+    {
+        "emoji": "🪨"
+    },
+    {
+        "emoji": "🪵"
+    },
+    {
+        "emoji": "🛖"
+    },
+    {
+        "emoji": "🏘"
+    },
+    {
+        "emoji": "🏚"
+    },
+    {
+        "emoji": "🏠"
+    },
+    {
+        "emoji": "🏡"
+    },
+    {
+        "emoji": "🏢"
+    },
+    {
+        "emoji": "🏣"
+    },
+    {
+        "emoji": "🏤"
+    },
+    {
+        "emoji": "🏥"
+    },
+    {
+        "emoji": "🏦"
+    },
+    {
+        "emoji": "🏨"
+    },
+    {
+        "emoji": "🏩"
+    },
+    {
+        "emoji": "🏪"
+    },
+    {
+        "emoji": "🏫"
+    },
+    {
+        "emoji": "🏬"
+    },
+    {
+        "emoji": "🏭"
+    },
+    {
+        "emoji": "🏯"
+    },
+    {
+        "emoji": "🏰"
+    },
+    {
+        "emoji": "💒"
+    },
+    {
+        "emoji": "🗼"
+    },
+    {
+        "emoji": "🗽"
+    },
+    {
+        "emoji": "⛪"
+    },
+    {
+        "emoji": "🕌"
+    },
+    {
+        "emoji": "🛕"
+    },
+    {
+        "emoji": "🕍"
+    },
+    {
+        "emoji": "⛩"
+    },
+    {
+        "emoji": "🕋"
+    },
+    {
+        "emoji": "⛲"
+    },
+    {
+        "emoji": "⛺"
+    },
+    {
+        "emoji": "🌁"
+    },
+    {
+        "emoji": "🌃"
+    },
+    {
+        "emoji": "🏙"
+    },
+    {
+        "emoji": "🌄"
+    },
+    {
+        "emoji": "🌅"
+    },
+    {
+        "emoji": "🌆"
+    },
+    {
+        "emoji": "🌇"
+    },
+    {
+        "emoji": "🌉"
+    },
+    {
+        "emoji": "♨"
+    },
+    {
+        "emoji": "🎠"
+    },
+    {
+        "emoji": "🛝"
+    },
+    {
+        "emoji": "🎡"
+    },
+    {
+        "emoji": "🎢"
+    },
+    {
+        "emoji": "💈"
+    },
+    {
+        "emoji": "🎪"
+    },
+    {
+        "emoji": "🚂"
+    },
+    {
+        "emoji": "🚃"
+    },
+    {
+        "emoji": "🚄"
+    },
+    {
+        "emoji": "🚅"
+    },
+    {
+        "emoji": "🚆"
+    },
+    {
+        "emoji": "🚇"
+    },
+    {
+        "emoji": "🚈"
+    },
+    {
+        "emoji": "🚉"
+    },
+    {
+        "emoji": "🚊"
+    },
+    {
+        "emoji": "🚝"
+    },
+    {
+        "emoji": "🚞"
+    },
+    {
+        "emoji": "🚋"
+    },
+    {
+        "emoji": "🚌"
+    },
+    {
+        "emoji": "🚍"
+    },
+    {
+        "emoji": "🚎"
+    },
+    {
+        "emoji": "🚐"
+    },
+    {
+        "emoji": "🚑"
+    },
+    {
+        "emoji": "🚒"
+    },
+    {
+        "emoji": "🚓"
+    },
+    {
+        "emoji": "🚔"
+    },
+    {
+        "emoji": "🚕"
+    },
+    {
+        "emoji": "🚖"
+    },
+    {
+        "emoji": "🚗"
+    },
+    {
+        "emoji": "🚘"
+    },
+    {
+        "emoji": "🚙"
+    },
+    {
+        "emoji": "🛻"
+    },
+    {
+        "emoji": "🚚"
+    },
+    {
+        "emoji": "🚛",
+        "alt": "“Dump truck,” which refers to a large and/or shapely bottom"
+    },
+    {
+        "emoji": "🚜"
+    },
+    {
+        "emoji": "🏎"
+    },
+    {
+        "emoji": "🏍"
+    },
+    {
+        "emoji": "🛵"
+    },
+    {
+        "emoji": "🦽"
+    },
+    {
+        "emoji": "🦼"
+    },
+    {
+        "emoji": "🛺"
+    },
+    {
+        "emoji": "🚲"
+    },
+    {
+        "emoji": "🛴"
+    },
+    {
+        "emoji": "🛹"
+    },
+    {
+        "emoji": "🛼"
+    },
+    {
+        "emoji": "🚏"
+    },
+    {
+        "emoji": "🛣"
+    },
+    {
+        "emoji": "🛤"
+    },
+    {
+        "emoji": "🛢"
+    },
+    {
+        "emoji": "⛽"
+    },
+    {
+        "emoji": "🛞"
+    },
+    {
+        "emoji": "🚨"
+    },
+    {
+        "emoji": "🚥"
+    },
+    {
+        "emoji": "🚦"
+    },
+    {
+        "emoji": "🛑"
+    },
+    {
+        "emoji": "🚧"
+    },
+    {
+        "emoji": "⚓"
+    },
+    {
+        "emoji": "🛟"
+    },
+    {
+        "emoji": "⛵"
+    },
+    {
+        "emoji": "🛶"
+    },
+    {
+        "emoji": "🚤"
+    },
+    {
+        "emoji": "🛳"
+    },
+    {
+        "emoji": "⛴"
+    },
+    {
+        "emoji": "🛥"
+    },
+    {
+        "emoji": "🚢"
+    },
+    {
+        "emoji": "✈"
+    },
+    {
+        "emoji": "🛩"
+    },
+    {
+        "emoji": "🛫"
+    },
+    {
+        "emoji": "🛬"
+    },
+    {
+        "emoji": "🪂"
+    },
+    {
+        "emoji": "💺"
+    },
+    {
+        "emoji": "🚁"
+    },
+    {
+        "emoji": "🚟"
+    },
+    {
+        "emoji": "🚠"
+    },
+    {
+        "emoji": "🚡"
+    },
+    {
+        "emoji": "🛰"
+    },
+    {
+        "emoji": "🚀"
+    },
+    {
+        "emoji": "🛸"
+    },
+    {
+        "emoji": "🛎"
+    },
+    {
+        "emoji": "🧳"
+    },
+    {
+        "emoji": "⌛",
+        "alt": "Used when someone has an “hourglass” body shape"
+    },
+    {
+        "emoji": "⏳",
+        "alt": "Used when someone has an “hourglass” body shape"
+    },
+    {
+        "emoji": "⌚"
+    },
+    {
+        "emoji": "⏰"
+    },
+    {
+        "emoji": "⏱"
+    },
+    {
+        "emoji": "⏲"
+    },
+    {
+        "emoji": "🕰"
+    },
+    {
+        "emoji": "🕛"
+    },
+    {
+        "emoji": "🕧"
+    },
+    {
+        "emoji": "🕐"
+    },
+    {
+        "emoji": "🕜"
+    },
+    {
+        "emoji": "🕑"
+    },
+    {
+        "emoji": "🕝"
+    },
+    {
+        "emoji": "🕒"
+    },
+    {
+        "emoji": "🕞"
+    },
+    {
+        "emoji": "🕓"
+    },
+    {
+        "emoji": "🕟"
+    },
+    {
+        "emoji": "🕔"
+    },
+    {
+        "emoji": "🕠"
+    },
+    {
+        "emoji": "🕕"
+    },
+    {
+        "emoji": "🕡"
+    },
+    {
+        "emoji": "🕖"
+    },
+    {
+        "emoji": "🕢"
+    },
+    {
+        "emoji": "🕗"
+    },
+    {
+        "emoji": "🕣"
+    },
+    {
+        "emoji": "🕘"
+    },
+    {
+        "emoji": "🕤"
+    },
+    {
+        "emoji": "🕙"
+    },
+    {
+        "emoji": "🕥"
+    },
+    {
+        "emoji": "🕚"
+    },
+    {
+        "emoji": "🕦"
+    },
+    {
+        "emoji": "🌑"
+    },
+    {
+        "emoji": "🌒"
+    },
+    {
+        "emoji": "🌓"
+    },
+    {
+        "emoji": "🌔"
+    },
+    {
+        "emoji": "🌕"
+    },
+    {
+        "emoji": "🌖"
+    },
+    {
+        "emoji": "🌗"
+    },
+    {
+        "emoji": "🌘"
+    },
+    {
+        "emoji": "🌙",
+        "description": "Crescent Moon"
+    },
+    {
+        "emoji": "🌚"
+    },
+    {
+        "emoji": "🌛"
+    },
+    {
+        "emoji": "🌜"
+    },
+    {
+        "emoji": "🌡"
+    },
+    {
+        "emoji": "☀"
+    },
+    {
+        "emoji": "🌝"
+    },
+    {
+        "emoji": "🌞",
+        "description": "Sun with Face"
+    },
+    {
+        "emoji": "🪐"
+    },
+    {
+        "emoji": "⭐",
+        "description": "White Medium Star"
+    },
+    {
+        "emoji": "🌟",
+        "description": "Glowing Star"
+    },
+    {
+        "emoji": "🌠"
+    },
+    {
+        "emoji": "🌌"
+    },
+    {
+        "emoji": "☁"
+    },
+    {
+        "emoji": "⛅"
+    },
+    {
+        "emoji": "⛈"
+    },
+    {
+        "emoji": "🌤"
+    },
+    {
+        "emoji": "🌥"
+    },
+    {
+        "emoji": "🌦"
+    },
+    {
+        "emoji": "🌧"
+    },
+    {
+        "emoji": "🌨"
+    },
+    {
+        "emoji": "🌩"
+    },
+    {
+        "emoji": "🌪"
+    },
+    {
+        "emoji": "🌫"
+    },
+    {
+        "emoji": "🌬"
+    },
+    {
+        "emoji": "🌀"
+    },
+    {
+        "emoji": "🌈",
+        "description": "Rainbow"
+    },
+    {
+        "emoji": "🌂"
+    },
+    {
+        "emoji": "☂"
+    },
+    {
+        "emoji": "☔"
+    },
+    {
+        "emoji": "⛱"
+    },
+    {
+        "emoji": "⚡",
+        "description": "High Voltage Sign"
+    },
+    {
+        "emoji": "❄"
+    },
+    {
+        "emoji": "☃"
+    },
+    {
+        "emoji": "⛄"
+    },
+    {
+        "emoji": "☄"
+    },
+    {
+        "emoji": "🔥",
+        "description": "Fire"
+    },
+    {
+        "emoji": "💧"
+    },
+    {
+        "emoji": "🌊"
+    },
+    {
+        "emoji": "🎃"
+    },
+    {
+        "emoji": "🎄"
+    },
+    {
+        "emoji": "🎆"
+    },
+    {
+        "emoji": "🎇"
+    },
+    {
+        "emoji": "🧨"
+    },
+    {
+        "emoji": "✨",
+        "description": "Sparkles"
+    },
+    {
+        "emoji": "🎈",
+        "description": "Balloon"
+    },
+    {
+        "emoji": "🎉",
+        "description": "Party Popper"
+    },
+    {
+        "emoji": "🎊",
+        "description": "Confetti Ball"
+    },
+    {
+        "emoji": "🎋"
+    },
+    {
+        "emoji": "🎍"
+    },
+    {
+        "emoji": "🎎"
+    },
+    {
+        "emoji": "🎏"
+    },
+    {
+        "emoji": "🎐"
+    },
+    {
+        "emoji": "🎑"
+    },
+    {
+        "emoji": "🧧"
+    },
+    {
+        "emoji": "🎀"
+    },
+    {
+        "emoji": "🎁",
+        "description": "Wrapped Present"
+    },
+    {
+        "emoji": "🎗"
+    },
+    {
+        "emoji": "🎟"
+    },
+    {
+        "emoji": "🎫"
+    },
+    {
+        "emoji": "🎖"
+    },
+    {
+        "emoji": "🏆"
+    },
+    {
+        "emoji": "🏅"
+    },
+    {
+        "emoji": "🥇"
+    },
+    {
+        "emoji": "🥈"
+    },
+    {
+        "emoji": "🥉"
+    },
+    {
+        "emoji": "⚽"
+    },
+    {
+        "emoji": "⚾"
+    },
+    {
+        "emoji": "🥎"
+    },
+    {
+        "emoji": "🏀"
+    },
+    {
+        "emoji": "🏐"
+    },
+    {
+        "emoji": "🏈"
+    },
+    {
+        "emoji": "🏉"
+    },
+    {
+        "emoji": "🎾"
+    },
+    {
+        "emoji": "🥏"
+    },
+    {
+        "emoji": "🎳"
+    },
+    {
+        "emoji": "🏏"
+    },
+    {
+        "emoji": "🏑"
+    },
+    {
+        "emoji": "🏒"
+    },
+    {
+        "emoji": "🥍"
+    },
+    {
+        "emoji": "🏓"
+    },
+    {
+        "emoji": "🏸"
+    },
+    {
+        "emoji": "🥊"
+    },
+    {
+        "emoji": "🥋"
+    },
+    {
+        "emoji": "🥅"
+    },
+    {
+        "emoji": "⛳"
+    },
+    {
+        "emoji": "⛸"
+    },
+    {
+        "emoji": "🎣"
+    },
+    {
+        "emoji": "🤿"
+    },
+    {
+        "emoji": "🎽"
+    },
+    {
+        "emoji": "🎿"
+    },
+    {
+        "emoji": "🛷"
+    },
+    {
+        "emoji": "🥌"
+    },
+    {
+        "emoji": "🎯"
+    },
+    {
+        "emoji": "🪀"
+    },
+    {
+        "emoji": "🪁"
+    },
+    {
+        "emoji": "🔫"
+    },
+    {
+        "emoji": "🎱"
+    },
+    {
+        "emoji": "🔮"
+    },
+    {
+        "emoji": "🪄"
+    },
+    {
+        "emoji": "🎮"
+    },
+    {
+        "emoji": "🕹"
+    },
+    {
+        "emoji": "🎰"
+    },
+    {
+        "emoji": "🎲"
+    },
+    {
+        "emoji": "🧩"
+    },
+    {
+        "emoji": "🧸"
+    },
+    {
+        "emoji": "🪅"
+    },
+    {
+        "emoji": "🪩"
+    },
+    {
+        "emoji": "🪆"
+    },
+    {
+        "emoji": "♠"
+    },
+    {
+        "emoji": "♥"
+    },
+    {
+        "emoji": "♦"
+    },
+    {
+        "emoji": "♣"
+    },
+    {
+        "emoji": "♟"
+    },
+    {
+        "emoji": "🃏"
+    },
+    {
+        "emoji": "🀄"
+    },
+    {
+        "emoji": "🎴"
+    },
+    {
+        "emoji": "🎭"
+    },
+    {
+        "emoji": "🖼"
+    },
+    {
+        "emoji": "🎨"
+    },
+    {
+        "emoji": "🧵"
+    },
+    {
+        "emoji": "🪡"
+    },
+    {
+        "emoji": "🧶"
+    },
+    {
+        "emoji": "🪢"
+    },
+    {
+        "emoji": "👓"
+    },
+    {
+        "emoji": "🕶"
+    },
+    {
+        "emoji": "🥽"
+    },
+    {
+        "emoji": "🥼"
+    },
+    {
+        "emoji": "🦺"
+    },
+    {
+        "emoji": "👔"
+    },
+    {
+        "emoji": "👕"
+    },
+    {
+        "emoji": "👖"
+    },
+    {
+        "emoji": "🧣"
+    },
+    {
+        "emoji": "🧤"
+    },
+    {
+        "emoji": "🧥"
+    },
+    {
+        "emoji": "🧦"
+    },
+    {
+        "emoji": "👗"
+    },
+    {
+        "emoji": "👘"
+    },
+    {
+        "emoji": "🥻"
+    },
+    {
+        "emoji": "🩱"
+    },
+    {
+        "emoji": "🩲"
+    },
+    {
+        "emoji": "🩳"
+    },
+    {
+        "emoji": "👙"
+    },
+    {
+        "emoji": "👚"
+    },
+    {
+        "emoji": "🪭"
+    },
+    {
+        "emoji": "👛"
+    },
+    {
+        "emoji": "👜"
+    },
+    {
+        "emoji": "👝"
+    },
+    {
+        "emoji": "🛍"
+    },
+    {
+        "emoji": "🎒"
+    },
+    {
+        "emoji": "🩴"
+    },
+    {
+        "emoji": "👞"
+    },
+    {
+        "emoji": "👟"
+    },
+    {
+        "emoji": "🥾"
+    },
+    {
+        "emoji": "🥿"
+    },
+    {
+        "emoji": "👠"
+    },
+    {
+        "emoji": "👡"
+    },
+    {
+        "emoji": "🩰"
+    },
+    {
+        "emoji": "👢"
+    },
+    {
+        "emoji": "🪮"
+    },
+    {
+        "emoji": "👑",
+        "description": "Crown"
+    },
+    {
+        "emoji": "👒"
+    },
+    {
+        "emoji": "🎩"
+    },
+    {
+        "emoji": "🎓"
+    },
+    {
+        "emoji": "🧢",
+        "alt": "Symbolizes a lie, which could also be called a “cap”"
+    },
+    {
+        "emoji": "🪖"
+    },
+    {
+        "emoji": "⛑"
+    },
+    {
+        "emoji": "📿"
+    },
+    {
+        "emoji": "💄"
+    },
+    {
+        "emoji": "💍"
+    },
+    {
+        "emoji": "💎"
+    },
+    {
+        "emoji": "🔇"
+    },
+    {
+        "emoji": "🔈"
+    },
+    {
+        "emoji": "🔉"
+    },
+    {
+        "emoji": "🔊"
+    },
+    {
+        "emoji": "📢"
+    },
+    {
+        "emoji": "📣"
+    },
+    {
+        "emoji": "📯"
+    },
+    {
+        "emoji": "🔔"
+    },
+    {
+        "emoji": "🔕"
+    },
+    {
+        "emoji": "🎼"
+    },
+    {
+        "emoji": "🎵"
+    },
+    {
+        "emoji": "🎶",
+        "description": "Multiple Musical Notes"
+    },
+    {
+        "emoji": "🎙"
+    },
+    {
+        "emoji": "🎚"
+    },
+    {
+        "emoji": "🎛"
+    },
+    {
+        "emoji": "🎤"
+    },
+    {
+        "emoji": "🎧"
+    },
+    {
+        "emoji": "📻"
+    },
+    {
+        "emoji": "🎷"
+    },
+    {
+        "emoji": "🪗"
+    },
+    {
+        "emoji": "🎸"
+    },
+    {
+        "emoji": "🎹"
+    },
+    {
+        "emoji": "🎺"
+    },
+    {
+        "emoji": "🎻"
+    },
+    {
+        "emoji": "🪕"
+    },
+    {
+        "emoji": "🥁"
+    },
+    {
+        "emoji": "🪘"
+    },
+    {
+        "emoji": "🪇"
+    },
+    {
+        "emoji": "🪈"
+    },
+    {
+        "emoji": "🪉"
+    },
+    {
+        "emoji": "📱"
+    },
+    {
+        "emoji": "📲"
+    },
+    {
+        "emoji": "☎"
+    },
+    {
+        "emoji": "📞"
+    },
+    {
+        "emoji": "📟"
+    },
+    {
+        "emoji": "📠"
+    },
+    {
+        "emoji": "🔋"
+    },
+    {
+        "emoji": "🪫"
+    },
+    {
+        "emoji": "🔌"
+    },
+    {
+        "emoji": "💻"
+    },
+    {
+        "emoji": "🖥"
+    },
+    {
+        "emoji": "🖨"
+    },
+    {
+        "emoji": "⌨"
+    },
+    {
+        "emoji": "🖱"
+    },
+    {
+        "emoji": "🖲"
+    },
+    {
+        "emoji": "💽"
+    },
+    {
+        "emoji": "💾"
+    },
+    {
+        "emoji": "💿"
+    },
+    {
+        "emoji": "📀"
+    },
+    {
+        "emoji": "🧮"
+    },
+    {
+        "emoji": "🎥"
+    },
+    {
+        "emoji": "🎞"
+    },
+    {
+        "emoji": "📽"
+    },
+    {
+        "emoji": "🎬"
+    },
+    {
+        "emoji": "📺"
+    },
+    {
+        "emoji": "📷"
+    },
+    {
+        "emoji": "📸"
+    },
+    {
+        "emoji": "📹"
+    },
+    {
+        "emoji": "📼"
+    },
+    {
+        "emoji": "🔍"
+    },
+    {
+        "emoji": "🔎"
+    },
+    {
+        "emoji": "🕯"
+    },
+    {
+        "emoji": "💡"
+    },
+    {
+        "emoji": "🔦"
+    },
+    {
+        "emoji": "🏮"
+    },
+    {
+        "emoji": "🪔"
+    },
+    {
+        "emoji": "📔"
+    },
+    {
+        "emoji": "📕"
+    },
+    {
+        "emoji": "📖"
+    },
+    {
+        "emoji": "📗"
+    },
+    {
+        "emoji": "📘"
+    },
+    {
+        "emoji": "📙"
+    },
+    {
+        "emoji": "📚"
+    },
+    {
+        "emoji": "📓"
+    },
+    {
+        "emoji": "📒"
+    },
+    {
+        "emoji": "📃"
+    },
+    {
+        "emoji": "📜"
+    },
+    {
+        "emoji": "📄"
+    },
+    {
+        "emoji": "📰"
+    },
+    {
+        "emoji": "🗞"
+    },
+    {
+        "emoji": "📑"
+    },
+    {
+        "emoji": "🔖"
+    },
+    {
+        "emoji": "🏷"
+    },
+    {
+        "emoji": "💰",
+        "description": "Money Bag"
+    },
+    {
+        "emoji": "🪙"
+    },
+    {
+        "emoji": "💴"
+    },
+    {
+        "emoji": "💵"
+    },
+    {
+        "emoji": "💶"
+    },
+    {
+        "emoji": "💷"
+    },
+    {
+        "emoji": "💸"
+    },
+    {
+        "emoji": "💳"
+    },
+    {
+        "emoji": "🧾"
+    },
+    {
+        "emoji": "💹"
+    },
+    {
+        "emoji": "✉"
+    },
+    {
+        "emoji": "📧"
+    },
+    {
+        "emoji": "📨"
+    },
+    {
+        "emoji": "📩"
+    },
+    {
+        "emoji": "📤"
+    },
+    {
+        "emoji": "📥"
+    },
+    {
+        "emoji": "📦"
+    },
+    {
+        "emoji": "📫"
+    },
+    {
+        "emoji": "📪"
+    },
+    {
+        "emoji": "📬"
+    },
+    {
+        "emoji": "📭"
+    },
+    {
+        "emoji": "📮"
+    },
+    {
+        "emoji": "🗳"
+    },
+    {
+        "emoji": "✏"
+    },
+    {
+        "emoji": "✒"
+    },
+    {
+        "emoji": "🖋"
+    },
+    {
+        "emoji": "🖊"
+    },
+    {
+        "emoji": "🖌"
+    },
+    {
+        "emoji": "🖍"
+    },
+    {
+        "emoji": "📝"
+    },
+    {
+        "emoji": "💼"
+    },
+    {
+        "emoji": "📁"
+    },
+    {
+        "emoji": "📂"
+    },
+    {
+        "emoji": "🗂"
+    },
+    {
+        "emoji": "📅"
+    },
+    {
+        "emoji": "📆"
+    },
+    {
+        "emoji": "🗒"
+    },
+    {
+        "emoji": "🗓"
+    },
+    {
+        "emoji": "📇"
+    },
+    {
+        "emoji": "📈"
+    },
+    {
+        "emoji": "📉"
+    },
+    {
+        "emoji": "📊"
+    },
+    {
+        "emoji": "📋"
+    },
+    {
+        "emoji": "📌"
+    },
+    {
+        "emoji": "📍"
+    },
+    {
+        "emoji": "📎"
+    },
+    {
+        "emoji": "🖇"
+    },
+    {
+        "emoji": "📏"
+    },
+    {
+        "emoji": "📐"
+    },
+    {
+        "emoji": "✂"
+    },
+    {
+        "emoji": "🗃"
+    },
+    {
+        "emoji": "🗄"
+    },
+    {
+        "emoji": "🗑"
+    },
+    {
+        "emoji": "🔒"
+    },
+    {
+        "emoji": "🔓"
+    },
+    {
+        "emoji": "🔏"
+    },
+    {
+        "emoji": "🔐"
+    },
+    {
+        "emoji": "🔑"
+    },
+    {
+        "emoji": "🗝"
+    },
+    {
+        "emoji": "🔨",
+        "alt": "Used to refer to sexual activity"
+    },
+    {
+        "emoji": "🪓"
+    },
+    {
+        "emoji": "⛏"
+    },
+    {
+        "emoji": "⚒"
+    },
+    {
+        "emoji": "🛠"
+    },
+    {
+        "emoji": "🗡"
+    },
+    {
+        "emoji": "⚔"
+    },
+    {
+        "emoji": "💣"
+    },
+    {
+        "emoji": "🪃"
+    },
+    {
+        "emoji": "🏹"
+    },
+    {
+        "emoji": "🛡"
+    },
+    {
+        "emoji": "🪚"
+    },
+    {
+        "emoji": "🔧"
+    },
+    {
+        "emoji": "🪛"
+    },
+    {
+        "emoji": "🔩"
+    },
+    {
+        "emoji": "⚙"
+    },
+    {
+        "emoji": "🗜"
+    },
+    {
+        "emoji": "⚖"
+    },
+    {
+        "emoji": "🦯"
+    },
+    {
+        "emoji": "🔗"
+    },
+    {
+        "emoji": "⛓️‍💥"
+    },
+    {
+        "emoji": "⛓"
+    },
+    {
+        "emoji": "🪝"
+    },
+    {
+        "emoji": "🧰"
+    },
+    {
+        "emoji": "🧲"
+    },
+    {
+        "emoji": "🪜"
+    },
+    {
+        "emoji": "🪏"
+    },
+    {
+        "emoji": "⚗"
+    },
+    {
+        "emoji": "🧪"
+    },
+    {
+        "emoji": "🧫"
+    },
+    {
+        "emoji": "🧬"
+    },
+    {
+        "emoji": "🔬"
+    },
+    {
+        "emoji": "🔭"
+    },
+    {
+        "emoji": "📡"
+    },
+    {
+        "emoji": "💉"
+    },
+    {
+        "emoji": "🩸"
+    },
+    {
+        "emoji": "💊"
+    },
+    {
+        "emoji": "🩹"
+    },
+    {
+        "emoji": "🩼"
+    },
+    {
+        "emoji": "🩺"
+    },
+    {
+        "emoji": "🩻"
+    },
+    {
+        "emoji": "🚪"
+    },
+    {
+        "emoji": "🛗"
+    },
+    {
+        "emoji": "🪞"
+    },
+    {
+        "emoji": "🪟"
+    },
+    {
+        "emoji": "🛏"
+    },
+    {
+        "emoji": "🛋"
+    },
+    {
+        "emoji": "🪑"
+    },
+    {
+        "emoji": "🚽"
+    },
+    {
+        "emoji": "🪠"
+    },
+    {
+        "emoji": "🚿"
+    },
+    {
+        "emoji": "🛁"
+    },
+    {
+        "emoji": "🪤"
+    },
+    {
+        "emoji": "🪒"
+    },
+    {
+        "emoji": "🧴"
+    },
+    {
+        "emoji": "🧷"
+    },
+    {
+        "emoji": "🧹"
+    },
+    {
+        "emoji": "🧺"
+    },
+    {
+        "emoji": "🧻"
+    },
+    {
+        "emoji": "🪣"
+    },
+    {
+        "emoji": "🧼"
+    },
+    {
+        "emoji": "🫧"
+    },
+    {
+        "emoji": "🪥"
+    },
+    {
+        "emoji": "🧽"
+    },
+    {
+        "emoji": "🧯"
+    },
+    {
+        "emoji": "🛒"
+    },
+    {
+        "emoji": "🚬"
+    },
+    {
+        "emoji": "⚰"
+    },
+    {
+        "emoji": "🪦"
+    },
+    {
+        "emoji": "⚱"
+    },
+    {
+        "emoji": "🧿",
+        "alt": "Represents warding off the \"evil eye\""
+    },
+    {
+        "emoji": "🪬"
+    },
+    {
+        "emoji": "🗿"
+    },
+    {
+        "emoji": "🪧"
+    },
+    {
+        "emoji": "🪪"
+    },
+    {
+        "emoji": "🏧"
+    },
+    {
+        "emoji": "🚮"
+    },
+    {
+        "emoji": "🚰"
+    },
+    {
+        "emoji": "♿"
+    },
+    {
+        "emoji": "🚹"
+    },
+    {
+        "emoji": "🚺"
+    },
+    {
+        "emoji": "🚻"
+    },
+    {
+        "emoji": "🚼"
+    },
+    {
+        "emoji": "🚾"
+    },
+    {
+        "emoji": "🛂"
+    },
+    {
+        "emoji": "🛃"
+    },
+    {
+        "emoji": "🛄"
+    },
+    {
+        "emoji": "🛅"
+    },
+    {
+        "emoji": "⚠"
+    },
+    {
+        "emoji": "🚸"
+    },
+    {
+        "emoji": "⛔"
+    },
+    {
+        "emoji": "🚫"
+    },
+    {
+        "emoji": "🚳"
+    },
+    {
+        "emoji": "🚭"
+    },
+    {
+        "emoji": "🚯"
+    },
+    {
+        "emoji": "🚱"
+    },
+    {
+        "emoji": "🚷"
+    },
+    {
+        "emoji": "📵"
+    },
+    {
+        "emoji": "🔞"
+    },
+    {
+        "emoji": "☢"
+    },
+    {
+        "emoji": "☣"
+    },
+    {
+        "emoji": "⬆"
+    },
+    {
+        "emoji": "↗"
+    },
+    {
+        "emoji": "➡"
+    },
+    {
+        "emoji": "↘"
+    },
+    {
+        "emoji": "⬇"
+    },
+    {
+        "emoji": "↙"
+    },
+    {
+        "emoji": "⬅"
+    },
+    {
+        "emoji": "↖"
+    },
+    {
+        "emoji": "↕"
+    },
+    {
+        "emoji": "↔"
+    },
+    {
+        "emoji": "↩"
+    },
+    {
+        "emoji": "↪"
+    },
+    {
+        "emoji": "⤴"
+    },
+    {
+        "emoji": "⤵"
+    },
+    {
+        "emoji": "🔃"
+    },
+    {
+        "emoji": "🔄"
+    },
+    {
+        "emoji": "🔙"
+    },
+    {
+        "emoji": "🔚"
+    },
+    {
+        "emoji": "🔛"
+    },
+    {
+        "emoji": "🔜"
+    },
+    {
+        "emoji": "🔝"
+    },
+    {
+        "emoji": "🛐"
+    },
+    {
+        "emoji": "⚛"
+    },
+    {
+        "emoji": "🕉"
+    },
+    {
+        "emoji": "✡"
+    },
+    {
+        "emoji": "☸"
+    },
+    {
+        "emoji": "☯"
+    },
+    {
+        "emoji": "✝"
+    },
+    {
+        "emoji": "☦"
+    },
+    {
+        "emoji": "☪"
+    },
+    {
+        "emoji": "☮"
+    },
+    {
+        "emoji": "🕎"
+    },
+    {
+        "emoji": "🔯"
+    },
+    {
+        "emoji": "🪯"
+    },
+    {
+        "emoji": "♈"
+    },
+    {
+        "emoji": "♉"
+    },
+    {
+        "emoji": "♊"
+    },
+    {
+        "emoji": "♋"
+    },
+    {
+        "emoji": "♌"
+    },
+    {
+        "emoji": "♍"
+    },
+    {
+        "emoji": "♎"
+    },
+    {
+        "emoji": "♏"
+    },
+    {
+        "emoji": "♐"
+    },
+    {
+        "emoji": "♑"
+    },
+    {
+        "emoji": "♒"
+    },
+    {
+        "emoji": "♓"
+    },
+    {
+        "emoji": "⛎"
+    },
+    {
+        "emoji": "🔀"
+    },
+    {
+        "emoji": "🔁"
+    },
+    {
+        "emoji": "🔂"
+    },
+    {
+        "emoji": "▶"
+    },
+    {
+        "emoji": "⏩"
+    },
+    {
+        "emoji": "⏭"
+    },
+    {
+        "emoji": "⏯"
+    },
+    {
+        "emoji": "◀"
+    },
+    {
+        "emoji": "⏪"
+    },
+    {
+        "emoji": "⏮"
+    },
+    {
+        "emoji": "🔼"
+    },
+    {
+        "emoji": "⏫"
+    },
+    {
+        "emoji": "🔽"
+    },
+    {
+        "emoji": "⏬"
+    },
+    {
+        "emoji": "⏸"
+    },
+    {
+        "emoji": "⏹"
+    },
+    {
+        "emoji": "⏺"
+    },
+    {
+        "emoji": "⏏"
+    },
+    {
+        "emoji": "🎦"
+    },
+    {
+        "emoji": "🔅"
+    },
+    {
+        "emoji": "🔆"
+    },
+    {
+        "emoji": "📶"
+    },
+    {
+        "emoji": "🛜"
+    },
+    {
+        "emoji": "📳"
+    },
+    {
+        "emoji": "📴"
+    },
+    {
+        "emoji": "♀"
+    },
+    {
+        "emoji": "♂"
+    },
+    {
+        "emoji": "⚧"
+    },
+    {
+        "emoji": "✖"
+    },
+    {
+        "emoji": "➕"
+    },
+    {
+        "emoji": "➖"
+    },
+    {
+        "emoji": "➗"
+    },
+    {
+        "emoji": "🟰"
+    },
+    {
+        "emoji": "♾"
+    },
+    {
+        "emoji": "‼"
+    },
+    {
+        "emoji": "⁉"
+    },
+    {
+        "emoji": "❓"
+    },
+    {
+        "emoji": "❔"
+    },
+    {
+        "emoji": "❕"
+    },
+    {
+        "emoji": "❗",
+        "description": "Heavy Exclamation Mark Symbol"
+    },
+    {
+        "emoji": "〰"
+    },
+    {
+        "emoji": "💱"
+    },
+    {
+        "emoji": "💲"
+    },
+    {
+        "emoji": "⚕"
+    },
+    {
+        "emoji": "♻"
+    },
+    {
+        "emoji": "⚜"
+    },
+    {
+        "emoji": "🔱"
+    },
+    {
+        "emoji": "📛"
+    },
+    {
+        "emoji": "🔰"
+    },
+    {
+        "emoji": "⭕"
+    },
+    {
+        "emoji": "✅",
+        "description": "White Heavy Check Mark"
+    },
+    {
+        "emoji": "☑"
+    },
+    {
+        "emoji": "✔"
+    },
+    {
+        "emoji": "❌"
+    },
+    {
+        "emoji": "❎"
+    },
+    {
+        "emoji": "➰"
+    },
+    {
+        "emoji": "➿"
+    },
+    {
+        "emoji": "〽"
+    },
+    {
+        "emoji": "✳"
+    },
+    {
+        "emoji": "✴"
+    },
+    {
+        "emoji": "❇"
+    },
+    {
+        "emoji": "©"
+    },
+    {
+        "emoji": "®"
+    },
+    {
+        "emoji": "™"
+    },
+    {
+        "emoji": "🫟"
+    },
+    {
+        "emoji": "#️⃣"
+    },
+    {
+        "emoji": "*️⃣"
+    },
+    {
+        "emoji": "0️⃣"
+    },
+    {
+        "emoji": "1️⃣"
+    },
+    {
+        "emoji": "2️⃣"
+    },
+    {
+        "emoji": "3️⃣"
+    },
+    {
+        "emoji": "4️⃣"
+    },
+    {
+        "emoji": "5️⃣"
+    },
+    {
+        "emoji": "6️⃣"
+    },
+    {
+        "emoji": "7️⃣"
+    },
+    {
+        "emoji": "8️⃣"
+    },
+    {
+        "emoji": "9️⃣"
+    },
+    {
+        "emoji": "🔟"
+    },
+    {
+        "emoji": "🔠"
+    },
+    {
+        "emoji": "🔡"
+    },
+    {
+        "emoji": "🔢"
+    },
+    {
+        "emoji": "🔣"
+    },
+    {
+        "emoji": "🔤"
+    },
+    {
+        "emoji": "🅰"
+    },
+    {
+        "emoji": "🆎"
+    },
+    {
+        "emoji": "🅱"
+    },
+    {
+        "emoji": "🆑"
+    },
+    {
+        "emoji": "🆒"
+    },
+    {
+        "emoji": "🆓"
+    },
+    {
+        "emoji": "ℹ"
+    },
+    {
+        "emoji": "🆔"
+    },
+    {
+        "emoji": "Ⓜ"
+    },
+    {
+        "emoji": "🆕"
+    },
+    {
+        "emoji": "🆖"
+    },
+    {
+        "emoji": "🅾"
+    },
+    {
+        "emoji": "🆗"
+    },
+    {
+        "emoji": "🅿"
+    },
+    {
+        "emoji": "🆘"
+    },
+    {
+        "emoji": "🆙"
+    },
+    {
+        "emoji": "🆚"
+    },
+    {
+        "emoji": "🈁"
+    },
+    {
+        "emoji": "🈂"
+    },
+    {
+        "emoji": "🈷"
+    },
+    {
+        "emoji": "🈶"
+    },
+    {
+        "emoji": "🈯"
+    },
+    {
+        "emoji": "🉐"
+    },
+    {
+        "emoji": "🈹"
+    },
+    {
+        "emoji": "🈚"
+    },
+    {
+        "emoji": "🈲"
+    },
+    {
+        "emoji": "🉑"
+    },
+    {
+        "emoji": "🈸"
+    },
+    {
+        "emoji": "🈴"
+    },
+    {
+        "emoji": "🈳"
+    },
+    {
+        "emoji": "㊗"
+    },
+    {
+        "emoji": "㊙"
+    },
+    {
+        "emoji": "🈺"
+    },
+    {
+        "emoji": "🈵"
+    },
+    {
+        "emoji": "🔴",
+        "description": "Large Red Circle"
+    },
+    {
+        "emoji": "🟠"
+    },
+    {
+        "emoji": "🟡"
+    },
+    {
+        "emoji": "🟢"
+    },
+    {
+        "emoji": "🔵"
+    },
+    {
+        "emoji": "🟣"
+    },
+    {
+        "emoji": "🟤"
+    },
+    {
+        "emoji": "⚫"
+    },
+    {
+        "emoji": "⚪"
+    },
+    {
+        "emoji": "🟥"
+    },
+    {
+        "emoji": "🟧"
+    },
+    {
+        "emoji": "🟨"
+    },
+    {
+        "emoji": "🟩"
+    },
+    {
+        "emoji": "🟦"
+    },
+    {
+        "emoji": "🟪"
+    },
+    {
+        "emoji": "🟫"
+    },
+    {
+        "emoji": "⬛"
+    },
+    {
+        "emoji": "⬜"
+    },
+    {
+        "emoji": "◼"
+    },
+    {
+        "emoji": "◻"
+    },
+    {
+        "emoji": "◾"
+    },
+    {
+        "emoji": "◽"
+    },
+    {
+        "emoji": "▪"
+    },
+    {
+        "emoji": "▫"
+    },
+    {
+        "emoji": "🔶"
+    },
+    {
+        "emoji": "🔷"
+    },
+    {
+        "emoji": "🔸"
+    },
+    {
+        "emoji": "🔹"
+    },
+    {
+        "emoji": "🔺"
+    },
+    {
+        "emoji": "🔻"
+    },
+    {
+        "emoji": "💠"
+    },
+    {
+        "emoji": "🔘"
+    },
+    {
+        "emoji": "🔳"
+    },
+    {
+        "emoji": "🔲"
+    },
+    {
+        "emoji": "🏁"
+    },
+    {
+        "emoji": "🚩"
+    },
+    {
+        "emoji": "🎌"
+    },
+    {
+        "emoji": "🏴"
+    },
+    {
+        "emoji": "🏳"
+    },
+    {
+        "emoji": "🏳️‍🌈"
+    },
+    {
+        "emoji": "🏳️‍⚧️"
+    },
+    {
+        "emoji": "🏴‍☠️"
+    },
+    {
+        "emoji": "🇦🇨"
+    },
+    {
+        "emoji": "🇦🇩"
+    },
+    {
+        "emoji": "🇦🇪"
+    },
+    {
+        "emoji": "🇦🇫"
+    },
+    {
+        "emoji": "🇦🇬"
+    },
+    {
+        "emoji": "🇦🇮"
+    },
+    {
+        "emoji": "🇦🇱"
+    },
+    {
+        "emoji": "🇦🇲"
+    },
+    {
+        "emoji": "🇦🇴"
+    },
+    {
+        "emoji": "🇦🇶"
+    },
+    {
+        "emoji": "🇦🇷"
+    },
+    {
+        "emoji": "🇦🇸"
+    },
+    {
+        "emoji": "🇦🇹"
+    },
+    {
+        "emoji": "🇦🇺"
+    },
+    {
+        "emoji": "🇦🇼"
+    },
+    {
+        "emoji": "🇦🇽"
+    },
+    {
+        "emoji": "🇦🇿"
+    },
+    {
+        "emoji": "🇧🇦"
+    },
+    {
+        "emoji": "🇧🇧"
+    },
+    {
+        "emoji": "🇧🇩"
+    },
+    {
+        "emoji": "🇧🇪"
+    },
+    {
+        "emoji": "🇧🇫"
+    },
+    {
+        "emoji": "🇧🇬"
+    },
+    {
+        "emoji": "🇧🇭"
+    },
+    {
+        "emoji": "🇧🇮"
+    },
+    {
+        "emoji": "🇧🇯"
+    },
+    {
+        "emoji": "🇧🇱"
+    },
+    {
+        "emoji": "🇧🇲"
+    },
+    {
+        "emoji": "🇧🇳"
+    },
+    {
+        "emoji": "🇧🇴"
+    },
+    {
+        "emoji": "🇧🇶"
+    },
+    {
+        "emoji": "🇧🇷"
+    },
+    {
+        "emoji": "🇧🇸"
+    },
+    {
+        "emoji": "🇧🇹"
+    },
+    {
+        "emoji": "🇧🇻"
+    },
+    {
+        "emoji": "🇧🇼"
+    },
+    {
+        "emoji": "🇧🇾"
+    },
+    {
+        "emoji": "🇧🇿"
+    },
+    {
+        "emoji": "🇨🇦"
+    },
+    {
+        "emoji": "🇨🇨"
+    },
+    {
+        "emoji": "🇨🇩"
+    },
+    {
+        "emoji": "🇨🇫"
+    },
+    {
+        "emoji": "🇨🇬"
+    },
+    {
+        "emoji": "🇨🇭"
+    },
+    {
+        "emoji": "🇨🇮"
+    },
+    {
+        "emoji": "🇨🇰"
+    },
+    {
+        "emoji": "🇨🇱"
+    },
+    {
+        "emoji": "🇨🇲"
+    },
+    {
+        "emoji": "🇨🇳"
+    },
+    {
+        "emoji": "🇨🇴"
+    },
+    {
+        "emoji": "🇨🇵"
+    },
+    {
+        "emoji": "🇨🇶"
+    },
+    {
+        "emoji": "🇨🇷"
+    },
+    {
+        "emoji": "🇨🇺"
+    },
+    {
+        "emoji": "🇨🇻"
+    },
+    {
+        "emoji": "🇨🇼"
+    },
+    {
+        "emoji": "🇨🇽"
+    },
+    {
+        "emoji": "🇨🇾"
+    },
+    {
+        "emoji": "🇨🇿"
+    },
+    {
+        "emoji": "🇩🇪"
+    },
+    {
+        "emoji": "🇩🇬"
+    },
+    {
+        "emoji": "🇩🇯"
+    },
+    {
+        "emoji": "🇩🇰"
+    },
+    {
+        "emoji": "🇩🇲"
+    },
+    {
+        "emoji": "🇩🇴"
+    },
+    {
+        "emoji": "🇩🇿"
+    },
+    {
+        "emoji": "🇪🇦"
+    },
+    {
+        "emoji": "🇪🇨"
+    },
+    {
+        "emoji": "🇪🇪"
+    },
+    {
+        "emoji": "🇪🇬"
+    },
+    {
+        "emoji": "🇪🇭"
+    },
+    {
+        "emoji": "🇪🇷"
+    },
+    {
+        "emoji": "🇪🇸"
+    },
+    {
+        "emoji": "🇪🇹"
+    },
+    {
+        "emoji": "🇪🇺"
+    },
+    {
+        "emoji": "🇫🇮"
+    },
+    {
+        "emoji": "🇫🇯"
+    },
+    {
+        "emoji": "🇫🇰"
+    },
+    {
+        "emoji": "🇫🇲"
+    },
+    {
+        "emoji": "🇫🇴"
+    },
+    {
+        "emoji": "🇫🇷"
+    },
+    {
+        "emoji": "🇬🇦"
+    },
+    {
+        "emoji": "🇬🇧"
+    },
+    {
+        "emoji": "🇬🇩"
+    },
+    {
+        "emoji": "🇬🇪"
+    },
+    {
+        "emoji": "🇬🇫"
+    },
+    {
+        "emoji": "🇬🇬"
+    },
+    {
+        "emoji": "🇬🇭"
+    },
+    {
+        "emoji": "🇬🇮"
+    },
+    {
+        "emoji": "🇬🇱"
+    },
+    {
+        "emoji": "🇬🇲"
+    },
+    {
+        "emoji": "🇬🇳"
+    },
+    {
+        "emoji": "🇬🇵"
+    },
+    {
+        "emoji": "🇬🇶"
+    },
+    {
+        "emoji": "🇬🇷"
+    },
+    {
+        "emoji": "🇬🇸"
+    },
+    {
+        "emoji": "🇬🇹"
+    },
+    {
+        "emoji": "🇬🇺"
+    },
+    {
+        "emoji": "🇬🇼"
+    },
+    {
+        "emoji": "🇬🇾"
+    },
+    {
+        "emoji": "🇭🇰"
+    },
+    {
+        "emoji": "🇭🇲"
+    },
+    {
+        "emoji": "🇭🇳"
+    },
+    {
+        "emoji": "🇭🇷"
+    },
+    {
+        "emoji": "🇭🇹"
+    },
+    {
+        "emoji": "🇭🇺"
+    },
+    {
+        "emoji": "🇮🇨"
+    },
+    {
+        "emoji": "🇮🇩"
+    },
+    {
+        "emoji": "🇮🇪"
+    },
+    {
+        "emoji": "🇮🇱"
+    },
+    {
+        "emoji": "🇮🇲"
+    },
+    {
+        "emoji": "🇮🇳"
+    },
+    {
+        "emoji": "🇮🇴"
+    },
+    {
+        "emoji": "🇮🇶"
+    },
+    {
+        "emoji": "🇮🇷"
+    },
+    {
+        "emoji": "🇮🇸"
+    },
+    {
+        "emoji": "🇮🇹"
+    },
+    {
+        "emoji": "🇯🇪"
+    },
+    {
+        "emoji": "🇯🇲"
+    },
+    {
+        "emoji": "🇯🇴"
+    },
+    {
+        "emoji": "🇯🇵"
+    },
+    {
+        "emoji": "🇰🇪"
+    },
+    {
+        "emoji": "🇰🇬"
+    },
+    {
+        "emoji": "🇰🇭"
+    },
+    {
+        "emoji": "🇰🇮"
+    },
+    {
+        "emoji": "🇰🇲"
+    },
+    {
+        "emoji": "🇰🇳"
+    },
+    {
+        "emoji": "🇰🇵"
+    },
+    {
+        "emoji": "🇰🇷"
+    },
+    {
+        "emoji": "🇰🇼"
+    },
+    {
+        "emoji": "🇰🇾"
+    },
+    {
+        "emoji": "🇰🇿"
+    },
+    {
+        "emoji": "🇱🇦"
+    },
+    {
+        "emoji": "🇱🇧"
+    },
+    {
+        "emoji": "🇱🇨"
+    },
+    {
+        "emoji": "🇱🇮"
+    },
+    {
+        "emoji": "🇱🇰"
+    },
+    {
+        "emoji": "🇱🇷"
+    },
+    {
+        "emoji": "🇱🇸"
+    },
+    {
+        "emoji": "🇱🇹"
+    },
+    {
+        "emoji": "🇱🇺"
+    },
+    {
+        "emoji": "🇱🇻"
+    },
+    {
+        "emoji": "🇱🇾"
+    },
+    {
+        "emoji": "🇲🇦"
+    },
+    {
+        "emoji": "🇲🇨"
+    },
+    {
+        "emoji": "🇲🇩"
+    },
+    {
+        "emoji": "🇲🇪"
+    },
+    {
+        "emoji": "🇲🇫"
+    },
+    {
+        "emoji": "🇲🇬"
+    },
+    {
+        "emoji": "🇲🇭"
+    },
+    {
+        "emoji": "🇲🇰"
+    },
+    {
+        "emoji": "🇲🇱"
+    },
+    {
+        "emoji": "🇲🇲"
+    },
+    {
+        "emoji": "🇲🇳"
+    },
+    {
+        "emoji": "🇲🇴"
+    },
+    {
+        "emoji": "🇲🇵"
+    },
+    {
+        "emoji": "🇲🇶"
+    },
+    {
+        "emoji": "🇲🇷"
+    },
+    {
+        "emoji": "🇲🇸"
+    },
+    {
+        "emoji": "🇲🇹"
+    },
+    {
+        "emoji": "🇲🇺"
+    },
+    {
+        "emoji": "🇲🇻"
+    },
+    {
+        "emoji": "🇲🇼"
+    },
+    {
+        "emoji": "🇲🇽"
+    },
+    {
+        "emoji": "🇲🇾"
+    },
+    {
+        "emoji": "🇲🇿"
+    },
+    {
+        "emoji": "🇳🇦"
+    },
+    {
+        "emoji": "🇳🇨"
+    },
+    {
+        "emoji": "🇳🇪"
+    },
+    {
+        "emoji": "🇳🇫"
+    },
+    {
+        "emoji": "🇳🇬"
+    },
+    {
+        "emoji": "🇳🇮"
+    },
+    {
+        "emoji": "🇳🇱"
+    },
+    {
+        "emoji": "🇳🇴"
+    },
+    {
+        "emoji": "🇳🇵"
+    },
+    {
+        "emoji": "🇳🇷"
+    },
+    {
+        "emoji": "🇳🇺"
+    },
+    {
+        "emoji": "🇳🇿"
+    },
+    {
+        "emoji": "🇴🇲"
+    },
+    {
+        "emoji": "🇵🇦"
+    },
+    {
+        "emoji": "🇵🇪"
+    },
+    {
+        "emoji": "🇵🇫"
+    },
+    {
+        "emoji": "🇵🇬"
+    },
+    {
+        "emoji": "🇵🇭"
+    },
+    {
+        "emoji": "🇵🇰"
+    },
+    {
+        "emoji": "🇵🇱"
+    },
+    {
+        "emoji": "🇵🇲"
+    },
+    {
+        "emoji": "🇵🇳"
+    },
+    {
+        "emoji": "🇵🇷"
+    },
+    {
+        "emoji": "🇵🇸"
+    },
+    {
+        "emoji": "🇵🇹"
+    },
+    {
+        "emoji": "🇵🇼"
+    },
+    {
+        "emoji": "🇵🇾"
+    },
+    {
+        "emoji": "🇶🇦"
+    },
+    {
+        "emoji": "🇷🇪"
+    },
+    {
+        "emoji": "🇷🇴"
+    },
+    {
+        "emoji": "🇷🇸"
+    },
+    {
+        "emoji": "🇷🇺"
+    },
+    {
+        "emoji": "🇷🇼"
+    },
+    {
+        "emoji": "🇸🇦"
+    },
+    {
+        "emoji": "🇸🇧"
+    },
+    {
+        "emoji": "🇸🇨"
+    },
+    {
+        "emoji": "🇸🇩"
+    },
+    {
+        "emoji": "🇸🇪"
+    },
+    {
+        "emoji": "🇸🇬"
+    },
+    {
+        "emoji": "🇸🇭"
+    },
+    {
+        "emoji": "🇸🇮"
+    },
+    {
+        "emoji": "🇸🇯"
+    },
+    {
+        "emoji": "🇸🇰"
+    },
+    {
+        "emoji": "🇸🇱"
+    },
+    {
+        "emoji": "🇸🇲"
+    },
+    {
+        "emoji": "🇸🇳"
+    },
+    {
+        "emoji": "🇸🇴"
+    },
+    {
+        "emoji": "🇸🇷"
+    },
+    {
+        "emoji": "🇸🇸"
+    },
+    {
+        "emoji": "🇸🇹"
+    },
+    {
+        "emoji": "🇸🇻"
+    },
+    {
+        "emoji": "🇸🇽"
+    },
+    {
+        "emoji": "🇸🇾"
+    },
+    {
+        "emoji": "🇸🇿"
+    },
+    {
+        "emoji": "🇹🇦"
+    },
+    {
+        "emoji": "🇹🇨"
+    },
+    {
+        "emoji": "🇹🇩"
+    },
+    {
+        "emoji": "🇹🇫"
+    },
+    {
+        "emoji": "🇹🇬"
+    },
+    {
+        "emoji": "🇹🇭"
+    },
+    {
+        "emoji": "🇹🇯"
+    },
+    {
+        "emoji": "🇹🇰"
+    },
+    {
+        "emoji": "🇹🇱"
+    },
+    {
+        "emoji": "🇹🇲"
+    },
+    {
+        "emoji": "🇹🇳"
+    },
+    {
+        "emoji": "🇹🇴"
+    },
+    {
+        "emoji": "🇹🇷"
+    },
+    {
+        "emoji": "🇹🇹"
+    },
+    {
+        "emoji": "🇹🇻"
+    },
+    {
+        "emoji": "🇹🇼"
+    },
+    {
+        "emoji": "🇹🇿"
+    },
+    {
+        "emoji": "🇺🇦"
+    },
+    {
+        "emoji": "🇺🇬"
+    },
+    {
+        "emoji": "🇺🇲"
+    },
+    {
+        "emoji": "🇺🇳"
+    },
+    {
+        "emoji": "🇺🇸"
+    },
+    {
+        "emoji": "🇺🇾"
+    },
+    {
+        "emoji": "🇺🇿"
+    },
+    {
+        "emoji": "🇻🇦"
+    },
+    {
+        "emoji": "🇻🇨"
+    },
+    {
+        "emoji": "🇻🇪"
+    },
+    {
+        "emoji": "🇻🇬"
+    },
+    {
+        "emoji": "🇻🇮"
+    },
+    {
+        "emoji": "🇻🇳"
+    },
+    {
+        "emoji": "🇻🇺"
+    },
+    {
+        "emoji": "🇼🇫"
+    },
+    {
+        "emoji": "🇼🇸"
+    },
+    {
+        "emoji": "🇽🇰"
+    },
+    {
+        "emoji": "🇾🇪"
+    },
+    {
+        "emoji": "🇾🇹"
+    },
+    {
+        "emoji": "🇿🇦"
+    },
+    {
+        "emoji": "🇿🇲"
+    },
+    {
+        "emoji": "🇿🇼"
+    },
+    {
+        "emoji": "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
+    },
+    {
+        "emoji": "🏴󠁧󠁢󠁳󠁣󠁴󠁿"
+    },
+    {
+        "emoji": "🏴󠁧󠁢󠁷󠁬󠁳󠁿"
+    }
+]

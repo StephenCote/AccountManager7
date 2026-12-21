@@ -2,8 +2,40 @@ import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { applicationPath } from '../core/config.js';
 import { page } from '../core/pageClient.js';
-import { getMenuItems, isMenuItemVisible } from '../features.js';
+import { getMenuItems, isMenuItemVisible, isEnabled } from '../features.js';
 import { notificationButton } from './notifications.js';
+
+// Emoji picker (Ux7 topMenu had m(page.components.emoji.component) beside the profile menu; the Ux752
+// port dropped it). It ships with the `media` feature, so load the same chunk on demand when media is
+// on. Not read through page.components.emoji: that lazy getter returns null on first access and never
+// redraws, so the button would stay missing until some unrelated redraw.
+let emojiModule = null;
+let emojiComponent = null;
+let emojiLoading = false;
+let loadVersion = 0;
+function emojiButton() {
+    if (!isEnabled('media')) return null;
+    if (!emojiComponent && !emojiLoading) {
+        emojiLoading = true;
+        import('./emoji.js').then(function (mod) {
+            emojiModule = mod.emoji;
+            emojiComponent = mod.emoji.component;
+            loadVersion++;
+            m.redraw();
+        }).catch(function (e) {
+            emojiLoading = false;
+            console.error('topMenu: emoji picker failed to load', e);
+        });
+    }
+    return emojiComponent ? m(emojiComponent, { below: true, buttonClass: "menu-button" }) : null;
+}
+
+// router.js NavGuard skips redraws of the nav subtree (which contains this menu) unless something it
+// watches changed. Top-menu state that changes without a route change must show up here, or it never
+// renders: the emoji chunk arriving, and every picker state change (open/close, browse, search).
+function menuVersion() {
+    return loadVersion + ':' + (emojiModule ? emojiModule.stateVersion() : 0);
+}
 
 function toggleDarkMode() {
     let html = document.documentElement;
@@ -112,6 +144,7 @@ const topMenu = {
             }, m("span", { class: "material-symbols-outlined", 'aria-hidden': 'true' }, "density_small")),
             ...featureButtons,
             m(notificationButton),
+            emojiButton(),
             profileImage(userName),
             m("button", {
                 class: "menu-button",
@@ -132,5 +165,5 @@ const topMenu = {
     }
 };
 
-export { topMenu, toggleDarkMode, initTheme };
+export { topMenu, toggleDarkMode, initTheme, menuVersion };
 export default topMenu;

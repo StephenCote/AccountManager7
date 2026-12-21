@@ -17,6 +17,11 @@ let emojiCat;
 let emojiSubCat;
 let emojiResults = [];
 let emojiOpen = false;
+// Bumped on every picker state change. The top menu sits under router.js NavGuard, which skips nav
+// redraws unless something it watches changed; topMenu.menuVersion() folds this in so open/close,
+// category browsing and search results get through the guard.
+let stateVersion = 0;
+function redraw() { stateVersion++; m.redraw(); }
 
 // ── Emoji Loading ─────────────────────────────────────────────────
 
@@ -81,18 +86,18 @@ function searchEmojis(e) {
     emojiCat = undefined;
     if (search.length == 0) {
         emojiResults = [];
-        m.redraw();
+        redraw();
         return;
     }
     findEmojis(search).then(results => {
         emojiResults = results;
-        m.redraw();
+        redraw();
     });
 }
 
 function markdownEmojis(text) {
     if (!emojiDict) {
-        loadEmojiDict().then(() => m.redraw());
+        loadEmojiDict().then(() => redraw());
         return text;
     }
     let ea = Array.from(new Set(extractEmojis(text)));
@@ -134,6 +139,7 @@ function emojiMenuButton(o) {
             emojiOpen = false;
             navigator.clipboard.writeText(o.emoji);
             page.toast("info", o.emoji + " copied to clipboard", 2000);
+            redraw();
         }
     }, [
         m("span", { class: "text-lg" }, o.emoji),
@@ -145,16 +151,16 @@ function emojiCategories() {
     let ret = [];
     if (!emojiLoadReq && !emojiDict) {
         emojiLoadReq = true;
-        loadEmojiDict().then(() => m.redraw());
+        loadEmojiDict().then(() => redraw());
         return ret;
     }
     if (!emojiDict) return ret;
 
     if (emojiCat) {
-        ret.push(m("button", { class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiCat = undefined; emojiSubCat = undefined; m.redraw(); } },
+        ret.push(m("button", { class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiCat = undefined; emojiSubCat = undefined; redraw(); } },
             m("span", { class: "material-symbols-outlined text-sm" }, "arrow_back"), emojiCat));
         if (emojiSubCat) {
-            ret.push(m("button", { class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiSubCat = undefined; m.redraw(); } },
+            ret.push(m("button", { class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiSubCat = undefined; redraw(); } },
                 m("span", { class: "material-symbols-outlined text-sm" }, "arrow_back"), emojiSubCat));
         }
     }
@@ -171,7 +177,7 @@ function emojiCategories() {
                 onclick: () => {
                     if (emojiCat) emojiSubCat = e;
                     else { emojiCat = e; emojiSubCat = undefined; }
-                    m.redraw();
+                    redraw();
                 }
             }, e));
         }
@@ -181,15 +187,22 @@ function emojiCategories() {
 
 // ── Emoji Picker Component ────────────────────────────────────────
 
-function renderEmojiButton() {
+// opts.below: open the panel under the button (top menu bar) instead of above it (inline editors).
+// opts.buttonClass: override the trigger button's class (top menu uses "menu-button").
+function renderEmojiButton(opts) {
+    opts = opts || {};
+    let place = opts.below ? "top-full mt-1" : "bottom-full mb-1";
     return m("div", { class: "relative inline-block" }, [
         m("button", {
-            class: "p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700",
-            onclick: (e) => { e.stopPropagation(); emojiOpen = !emojiOpen; m.redraw(); }
-        }, m("span", { class: "material-symbols-outlined" }, "add_reaction")),
+            class: opts.buttonClass || "p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700",
+            title: "Emoji picker (click an emoji to copy it)",
+            'aria-label': "Emoji picker",
+            'data-emoji-picker': "",
+            onclick: (e) => { e.stopPropagation(); emojiOpen = !emojiOpen; redraw(); }
+        }, m("span", { class: "material-symbols-outlined", 'aria-hidden': 'true' }, "add_reaction")),
 
         emojiOpen ? m("div", {
-            class: "absolute bottom-full right-0 mb-1 w-72 max-h-80 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 p-2",
+            class: "absolute " + place + " right-0 w-72 max-h-80 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 p-2",
             onclick: e => e.stopPropagation()
         }, [
             m("input", {
@@ -206,7 +219,7 @@ function renderEmojiButton() {
 
 // Close on outside click
 if (typeof document !== 'undefined') {
-    document.addEventListener('click', () => { if (emojiOpen) { emojiOpen = false; m.redraw(); } });
+    document.addEventListener('click', () => { if (emojiOpen) { emojiOpen = false; redraw(); } });
 }
 
 // ── Export ─────────────────────────────────────────────────────────
@@ -221,8 +234,9 @@ const emoji = {
     loadEmojiDict,
     exportEmojis,
     extractEmojis,
+    stateVersion: () => stateVersion,
     component: {
-        view: function() { return renderEmojiButton(); }
+        view: function(vnode) { return renderEmojiButton(vnode.attrs); }
     }
 };
 

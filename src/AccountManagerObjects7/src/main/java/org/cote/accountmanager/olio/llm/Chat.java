@@ -5278,6 +5278,14 @@ public class Chat {
 			if (delta.get("role") == null) {
 				delta.setValue("role", "assistant");
 			}
+			/// The first chunk adopts the delta record as the message, so its content must BE contentChunk.
+			/// They differ when the chunk is synthetic: the Ollama branch of processStreamChunk injects
+			/// "<think>" ahead of a reasoning model's first `thinking` delta, whose own `content` is empty.
+			/// Adopting the delta as-is dropped that opening tag while every later chunk (the reasoning,
+			/// then "</think>") was appended — so the saved message had a bare `</think>` and the thoughts
+			/// rendered as part of the reply (2026-12-21, chatRequest "Senna and Stephen"). The live stream
+			/// never showed it: listener.onupdate below is handed contentChunk directly.
+			delta.setValue("content", contentChunk);
 			aresp.setValue("message", delta);
 		} else {
 			amsg.setValue("content", (String) amsg.get("content") + contentChunk);

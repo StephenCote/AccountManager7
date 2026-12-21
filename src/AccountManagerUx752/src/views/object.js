@@ -3,6 +3,7 @@ import { am7model } from '../core/model.js';
 import { am7view } from '../core/view.js';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
+import { getFavoriteStyle } from '../components/decorator.js';
 import { summarize, vectorize, pageIndex, reimage, reimageApparel, memberCloud, adoptCharacter, outfitBuilder, pictureBook, makeFact, startGameWithCharacter } from '../workflows/index.js';
 // Navigation is handled by router's pageLayout wrapper
 
@@ -1355,9 +1356,9 @@ function newObjectPage() {
                     m.redraw();
                 }
             }, m('span', {
-                class: 'material-symbols-outlined material-icons-24' + (page.isFavorite(entity) ? ' filled' : ''),
-                style: page.isFavorite(entity) ? 'color:#eab308' : ''
-            }, 'star')) : '')
+                // Same heart + style as the list view's _favorite column (decorator.getFavoriteStyle).
+                class: 'material-symbols-outlined material-icons-24' + getFavoriteStyle(entity)
+            }, 'favorite')) : '')
         ];
 
         // Add form commands to toolbar

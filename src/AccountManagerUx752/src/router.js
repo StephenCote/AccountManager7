@@ -20,7 +20,7 @@ import { newExplorerControl } from './views/explorer.js';
 import { appPanelView } from './views/appPanel.js';
 import { am7decorator } from './components/decorator.js';
 import { newPaginationControl } from './components/pagination.js';
-import { initTheme } from './components/topMenu.js';
+import { initTheme, menuVersion } from './components/topMenu.js';
 import { startPolling, stopPolling } from './components/notifications.js';
 import { contextMenuComponent } from './components/contextMenu.js';
 import { ObjectPicker } from './components/picker.js';
@@ -37,6 +37,8 @@ let _navCrumbVisible = undefined;
 
 let _navCrumbVersion = undefined;
 
+let _navMenuVersion = undefined;
+
 const NavGuard = {
     onbeforeupdate(vnode) {
         let route = m.route.get();
@@ -46,11 +48,15 @@ const NavGuard = {
         let crumb = page.components.breadCrumb;
         let crumbVisible = crumb ? crumb.isVisible() : undefined;
         let crumbVersion = crumb ? crumb.contextVersion() : undefined;
-        if (route === _navRoute && hide === _navHide && crumbVisible === _navCrumbVisible && crumbVersion === _navCrumbVersion) return false;
+        // The top menu is in the nav subtree too: its emoji picker opens/closes/browses without a route change.
+        let menuVer = menuVersion();
+        if (route === _navRoute && hide === _navHide && crumbVisible === _navCrumbVisible
+            && crumbVersion === _navCrumbVersion && menuVer === _navMenuVersion) return false;
         _navRoute = route;
         _navHide = hide;
         _navCrumbVisible = crumbVisible;
         _navCrumbVersion = crumbVersion;
+        _navMenuVersion = menuVer;
         return true;
     },
     view(vnode) {

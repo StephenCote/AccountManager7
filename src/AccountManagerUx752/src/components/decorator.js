@@ -392,8 +392,11 @@ function getTabularRow(ctl, p, idx, map) {
         else if (h == "_favorite") {
             return m("td", { class: cw }, m("span", {
                 class: "cursor-pointer material-symbols-outlined" + isFavcls,
+                title: page.isFavorite(p) ? "Remove from favorites" : "Add to favorites",
                 onclick: function (e) {
                     e.preventDefault();
+                    // Don't let the click also select the row (tr onclick).
+                    e.stopPropagation();
                     page.toggleFavorite(p).then(() => {
                         m.redraw();
                     });
@@ -447,11 +450,14 @@ const TabularMemo = {
     onbeforeupdate(vnode) {
         let pg = vnode.attrs.ctl.pagination.pages();
         let k = { data: vnode.attrs.rset, sort: pg.sort, order: pg.order,
-            start: pg.startRecord, type: vnode.attrs.ctl.listType, checked: checkedKey(pg) };
+            start: pg.startRecord, type: vnode.attrs.ctl.listType, checked: checkedKey(pg),
+            fav: page.favoritesRevision ? page.favoritesRevision() : 0 };
         let prev = vnode.state.memo;
+        // `fav` must be in the key: the row heart (_favorite) toggles page favorites state, which is not
+        // part of rset — without it the memo skipped the redraw and the heart looked unclickable.
         if (prev && prev.data === k.data && prev.sort === k.sort &&
             prev.order === k.order && prev.start === k.start &&
-            prev.type === k.type && prev.checked === k.checked) {
+            prev.type === k.type && prev.checked === k.checked && prev.fav === k.fav) {
             return false;
         }
         vnode.state.memo = k;

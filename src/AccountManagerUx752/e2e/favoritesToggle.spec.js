@@ -199,12 +199,10 @@ test.describe('Favorites toggle persists', () => {
         console.log('[diag] favorite class after reload: ' + reloadedClass);
         expect(reloadedClass, 'favorite must persist across reload').toContain('filled');
 
-        /// NOTE: Un-favorite (click again to remove) is intentionally NOT
-        /// asserted here. The optimistic remove works briefly but the
-        /// authoritative reconcile fetch re-adds the favorite, suggesting
-        /// the server-side participation removal isn't taking effect on
-        /// the GET /authz/.../false path. That's a separate bug from the
-        /// original "favorites isn't working" complaint and warrants its
-        /// own investigation.
+        /// Un-favorite is covered by favoritesListToggle.spec.js. The earlier
+        /// suspicion here (server removal not taking effect) was wrong: the
+        /// removal worked, but decorator.js TabularMemo's memo key ignored
+        /// favorites state so the heart never redrew (fixed 2026-12-21 with
+        /// page.favoritesRevision()).
     });
 });
