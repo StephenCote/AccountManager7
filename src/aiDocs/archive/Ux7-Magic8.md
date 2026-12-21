@@ -1,3 +1,5 @@
+> Archived 2026-12-21: moved from `deprecated/AccountManagerUx7/client/view/magic8/` with the deprecated Ux7 tree; describes the Ux7 IIFE implementation. The Ux752 ESM port (`AccountManagerUx752/src/magic8/`) has no doc of its own, so this remains the design reference; status in `aiDocs/Magic8Status.md`.
+
 # Magic8 - Immersive Session Platform
 
 ## Overview

@@ -1,3 +1,5 @@
+> Memory system disabled 2026-08-31 — see root CLAUDE.md "Project memory: DISABLED".
+
 # Memory index
 
 Generated from `memory.db` by `mem.ps1 index` -- do not edit by hand.

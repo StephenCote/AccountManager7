@@ -1,5 +1,14 @@
 # SCIM REST Service Implementation Plan
 
+> **Status 2026-12-21 (doc pass, from the tree — not re-run):** Phases 1–6 are **substantially built**.
+> Service7: `ScimService` (`/v2/ServiceProviderConfig`, `/v2/ResourceTypes`, `/v2/Schemas`, `/v2/Bulk`),
+> `ScimUserService` (`/v2/Users`), `ScimGroupService` (`/v2/Groups`). Objects7 `org.cote.accountmanager.scim`:
+> `ScimUserAdapter`, `ScimGroupAdapter`, `ScimFilterParser`, `ScimPatchHandler`, `ScimSchemaGenerator`,
+> `ScimErrorHandler`. Tests: five Objects7 JUnit classes under `objects/tests/scim/` (FilterParser,
+> GroupAdapter, PatchHandler, SchemaDiscovery, UserAdapter). **Not found:** `TestScimBulkOperations`
+> (§7.4) and any `ScimRoleAdapter` (Roles/Entitlements). Remaining conformance/extension work is tracked
+> in `ISO42001/enterpriseReadiness.md` gap #2. Read the phases below as the design rationale, not a to-do list.
+
 ## Overview
 
 This document outlines the strategy for implementing SCIM 2.0 (System for Cross-domain Identity Management) REST services in AccountManager7. As designed, AccountManager already supports multi-dimensional IAM, so this implementation is primarily a **mapping exercise** between SCIM schemas and existing AccountManager models.

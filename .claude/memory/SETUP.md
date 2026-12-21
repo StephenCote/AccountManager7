@@ -1,3 +1,5 @@
+> Memory system disabled 2026-08-31 — see root CLAUDE.md "Project memory: DISABLED".
+
 # SQLite memory store — complete setup runbook
 
 A project memory store: SQLite for storage, FTS5 for keyword search, sqlite-vec for

@@ -1,3 +1,5 @@
+> Archived 2026-12-21: 2026-11-17 system-check proposal, self-declared superseded 2026-11-27; superseded by `../ServiceStatusDesign.md` (design of record). Relative links below were written for `src/aiDocs/`.
+
 # System check: dependency and state report (proposal, 2026-11-17)
 
 > **Superseded 2026-11-27 by [`ServiceStatusDesign.md`](ServiceStatusDesign.md)**, the design of record. This file is kept for its origin and rationale.

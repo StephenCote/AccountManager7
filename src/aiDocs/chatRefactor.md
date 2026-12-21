@@ -1,5 +1,18 @@
 # Chat & Prompt Template System - Refactor Design
 
+> **Status note 2026-12-21 (doc pass — status claims only, body not restructured):**
+> - **Phase 14 is marked `PLANNED` below, but that label is stale.** Grep evidence of 14a–14e in the
+>   tree: `analyzeTimeout` in `chatConfigModel.json`; `memoryExtract`/`keyframeDone` progress events and
+>   `extractMemoriesAsync` in `Chat.java`; prompts `olio/llm/prompts/memoryExtractionMultiAspect.json` /
+>   `memoryExtractionV2.json`; `memoryDedupSimilarity` and budget-allocated `retrieveRelevantMemories`;
+>   Agent7 `memoryExtractionChain.json` / `memoryExtractionChainV2.json`. The memory trigger was later
+>   decoupled from keyframes — the as-built pipeline is described in `MemoryKeyframeDecouplingPlan.md`
+>   and `ConversationQualityPlan.md`. Not re-tested in this pass.
+> - Paths written `AccountManagerUx7/...` / `client/view/...` refer to the **deprecated** Ux7 client,
+>   now at `src/deprecated/AccountManagerUx7/`. The active UI is `src/AccountManagerUx752/`.
+> - The `serverUrl` / `apiKey` rows in the chatConfig field tables predate the connection refactor;
+>   those fields now live on `system.connection` (`ConnectionRefactorPlan.md`).
+
 ## Table of Contents
 
 1. [Current Architecture Summary](#1-current-architecture-summary)

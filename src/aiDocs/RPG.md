@@ -1,5 +1,14 @@
 # AM7 Turn-Based RPG — Design & Build Plan
 
+> **Status 2026-12-21 (doc pass, from the tree):** **design only — not built.** None of the "New Files to
+> Create" in the File Manifest exist (spot-checked: `partyModel`, `reputationModel`, `abilityModel`,
+> `realmSessionModel`, `sealModel`, `spellModel`, `CellGridUtil`, `ReputationUtil`, `PartyUtil`,
+> `VATSUtil`, `RealmSessionUtil`, `MagicUtil`, `CommerceUtil`, `EncounterUtil` — 0 matches each), and
+> Ux752 has no RPG/world-map view. The existing-capability tables (§3) describe Olio infrastructure that
+> does exist (e.g. `olio/RealmUtil.java`, `realmModel.json`). The card game's v2 design was simplified from
+> this document (`archive/Ux7-cardGame-v2.md`). Whether this remains a live roadmap or should be archived
+> is Stephen's call.
+
 ## Table of Contents
 
 1. [Executive Summary](#executive-summary)

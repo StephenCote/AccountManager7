@@ -12,7 +12,7 @@ CLAUDE.md; this file is the source of truth for design review.
 - `AccountManagerISO42001` (jar) — ISO 42001 bias/certification subsystem. Depends on Objects7.
 - `AccountManagerService7` (war) — Jersey REST + MCP + WebSocket **transport only** over
   Objects7/ISO42001. Depends on Objects7 + ISO42001.
-- `AccountManagerAgent7` (jar) — agent runtime over the LLM services. Depends on Objects7's prompt templates.
+- `AccountManagerAgent7` (jar) — agent runtime over the LLM services. Depends on Objects7 (LLM services, models); its chain/plan/memory-extraction prompts are its own resources (`AccountManagerAgent7/src/main/resources/`, loaded via `ResourceUtil`).
 - `AccountManagerConsole7` (jar) — CLI entry points.
 - `AccountManagerUx752` (web, Vite+Mithril, not a Maven module) — active frontend refactor and the
   **primary/canonical UI reference implementation**. Read before writing UI.

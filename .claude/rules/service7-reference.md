@@ -38,27 +38,26 @@ query.setRequestRange(startIndex, recordCount);
 
 ### ModelService - Generic CRUD
 
-`ModelService` provides generic CRUD operations for any model type:
+`ModelService` (`@Path("/model")`) provides generic CRUD for any model type. Route table re-pinned
+to `ModelService.java` `@Path`s on 2026-12-21 (the previous table listed `GET`/`PUT /model/{type}` and
+`/model/{type}/path/{path}`, none of which exist):
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/model/{type}` | GET | Search/list records |
-| `/model/{type}` | POST | Create new record |
-| `/model/{type}` | PUT | Update existing record |
-| `/model/{type}` | DELETE | Delete record(s) |
-| `/model/{type}/{objectId}` | GET | Get by ID |
-| `/model/{type}/path/{path}` | GET | Get by path |
+| `/model` | POST | Create (body carries `schema`); returns identity fields only |
+| `/model` | PATCH | Partial update: `schema` + identity + changed fields |
+| `/model/search` | POST | Search/list — body is an `io.query` (see below) |
+| `/model/search/count` | POST | Count for the same `io.query` body |
+| `/model/{type}/{objectId}` | GET | Get by objectId (common fields) |
+| `/model/{type}/{objectId}/full` | GET | Get by objectId with `planMost(true)` |
+| `/model/{type}/{objectId}` | DELETE | Delete by objectId |
+| `/model/{type}/user/{objectType}` | GET | User's root object of a type |
+| `/model/{type}/{parentId}/{name}` | GET | Get by name within a parent |
+| `/model/{type}/parent/{parentId}/{name}` | GET | Get grouped object by name within a parent |
+| `/model/stream/{objectId}/{startIndex}/{length}` | GET | Stream segment |
+| `/model/cleanup`, `/model/vacuum` | GET | Maintenance |
 
-**Query Parameters**:
-- `startRecord` - Pagination start index
-- `recordCount` - Page size
-- `query` - Base64-encoded Query object
-
-Example:
-```
-GET /rest/model/data.group?startRecord=0&recordCount=10
-Authorization: Bearer <jwt-token>
-```
+Paging is in the `io.query` body (`startRecord` / `recordCount`), not in query-string parameters.
 
 ## `/rest/model/search` request body
 

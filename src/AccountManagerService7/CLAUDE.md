@@ -23,10 +23,11 @@ at **`https://localhost:8443`**. This layer is **transport only** — no busines
 - **Responses use `toFullString()`**; the `schema` field is **required** for deserialization. Lists may
   carry `schema` only on the first item — restore it. See `model-api.md`.
 - **New services** are `<Domain>Service` in `org.cote.rest.services` (auto-scanned); add `@RolesAllowed`
-  to every new endpoint (except pre-auth WebAuthn), and each new service needs unit tests.
+  to every new endpoint (except the two pre-auth surfaces, WebAuthn and first-run `Setup` — see
+  `architecture.md` "Conventions"), and each new service needs unit tests.
 
 ## Testing
 
-Integration tests hit the live backend. Obtain a JWT via `/rest/login/token`, send
+Integration tests hit the live backend. Obtain a JWT via `POST /rest/login/jwt/authenticate`, send
 `Authorization: Bearer <token>`, and verify 401/403 paths. **Never test as `admin`** — use
 `ensureSharedTestUser()`. Full verification standard: `../.claude/rules/architecture.md`.

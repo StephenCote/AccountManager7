@@ -1,5 +1,11 @@
 # ISO 42001 — End-User Test Checklist (Phase 7/8 UAT)
 
+> **Status (note added 2026-12-21): dormant, no results recorded.** Every `Issue:` line below is still blank. The script
+> covers the 2026-06-24 Phase 7/8 surface. It does **not** cover the Campaigns view, the Quick Start wizard, the
+> Approve & Sign terms dialog (title / validity / notes; the Approve & Sign step's "prompts for a signing note" is out of date), Tier 0
+> running both tiers, or revoke-by-Administrators-only. Kept, not archived, because it is the only manual UAT script.
+> Whether to refresh it or retire it is Stephen's call. For current usage see [`iso42001-runbook.md`](iso42001-runbook.md).
+
 Manual walkthrough for Stephen. Log issues inline on each test's **Issue:** line (leave blank if it passes). These cover the Ux752 ISO 42001 feature views + the role-gated REST/MCP flows behind them.
 
 ## Environment / accounts

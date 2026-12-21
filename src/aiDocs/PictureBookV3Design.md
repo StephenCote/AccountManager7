@@ -2,8 +2,10 @@
 
 **Date:** 2026-10-09
 **Status:** Design ratified for implementation 2026-10-09 (open items below have recorded
-defaults and block nothing); no code written yet. Implementation tracking lives in
-`PictureBookV3Implementation.md` once Phase 0 starts. **Grounding pass completed
+defaults and block nothing). **Implemented (status as of 2026-12-21):** the ledger `PictureBookV3Implementation.md` is the
+record — Phases 3 and 4 DONE, Phase 0 at phase end, Phase 2 green pass complete, Phases 1 and 5–10 built and tested awaiting
+Stephen's UAT sign-off (ledger header, §1, §24 R11); deviations are recorded there and as dated in-place edits here. (Originally:
+"no code written yet".) **Grounding pass completed
 2026-10-09 (§36):** every claim about current code was checked against the repository, and every
 claim about the renderer/LLM was checked against the live servers — SD = SwarmUI on
 `192.168.1.39:7801`, LLM = Ollama on `192.168.1.42:11434`. Corrections are applied in place and

@@ -1,3 +1,5 @@
+> Archived 2026-12-21: March 2026 file-by-file plan for the Ux752 list/decorator refactor; Phases 1–4 landed (list.js delegates all rendering to `components/decorator.js` via `getListController()`, `router.js` NavGuard `onbeforeupdate`, `pagination.js` single-redraw `handleCount`, rewritten `e2e/listControl.spec.js` and `src/test/phase11b.test.js`); Phase 5 (manual Chrome/Firefox profiling) has no recorded outcome. Its line-count targets are a snapshot — the files have since grown with later features. Superseded by the current `src/AccountManagerUx752/` code; standing orders remain in `../Ux752Plan.md`.
+
 # Ux752 Implementation Plan
 
 **Parent document:** `aiDocs/Ux752Plan.md` (standing orders, evidence analyst mode, guiding principles)

@@ -7,7 +7,12 @@ separation between viewing the book and editing it. I want it clear whether the 
 and when in edit mode have a consistent unified experience. PB2 somewhat had this, setup in a wizard fashion …
 This should only need front end changes."*
 
-Status: **design only. Nothing here is built.** Stephen ruled on D1–D8 on 2026-11-19, and the rulings are
+Status (updated 2026-12-21): **slices U0–U5 BUILT 2026-11-19 (committed `8f6a6fe4` "Ux Patch"); U6, the D8 retirement /
+consistency sweep, NOT done** — see §12 (as built, deviations, live measurements, the verifier round, the 44-spec E2E migration with
+the SD / LLM-gated legs mostly not run) and §12.4 (three open issues for Stephen). Nothing is DONE until Stephen says so. Later PB Ux
+commits (2026-11-26 → 12-14) touched the same Edit-workspace files (`pictureBookEdit.js`, `pictureBookStyle.js`,
+`pictureBookLocations.js`, …) without updating this doc — `PictureBookV3Implementation.md` §6.C 318 lists them. The original
+status was "design only". Stephen ruled on D1–D8 on 2026-11-19, and the rulings are
 recorded in §10 and folded into the sections below. Every claim about current behaviour below cites the code that it was read from on
 2026-11-19. Paths are relative to `src/AccountManagerUx752/src/` unless stated otherwise.
 

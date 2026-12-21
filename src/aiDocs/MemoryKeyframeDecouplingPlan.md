@@ -342,6 +342,12 @@ Suggested sequence: 1→2→3→4→5→6→7→8 (backend complete + tested) �
 
 Checked against the tree, not the plan. Line numbers drift.
 
+> Re-checked 2026-12-21 (doc pass, `git ls-files`): the four unchecked test files below
+> (`TestChatMemoryPipelineMocked`, `memoryConfigForm.spec.js`, `memoryViewer.spec.js`,
+> `chatFastDuelE2E.spec.js`) still do not exist. The Feb-2026 `MEMORY_INTEGRATION_DESIGN.md` was archived
+> the same day (`archive/MEMORY_INTEGRATION_DESIGN.md`) — its proposed classes were never built and §1
+> here is the as-built description.
+
 - [x] Schema fields shipped with new defaults + descriptions — `chatConfigModel.json` `lastMemoryExtractionAt` (:241), `memorySkipEchoThreshold` (:247), rewritten `keyframeEvery`/`extractMemories`/`memoryExtractionEvery` descriptions.
 - [x] Ux752 modelDef + formDef mirror — `modelDef.js:9165-9177`, `formDef.js:5515-5520` (`memoryExtractionEvery`, `memorySkipEchoThreshold`; `lastMemoryExtractionAt` is bookkeeping and intentionally not a form field).
 - [x] `Chat.shouldExtractMemory` + unit tests — `TestMemoryExtractionTrigger` (17 tests, pure). Pipeline in `Chat.java`: `checkMemoryExtractionTrigger`, `flushPendingMemory`, `extractMemoriesAsync`; auto-upgrade removed; `persistKeyframeAsMemory` OUTCOME-count gate removed; wired at `pruneCount` end + `continueChat`/`ChatListener.oncomplete`. The superseded keyframe-coupled `extractMemoriesIfEnabled` wrapper was dead (no callers) and was deleted 2026-10-07.

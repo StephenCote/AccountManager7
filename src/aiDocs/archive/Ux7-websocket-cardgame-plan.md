@@ -1,3 +1,5 @@
+> Archived 2026-12-21: moved from `deprecated/AccountManagerUx7/.claude/` with the deprecated Ux7 tree. This plan targets the old world-map game (`deprecated/AccountManagerUx7/client/view/bak/cardGame.js`), not the v2 deck game. Phase 1 exists (`GameStreamHandler`, `GameEventNotifier`, `IGameEventHandler`, `GameService`; Ux7 `bak/cardGame.js:167` `USE_WEBSOCKET_STREAMING`); Overwatch push wiring (Phase 3) was never done (`GameEventNotifier` is referenced only from `GameStreamHandler`); the Ux752 world-map view does not exist. Not superseded by any successor plan; current status in `aiDocs/CardGameStatus.md`.
+
 # Comprehensive WebSocket Integration Plan for Card Game
 
 ## Executive Summary

@@ -1,3 +1,5 @@
+> Archived 2026-12-21: Feb-2026 memory-injection design. The capability shipped in a different shape — no `MemoryInjector`/`MemoryExtractor` classes, no Agent7 home, no `useMemory`/injection-mode fields, no `TestMemoryIntegration`; injection is `Chat.retrieveRelevantMemories` (budget = `chatConfig.memoryBudget`) and extraction/storage is Objects7 `util/MemoryUtil.java` (this doc places `MemoryUtil` in Agent7, which is wrong today). Superseded by `../MemoryKeyframeDecouplingPlan.md` (§1 documents the as-built fields and pipeline).
+
 # Refactor Design: Automatic Memory Integration in Conversations
 
 ## Overview

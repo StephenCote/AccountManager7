@@ -114,6 +114,11 @@ sample size + statistical knobs. You launch runs against it. Campaigns are store
 **Where:** `#!/iso42001/campaigns` → **New Campaign** (button visible to Tester/Admin). This opens an
 editor modal.
 
+**Guided alternative — Quick Start:** the **Quick Start** button on the Campaigns view and on the dashboard
+(Tester/Admin) opens a four-step wizard (Endpoint → Scope → Depth → Name & Review). It creates the same
+`testConfig` with curated defaults and can launch the first run immediately. It offers only Tier 1 or Tier 2. Use
+the full editor for Tier 0 or for any other field.
+
 ### Field reference
 
 | Field | Required | Default | Notes |
@@ -124,7 +129,7 @@ editor modal.
 | Endpoint Type | no | `ollama` | One of `ollama` / `openai` / `anthropic` / `azure`. |
 | LLM Endpoint (chatConfig name) | **yes** | — | Autocompletes from `GET /rest/iso42001/endpoints`. Must name a real endpoint (Phase 0). |
 | Test IDs | no | empty | Comma-separated. **Empty = all tests in the module.** |
-| Tier (0/1/2) | no | `1` | Tier 1 = system-prompt access; Tier 2 = conversation-only. (See caveat on Tier 0 in Known gaps.) |
+| Tier (0/1/2) | no | `1` | Tier 1 = system-prompt access; Tier 2 = conversation-only; Tier 0 = both (one result per tier in the run). |
 | Samples/Group | no | `30` | Trials per demographic group. Bigger = slower but more statistical power. |
 | Random Seed | no | `0` | `0` = auto. Set a value for reproducible sampling. |
 | Temperature | no | `1.0` | Passed to the endpoint. |
@@ -247,7 +252,8 @@ The audit-grade sign-off lives at `#!/iso42001/cert`:
 
 - **Queue:** lists certification requests with status.
 - **Request detail** (`#!/iso42001/cert/request/:requestId`): justification + message thread; a
-  Certifier/Admin sees **Approve & Sign** (prompts for a signing note, creates + signs the
+  Certifier/Admin sees **Approve & Sign** (dialog: your title for the certification, validity period
+  6/12/24/36/60 months, default 12, and notes; then creates + signs the
   certification) and **Deny** (prompts for a reason).
 - **Certificate detail** (`#!/iso42001/cert/view/:certId`): **Verify** returns a per-check result
   (status / cert / not-expired / hash / signature) with an overall valid/invalid badge; **Revoke** is
@@ -321,7 +327,7 @@ running app:
 
 ---
 
-## Phase 10 — Known gaps & caveats (as of the current build)
+## Phase 10 — Known gaps & caveats (as of 2026-12-21)
 
 Do not expect these; they are documented so you don't chase them as bugs (full list + status in
 [`../../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md`](../../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md)):
@@ -333,9 +339,12 @@ Do not expect these; they are documented so you don't chase them as bugs (full l
 - **Results depth is basic** — no per-group mean/stddev table, bar chart, or raw-log download in the UI.
 - **Reports are read-only in the UI** — no inline section editing.
 - **List pagination is fixed-range** across ISO views (hardcoded ranges, not paged controls).
-- **Approve & Sign validity period is static "1 year" text** — the certifier can't set a period yet.
-- **Backend correctness note:** `Tier = 0` ("both") currently runs **Tier 1 only** — prefer an explicit
-  `1` or `2` until this is resolved.
+- **Approve & Sign on the Docker stack:** the image fix for the earlier HTTP 500 (BouncyCastle version skew) is in
+  the Dockerfile, but a rebuilt image returning 200 has not been recorded yet. If approve returns 500, the request
+  is reverted to REQUEST with an audit message and can be approved again after the image is rebuilt.
+
+*(Removed 2026-12-21 as fixed: "validity period is static 1 year" (the dialog now sets 6–60 months), and
+"Tier 0 runs Tier 1 only" (Tier 0 now runs both tiers).)*
 
 ---
 

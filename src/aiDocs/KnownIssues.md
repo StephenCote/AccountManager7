@@ -2,7 +2,9 @@
 
 Running list of known issues and out-of-scope refactors surfaced during development. Add entries with date + context. This is a tracker, not a commitment — scheduled work moves into the relevant phase/plan.
 
-Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-100**.
+Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-107**.
+
+> **Evidence note 2026-12-21:** entries that cite logs under `scratch/post10-3/`, `scratch/p10-*` or `scratch/cleanup/` (notably KI-93…KI-98) now point at deleted files — those directories are gone (date and actor unknown; see `ArtifactInventory.md` and ledger §6.C 318). The `log:line` quotations in these entries and in the PB ledger are the only remaining evidence.
 
 > **Phase 10 (2026-11-10): PB1 and FLUX Kontext are removed from the build** (`PictureBookV3Design.md` §28.1 Stage 4 and §37;
 > `PictureBookV3Implementation.md` §6.C 270–274). Any entry below that names `PictureBookUtil.generateSceneImage` / `prepareImages`, the
@@ -4325,8 +4327,38 @@ and runs in U-3 — their results land in the ledger, not here). Q4 is done (202
 
 ## Auth / tokens (2026-12-19)
 
+**Line drift (2026-12-21):** still OPEN; the `chat.js` refs above have moved — `updateNewSessionDefaultName` is now at `:1257` and the unconditional `newSessionName = name` at `:1293`.
+
 ### KI-99. The `${jwt}` JAAS login checks only the token's signature — the user is resolved from the request's org + the token's `sub`, never bound to the token identity — and the websocket's simple JWT has no expiry — OPEN (design correction written; fix deferred by Stephen)
 
 **Found** 2026-12-19 while investigating "logout doesn't work": with two tabs open, the tab that did not log out reconnected through `pageClient.js` `reconnect()` → `loginWithPassword(org, "${jwt}", page.token)` and re-established the shared session. That auto-relogin is by design (it survives server restarts). The defects are in the token: `TokenService.createSimpleJWTToken` sets no `exp`, and `AM7LoginModule` (`:127-131`) verifies the signature, then logs in the user named `sub` in whatever org the request names. Stephen confirmed the lookup reading. Not yet demonstrated by a test.
 
 **Design correction:** `JwtLoginCorrection.md`. §3: check name, org claim and `user.urn == jti (== kid)`. §4: add `exp` and catch `JwtException` in all three consumers. §5: `createJWTToken` treats the seconds-valued `TOKEN_EXPIRY_*` constants as minutes, so "1 week" tokens last about 420 days. §6: to verify — owner readability of the `jwt` key spool combined with `sbi` header trust, and `LoginService:216` logging tokens. §7: logout revocation and the incomplete Ux752 `page.logout()` teardown, out of scope. §8: the tests the fix needs.
+
+### KI-100. Card game: the "craft flavor text" and "trade failure reason" e2e tests never inspect the fix they are named for — OPEN (found 2026-12-20, read-only status check)
+
+`AccountManagerUx752/e2e/cardGame.spec.js:393` and `:419` load the page, then return `true` from every branch that is reached once the card-game module exists (`:411-413`, `:431-433`; the craft test's only `false` is "module not found"). Neither reads `gameState.js:1503` (craft flavor) or `:1437-1438` (trade failure reason). They are fake tests under `.claude/rules/llm-conduct.md` rule 1 and give no protection to the correction-plan fixes they claim to pin. Fix: exercise a craft and a failed trade through the game state and assert on the produced text / reason, or delete the two tests. Status context: `CardGameStatus.md`.
+
+### KI-101. Card game and Magic8 have no automated coverage of actually playing / running a session — OPEN (found 2026-12-20, read-only status check)
+
+**Card game:** no Vitest or Playwright test plays a round — initiative, equip, placement, resolution, threats, game over, campaigns, status effects, AI, voice, art pipeline and designer (correction-plan checklist §4.4–4.12, §4.14–4.18 in `archive/cardGameCorrection.md`) are covered only by the in-app `testMode.js`, run by hand. **Magic8:** no test clicks Start Session; `e2e/biometrics.spec.js` checks the config screen renders, `e2e/magic8Connection.spec.js` checks the connection and one LLM round trip (diagnostics' live-LLM passes are logged, not asserted), `magic8SdConfigDefaults.test.js` checks SD defaults. Audio, visuals, the director loop, image generation and recording are untested. Status: `CardGameStatus.md`, `Magic8Status.md`.
+
+### KI-102. Agent7 chain: `ChainEventHandler.java` is never referenced — OPEN (found 2026-12-20, read-only status check)
+
+`AccountManagerService7/src/main/java/org/cote/sockets/ChainEventHandler.java` has no reference anywhere in Java source; `WebSocketService` streams chain events through its own inline listener (`handleChainRequest`). Either wire it in place of the inline listener or delete it. Plan status: `../AccountManagerAgent7/CHAIN_PLAN.md` "Status 2026-12-21".
+
+### KI-103. ISO 42001: `ComplianceService` does audit aggregation and pattern resolution in Service7 — business logic in the transport layer — OPEN (architectural debt; acknowledged in the ISO plan)
+
+`AccountManagerService7` `ComplianceService.java` (~327 lines) builds summary / violation / pattern views from DENY audit records itself instead of delegating to an ISO42001 / Objects7 factory, contrary to `.claude/rules/architecture.md` ("No business logic in Service7"). No Ux752 view calls it. The ISO plan's "Open architectural debt" section (`ISO42001/iso42001-implementation-plan.md`) carries the line refs. Fix: move the aggregation behind `ISO42001ServiceFacade` (or an Objects7 audit util if it is not ISO-specific) and leave the REST class as a shim.
+
+### KI-104. ISO 42001: `StatisticalAnalyzer.kruskalWallis`, `fisherExactTwoSided` and `SwapTestRunner` have no main-code callers — OPEN (reserved; do not delete without Stephen)
+
+Grep-verified 2026-12-20/21: nothing under `src/main` calls them; only tests do. Either wire them into scoring/reporting (the design names them for multi-group and small-sample cases) or mark them explicitly reserved. Tracked in the ISO plan's "Open architectural debt" section and `../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md` §4.
+
+### KI-105. Ux752 game-stream push routing can never fire — `page.gameStream` is never assigned — OPEN (found 2026-12-21, doc cleanup)
+
+`AccountManagerUx752/src/core/pageClient.js:488` routes game push messages only `if (page.gameStream)`; `page.gameStream` is initialised `undefined` at `:922` and nothing assigns it — `src/main.js:69` puts the stream on `page.components.gameStream` instead. So server game-event chirps are silently dropped. No current Ux752 view uses `core/gameStream.js` (the v2 deck game is REST-only), so nothing visible breaks today; it bites the first view that does. Fix: route via `page.components.gameStream` (or assign `page.gameStream`). Context: `archive/Ux7-websocket-cardgame-plan.md`.
+
+### KI-106. Service Status: the Playwright spec from the design (§9) was never written — OPEN (low; found 2026-12-21, doc cleanup)
+
+`ServiceStatusDesign.md` §9 calls for a spec covering shared-user 200/403, an admin running a check, the sentinel `apiKey` absent from the response, and a deep leg gated behind `SERVICE_STATUS_DEEP`. Only tab navigation in `e2e/adminPanelTabs.spec.js` exists. The Java side has its tests (listed in the design's status note).

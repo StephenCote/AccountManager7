@@ -1,3 +1,5 @@
+> Archived 2026-12-21: moved from `deprecated/AccountManagerUx7/client/view/bak/cardGame.md` with the deprecated Ux7 tree; spec of the pre-v2 situation-driven world-map RPG UI (`bak/cardGame.js`). Superseded in Ux7 by the v2 deck game (`Ux7-cardGame-v2.md`); this game has no Ux752 view. Status in `aiDocs/CardGameStatus.md`.
+
 # Card Game Interface
 
 Situation-driven RPG UI for the Olio simulation. Spatial awareness, threat detection, context-based actions, LLM-powered character chat with interaction memory.

@@ -1,5 +1,21 @@
 # Dynamic LLM Call Chaining - Implementation Plan
 
+## Status 2026-12-21
+
+Existence check only: files and symbols were read; **no build or test was run** for this note.
+Paths are relative to `src/`.
+
+| Phase | State | Evidence |
+|---|---|---|
+| 1 — models | Implemented | `Objects7 schema/type/StepTypeEnumType.java`, `StepStatusEnumType.java`; `resources/models/tool/planStepModel.json`, `chainEventModel.json`. **Deviation from §2.1:** `IChainEventListener` lives in Objects7 `olio/llm/IChainEventListener.java`, not in Agent7. |
+| 2 — executor | Implemented | `Agent7 agent/ChainExecutor.java`: TOOL / LLM / RAG_QUERY / POLICY_GATE dispatch `:117-126`; `ABSOLUTE_MAX_STEPS = 50` `:45`; `MAX_DYNAMIC_PER_ROUTING = 3` `:46`, applied `:538`; `am7://chain/...` context URIs `:622`, `:716`. Prompt templates are Agent7 resources (`chainRoutePrompt.txt`, `chainContextPrompt.txt`, `plan*Prompt.txt`), loaded at `:458`. |
+| 3 — service | Partial | `ChatService.java` `POST /chat/chain` `:1327` (with `?async=true` via `AsyncJobRegistry`, `:1359`), `GET /chat/chain/status/{planId}` `:1394`; `WebSocketService.java` `handleChainRequest` `:295` chirps `chainEvent` via an inline `IChainEventListener` (~`:312-369`). **`sockets/ChainEventHandler.java` (§3.1) exists but nothing references it.** MCP chain tools `am7_chain_execute` / `status` / `cancel` (§3.4, §6.5): **not started** (no Java reference). |
+| 4 — client | Implemented in Ux752 (plan targets Ux7) | `AccountManagerUx752/src/chat/ChainManager.js` (178 lines), rendered at `features/chat.js:1456`; `chainEvent` routing `core/pageClient.js:480`. |
+| 5 — tests | Partial | `TestChainExecutor` 16 tests covering groups A, B, G, H, I, J only; `TestAgentChatBridge` 5; `TestAgent` 1; memory tests (`TestMemoryUtil`, `TestMemoryPhase2`, `TestKeyframeMemory`, `TestMemoryDuel`). **No tests for groups C/D/E (LLM, RAG, POLICY_GATE steps), F (dynamic insertion), K (Magic8), L/M (MCP/SCIM).** Pass/fail state not checked. |
+| 6 — SCIM / MCP | Mostly not started | `am7://` URIs are emitted (6.1/6.2 shape); SCIM chain steps (6.4) — no `scim` reference in `ChainExecutor`; MCP tool exposure (6.5) and chain events as MCP notifications (6.6) not started. |
+
+The phase text below is the original plan and is not updated to match.
+
 ## Overview
 
 Extend the existing `tool.plan`/`tool.planStep` model with new step types (LLM, RAG_QUERY, POLICY_GATE) alongside the existing TOOL type. A new `ChainExecutor` handles all four step types, supports dynamic step insertion (LLM proposes next steps, policies gate transitions), and streams intermediate progress to the client via WebSocket chirps.

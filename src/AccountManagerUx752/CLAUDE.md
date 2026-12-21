@@ -11,10 +11,10 @@ canonical file **`../.claude/rules/llm-conduct.md`**. Architecture/layering rule
 
 ## Design Documents
 - `../aiDocs/Ux752Plan.md` — standing orders, evidence analyst mode, guiding principles, prompt template
-- `../aiDocs/Ux752ImplementationPlan.md` — 5 phases, filled-in prompt templates, file-level change register
+- `../aiDocs/archive/Ux752ImplementationPlan.md` — archived 2026-12-21 (Phases 1–4 of the list/decorator refactor landed); history only
 
 ## What This Project Is
-New project forked from Ux75. Surgical refactor of `views/list.js` and `components/decorator.js`, fixing what's broken while preserving everything that works. ~95% of the codebase is untouched.
+New project forked from Ux75. It began (March 2026) as a surgical refactor of `views/list.js` and `components/decorator.js`; that refactor landed, and the module has since grown into the full active frontend (PictureBook/ChapBook, ISO 42001, feature flags, Service Status, etc.).
 **This module (Ux752) is now the primary/canonical UI reference for the project.** Ux7 is deprecated legacy.
 
 ## Critical Config

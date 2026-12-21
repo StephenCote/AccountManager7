@@ -1,3 +1,5 @@
+> Archived 2026-12-21: moved from `deprecated/AccountManagerUx7/client/components/` with the deprecated Ux7 tree; describes the Ux7 IIFE audio components. Superseded by the Ux752 ports `AccountManagerUx752/src/components/audio.js` and `audioComponents.js` (no Ux752 doc of its own).
+
 # Audio Components Refactor
 
 This document describes the refactored audio source and visualization system for the AccountManager application.

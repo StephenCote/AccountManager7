@@ -5,6 +5,13 @@
 **Companion docs:** [`iso42001.md`](iso42001.md) (master plan), [`iso42001-design.md`](iso42001-design.md) (build design), [`iso42001-bias.md`](iso42001-bias.md) (bias module).
 **Last revised:** 2026-06-19
 
+> **Point-in-time assessment (note added 2026-12-21).** The findings below have not been re-verified since 2026-06-19.
+> One known change since then is container delivery: `src/docker-compose.yml` + `src/Dockerfile` (runbook
+> `../dockerDevSetup.md`) now package Service7 + Ux752. That is partial, and the C4/C5 residue (`generate.sh`/Makefile,
+> pinned digests, profile prune) is open as plan Phase 9. Work against these gaps is tracked as **E1–E4** and **Phase 9** in
+> [`iso42001-implementation-plan.md`](iso42001-implementation-plan.md), all not started except Phase 9. Re-check a
+> finding against current code before acting on it.
+
 ---
 
 ## Top-line verdict

@@ -62,6 +62,12 @@ The **Standing rules** block is fixed — never weaken it. Only the `<<...>>` se
 
 ## Filled example — Phase 7 (REST & MCP thin shim) — start of Track B
 
+> *As-built deviations (note added 2026-12-21). This example is kept as it was issued:* the MCP providers were **not**
+> added to `Am7ToolProvider`/`Am7ResourceProvider`, because Objects7 cannot depend on the ISO module. They live in the ISO
+> module and are composed in Service7 (`rest/mcp/Composite*Provider`). The `TestISO42001RestService` suite named below
+> was realized as `TestISO42001Service` (component) + `e2e/iso42001.spec.js` (live). The phase also added
+> `ComplianceService`, which is open layering debt. See the plan's Phase 7 block and "Open architectural debt".
+
 > Track B note: this is the first phase that needs the appserver. Per the tracker's execution grouping, Tomcat is started once at the top of Track B and Phase 8 (Ux) runs in the same session. The shim adds **no** business logic — it only marshals transport onto the Track-A-tested methods.
 
 > **Task: ISO 42001 — Phase 7: REST & MCP thin shim (`ISO42001Service` + MCP tools/resources).**

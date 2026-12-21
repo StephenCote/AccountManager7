@@ -1,6 +1,11 @@
 # Chat review (2026-11-17) and wardrobe-token design
 
-Status: **proposal**. Nothing in §3 is built yet. §1 records what was measured on the running
+Status (updated 2026-12-21): **§3 partly built.** Server-side token resolution on receipt (§3.2) — `olio/llm/ChatWardrobeTokenUtil`,
+the `Chat.applyWardrobeTokens` / `handleResponse` hooks, `chat/wardrobeTokens.js` chips, `TestChatWardrobeTokens` — and the prompt
+instruction (§3.5) landed 2026-11-17 (commit `dccaca05`; §3.0 records the tests run then, not re-run for this update). **Not built**
+(checked 2026-12-21 by grepping Objects7 / Ux752): re-evaluate (§3.4), the quick-open wardrobe dialog (§3.4a), the starting-wardrobe
+picker, automatic portrait refresh, and the Playwright `chatWardrobe.spec.js` (§3.6); §3.7 questions 2–5 stand at the §3.0 defaults.
+The original status read "proposal. Nothing in §3 is built yet." §1 records what was measured on the running
 `am7test` stack against `am72db`, using read-only queries. §2 lists the Ux fixes, one of which (mobile height) has landed.
 
 ---
@@ -351,7 +356,7 @@ The instruction is in three templates:
 
 **Validator.** `PromptConfigValidator.RUNTIME_PREFIXES` now includes `dress.`, `outfit.`, `outfit:`, `give.` and `give:`. `PromptTemplateComposer.findUnreplacedTokens` delegates to `PromptConfigValidator.isRuntimeToken` (one list, not two). `TestPromptTemplate#TestWardrobeTokensAreRuntime` and `TestSMSTemplate` cover this.
 
-**Until §3.2 is built, these tokens are not processed.** A model following the instruction emits them, and they render as raw text.
+**Until §3.2 is built, these tokens are not processed.** *(2026-12-21: §3.2 is built — see §3.0; this sentence is the 2026-11-17 state.)* A model following the instruction emits them, and they render as raw text.
 
 ### 3.6 Tests: Bob (system) and Sally (user), "Wedding Day"
 

@@ -4,8 +4,10 @@
 `file:line` / `log:line`). Authored 2026-09-20; IN PROGRESS 2026-09-23 (backend + Ux fan-out for the bounded
 per-chapter async extraction landed, fixing Issue 1's 90-min timeout, `archive/IssueLog-2026-09-22.md`).
 End-to-end verified 2026-11-12 over the first 4 chapters of the real manuscript in a real browser against
-the Docker stack. Residue: KI-83 / KI-87 — §0a (the three §6.A authorization reds closed 2026-11-12,
-ledger §6.C 286). §2's exists/missing snapshot is left as the 2026-09-20 history it is.
+the Docker stack. Residue: KI-87 only (Stephen's DB) — §0a; KI-83 CLOSED 2026-11-14 (ledger §24 I-9, §6.C 305; updated
+2026-12-21); the three §6.A authorization reds closed 2026-11-12 (ledger §6.C 286). Later series work — series style
+(`6082067d`, `b3212e52`, 2026-12-04/05) and series-character image grants (`16a3a119`, 2026-12-02) — is outside this plan and
+has no ledger entry with test evidence (ledger §6.C 318 lists the commits). §2's exists/missing snapshot is left as the 2026-09-20 history it is.
 **Scope:** The "N-series" of `archive/PictureBookWorkflowOverhaul.md` §6 (N1–N4): make series/chapters
 real, share one Olio world per series, additive per-chapter ingest, series reader + chapter-scoped
 canvas. The "W-series" (W1–W5, graph recording) is already **done and verified** — this plan does
@@ -57,7 +59,7 @@ authorize on `bookAuthorizingRequest()` — no `world` / `series` / `sourceData`
 the linkage raw afterwards; the three classes green unedited, the series set `2-o7-series-set.log:27722
 Tests run: 78, Failures: 0, Errors: 0, Skipped: 2` + the two gated live classes green, `scratch/post10-1b/`).
 (2) KI-83 (nested-path
-`request` projection) OPEN; KI-87 (the real DB's old prompt template) Stephen's. (3) The first 4-chapter run
+`request` projection) OPEN at the time — **CLOSED 2026-11-14** (ledger §6.C 305: `Query.invalidRequestFields()` + a 400 naming path and model); KI-87 (the real DB's old prompt template) Stephen's. (3) The first 4-chapter run
 (`8-e2e-chaptered-4ch.log`) was red only on the spec's own listener flagging the wizard's designed resume probe
 (`GET /rest/model/olio.pb.book/{sourceDocId}` → 404, `tryResumeExistingBook` → `resolvePb2BookObjectId`,
 P7-3 / P10-1); the spec now exempts that one probe on its own manuscript id and nothing else (§6.C 285).

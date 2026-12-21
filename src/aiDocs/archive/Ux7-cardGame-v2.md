@@ -1,3 +1,5 @@
+> Archived 2026-12-21: moved from `deprecated/AccountManagerUx7/client/view/` with the deprecated Ux7 tree. Still the authoritative v2 game spec: the Ux752 game (`AccountManagerUx752/src/cardGame/`) is a module-for-module port of this design. Status in `aiDocs/CardGameStatus.md`.
+
 # Card Game v2 — Card-Based RPG
 
 A web-based card RPG playable online (1v1 vs AI) and printable for real-life tabletop play (multiplayer IRL only). Built on the AM7 backend with LLM-driven outcomes online; IRL play is fully standalone — just printed cards, dice, and players, no online services or data required.
@@ -33,7 +35,7 @@ A web-based card RPG playable online (1v1 vs AI) and printable for real-life tab
 25. [Open Design Questions](#open-design-questions)
 
 **Companion files:**
-- [cardGame-v2-themes.md](cardGame-v2-themes.md) — Complete card pool definitions for High Fantasy, Sci-Fi, and Post Apocalyptic themes
+- [cardGame-v2-themes.md](Ux7-cardGame-v2-themes.md) — Complete card pool definitions for High Fantasy, Sci-Fi, and Post Apocalyptic themes
 
 ---
 
@@ -4182,7 +4184,7 @@ Card images generated for one theme are tagged with the theme's `artStyle.prompt
 
 ### Theme Card Pools
 
-Complete card pool definitions for each theme are maintained in a separate file: **[cardGame-v2-themes.md](cardGame-v2-themes.md)**. Each theme defines ~80–90 cards across all types (apparel, weapons, consumables, skills, magic effects, threats, events, discoveries, NPCs) with full stats, art prompts, and theme-specific relabeling (e.g., Sci-Fi renames magic skill types to Energy Tech / Nano-Tech / Psi-Tech).
+Complete card pool definitions for each theme are maintained in a separate file: **[cardGame-v2-themes.md](Ux7-cardGame-v2-themes.md)**. Each theme defines ~80–90 cards across all types (apparel, weapons, consumables, skills, magic effects, threats, events, discoveries, NPCs) with full stats, art prompts, and theme-specific relabeling (e.g., Sci-Fi renames magic skill types to Energy Tech / Nano-Tech / Psi-Tech).
 
 ---
 

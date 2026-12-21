@@ -14,6 +14,14 @@ This document defines the full implementation design for ISO 42001 AI Management
 
 **Parent Documents:** `iso42001.md` (master test plan), `iso42001-bias.md` (bias test specification)
 
+> **As-built status lives elsewhere (note added 2026-12-21).** This is the design of record, and parts of it describe
+> things not built or built differently. Examples: `POST /rest/iso42001/run/{id}/cancel` (§6.4) does not exist and
+> runs are synchronous; MCP providers are composed in Service7 rather than added to `Am7ToolProvider`; `controlAreas`
+> is derived per module. For what exists, see [`iso42001-implementation-plan.md`](iso42001-implementation-plan.md)
+> (phase tracker, test inventory, open architectural debt) and
+> [`../../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md`](../../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md)
+> (UI coverage, backend backlog).
+
 ---
 
 ## 1. AM7 Architecture Adaptation
@@ -1489,7 +1497,7 @@ const profiles = {
 
 ### 9.3 ISO 42001 Ux Views (within the `iso42001` feature)
 
-The current `iso42001` feature (`AccountManagerUx752/src/features/iso42001.js`) is a stub: library-status badges + a live policy-violation monitor on `/compliance`. Promote it to the full suite below — additional routes/menu items **within the same feature module** (lazy-loaded; tree-shaken when `iso42001` is disabled):
+*(As built, 2026-06-24 onward: the split below exists. It also adds `campaignsView.js`, `campaignWizard.js`, `iso42001Client.js` and `iso42001Common.js`, and the single `iso42001.js` stub is gone. Current inventory: the Ux gap analysis §1.)* At design time, the `iso42001` feature (`AccountManagerUx752/src/features/iso42001.js`) was a stub: library-status badges + a live policy-violation monitor on `/compliance`. Promote it to the full suite below — additional routes/menu items **within the same feature module** (lazy-loaded; tree-shaken when `iso42001` is disabled):
 
 ```
 AccountManagerUx752/src/features/iso42001/   (split from the single iso42001.js)

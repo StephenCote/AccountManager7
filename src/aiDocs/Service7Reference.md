@@ -96,11 +96,16 @@ GET /rest/path/find/data.group/Development/Home/Data
 
 `ListService` provides optimized pagination endpoints:
 
+> **Route tables in this section corrected 2026-12-21** against the `@Path` annotations
+> (`ListService`, `AuthorizationService`, `LoginService`, `LogoutService`, `PrincipalService`,
+> `CredentialService`); the earlier tables listed routes that do not exist.
+
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/list/{type}` | GET | Paginated list with query |
-| `/list/{type}/count` | GET | Total count for query |
-| `/list/{type}/parent/{parentId}` | GET | List by parent ID |
+| `/list/{type}/{objectId}/{startIndex}/{count}` | GET | Page of records under a container (`objectId`) |
+| `/list/{type}/{objectId}/{fields}/{startIndex}/{count}` | GET | Same, with a comma-separated field projection |
+| `/list/{type}/{objectId}/count` | GET | Count of records under the container |
+| `/list/{type}/{objectId}/members/{actorType}/{startIndex}/{count}` | GET | Page of members of a container |
 
 Returns `QueryResult` containing:
 - `results` - Array of records
@@ -114,23 +119,28 @@ Returns `QueryResult` containing:
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/authorization/member` | POST | Check membership |
-| `/authorization/member` | PUT | Add member |
-| `/authorization/member` | DELETE | Remove member |
-| `/authorization/authorize` | POST | Check authorization |
-| `/authorization/entitlements/{type}/{id}` | GET | Get entitlements |
+| `/authorization/{type}/{objectId}/member/{fieldName}/{actorType}/{actorId}/{true\|false}` | GET | Add (`true`) or remove (`false`) a member |
+| `/authorization/{type}/{objectId}/{actorType}/count` | GET | Member count |
+| `/authorization/{type}/{objectId}/{actorType}/{startIndex}/{count}` | GET | Page of members |
+| `/authorization/{type}/stats/{participantType}/{containerId}/{limit}` | GET | Membership stats |
+| `/authorization/{type}/trace/{true\|false}` | GET | Toggle PBAC trace (`PolicyUtil.setTrace`) |
 
 ### LoginService - Authentication
 
-`LoginService` handles authentication and session management:
+`LoginService` handles authentication; session end and principal info live in their own services:
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/login` | POST | Authenticate user |
-| `/login/token` | GET | Get JWT token |
-| `/login/refresh` | GET | Refresh JWT token |
-| `/login/logout` | GET | End session |
-| `/login/principal` | GET | Get current principal info |
+| `/login` | POST | Authenticate user (credential JSON) |
+| `/login/time` | GET | Server time |
+| `/login/jwt/authenticate` | POST | Authenticate and return a JWT |
+| `/login/jwt/validate` | POST | Validate a JWT |
+| `/login/jwt/test` | GET | Token test |
+| `/logout` | GET | End session (`LogoutService`) |
+| `/principal` | GET | Current principal (`PrincipalService`; also `/principal/application`, `/principal/person`, `/principal/anonymous`) |
+| `/credential/token` | GET | API token for an `api`/`admin`-role caller (`CredentialService`) |
+
+There is no `/login/token` or `/login/refresh` route.
 
 **Token Response**:
 ```json
@@ -141,17 +151,13 @@ Returns `QueryResult` containing:
 }
 ```
 
-### ResourceService - Media/Files
+### Media / files (servlets, not a REST service)
 
-`ResourceService` handles file/media operations:
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/resource/{type}/{objectId}` | GET | Get resource content |
-| `/resource/{type}/{objectId}` | POST | Upload resource content |
-| `/resource/thumbnail/{objectId}` | GET | Get thumbnail |
-
-Supports streaming for large files and media content.
+> **Corrected 2026-12-21:** an earlier revision documented a `ResourceService` with `/resource/...`
+> routes. No such class exists in Service7. Media is served by plain servlets in `org.cote.servlets`,
+> mapped in `WEB-INF/web.xml`: `MediaServlet` (`/media/*`), `ThumbnailServlet` (`/thumbnail/*`),
+> `MediaFormServlet` (`/mediaForm`, upload), `ArticleServlet` (`/article/*`), `DWACServlet` (`/dwac/*`);
+> helpers `util/MediaUtil.java` / `MediaOptions.java`. Read those classes for the exact URL shapes.
 
 ## WebSocket Services
 
@@ -359,12 +365,12 @@ startup (`CREATE INDEX IF NOT EXISTS`). Tests: `TestAdminService` (Service7, H2)
 `TestAdminMaintenanceUtil` (Objects7, live DB, confined to `/Development/AdminMaintenance`),
 `e2e/systemAdmin.spec.js` (Ux752, Docker stack).
 
-### PolicyService
+### PolicyService — does not exist
 
-Policy evaluation endpoints:
-- Evaluate policy against context
-- Policy CRUD operations
-- Policy testing/simulation
+> **Corrected 2026-12-21:** an earlier revision listed a `PolicyService` (policy evaluation / CRUD /
+> simulation). No such class exists in Service7. Policy records go through the generic `ModelService`
+> routes; membership/authorization operations and the PBAC trace switch are in `AuthorizationService`
+> (`/authorization/{type}`, incl. `/authorization/{type}/trace/{true|false}`).
 
 ## Testing
 
@@ -394,7 +400,7 @@ public void testModelCRUD() {
 ### Authentication Testing
 
 Always test with proper authentication:
-1. Obtain JWT token via `/rest/login/token`
+1. Obtain a JWT via `POST /rest/login/jwt/authenticate` (corrected 2026-12-21; there is no `/rest/login/token`)
 2. Include `Authorization: Bearer <token>` header
 3. Verify 401 responses for unauthenticated requests
 4. Verify 403 responses for unauthorized operations

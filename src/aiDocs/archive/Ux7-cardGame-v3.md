@@ -1,8 +1,10 @@
+> Archived 2026-12-21: archived with the deprecated Ux7 tree (moved from `deprecated/AccountManagerUx7/client/view/`). This is an UNBUILT design — never implemented in Ux7 or Ux752 — and is still the only v3 spec; not superseded. Status in `aiDocs/CardGameStatus.md`.
+
 # Card Game v3 — Card-Based RPG
 
 A web-based card RPG playable online (1v1 vs AI) and printable for real-life tabletop play (multiplayer IRL only). Built on the AM7 backend with LLM-driven outcomes online; IRL play is fully standalone — just printed cards, dice, and players. **v3 is a print-first redesign** — every card looks identical on screen and on paper; the web app adds interactive command buttons but never changes the card's visual layout.
 
-**Predecessor:** [cardGame-v2.md](cardGame-v2.md) — v3 inherits all unchanged mechanics from v2. This document specifies only what **changes** or **is new**; sections marked *"Unchanged from v2"* carry forward verbatim.
+**Predecessor:** [cardGame-v2.md](Ux7-cardGame-v2.md) — v3 inherits all unchanged mechanics from v2. This document specifies only what **changes** or **is new**; sections marked *"Unchanged from v2"* carry forward verbatim.
 
 ---
 
@@ -41,8 +43,8 @@ A web-based card RPG playable online (1v1 vs AI) and printable for real-life tab
 31. [Known Issues & Technical Debt](#known-issues--technical-debt) — all open issues (54 total across 8 categories)
 
 **Companion files:**
-- [cardGame-v2.md](cardGame-v2.md) — Full v2 specification (all unchanged mechanics referenced here)
-- [cardGame-v2-themes.md](cardGame-v2-themes.md) — Complete card pool definitions for all themes
+- [cardGame-v2.md](Ux7-cardGame-v2.md) — Full v2 specification (all unchanged mechanics referenced here)
+- [cardGame-v2-themes.md](Ux7-cardGame-v2-themes.md) — Complete card pool definitions for all themes
 
 ---
 
@@ -795,10 +797,10 @@ STEP 1 RESULT (kept visible while other steps resolve):
 ### Core Mechanics — Unchanged from v2
 
 The opposed roll system, outcome table (9 tiers from Critical Hit to Critical Counter), damage calculation, critical effects (drop & disable), natural 20/1 rules, and critical range (skilled vs unskilled) are **all unchanged from v2**. See v2 sections:
-- [Opposed Roll System](cardGame-v2.md#opposed-roll-system-1d20)
-- [Outcome Table](cardGame-v2.md#outcome-table)
-- [Damage Calculation](cardGame-v2.md#damage-calculation)
-- [Critical Range](cardGame-v2.md#critical-range--skilled-vs-unskilled-actions)
+- [Opposed Roll System](Ux7-cardGame-v2.md#opposed-roll-system-1d20)
+- [Outcome Table](Ux7-cardGame-v2.md#outcome-table)
+- [Damage Calculation](Ux7-cardGame-v2.md#damage-calculation)
+- [Critical Range](Ux7-cardGame-v2.md#critical-range--skilled-vs-unskilled-actions)
 
 ### v3 Combat Changes
 
@@ -837,7 +839,7 @@ The only difference is that stacks are placed on fixed spots (3 for winner, 2 fo
 
 ## Mid-Round Disruption
 
-*Unchanged from v2.* INSERT, REMOVE, and MODIFY mechanics work the same way. See v2 section: [Mid-Round Disruption](cardGame-v2.md#mid-round-disruption).
+*Unchanged from v2.* INSERT, REMOVE, and MODIFY mechanics work the same way. See v2 section: [Mid-Round Disruption](Ux7-cardGame-v2.md#mid-round-disruption).
 
 The only layout difference: disruptions INSERT into the 5-spot bar, potentially extending it beyond 5 spots temporarily.
 
@@ -847,7 +849,7 @@ The only layout difference: disruptions INSERT into the 5-spot bar, potentially 
 
 ### Core Mechanics — Unchanged from v2
 
-The Talk card rules (Silence Rule, online LLM chat, RL talk, outcomes) are unchanged. See v2: [Talk / Chat Action Card](cardGame-v2.md#talk--chat-action-card).
+The Talk card rules (Silence Rule, online LLM chat, RL talk, outcomes) are unchanged. See v2: [Talk / Chat Action Card](Ux7-cardGame-v2.md#talk--chat-action-card).
 
 ### Chat System Refactor (v3)
 
@@ -902,19 +904,19 @@ The cardGame chat system is refactored to use the **new/recent AM7 chat system r
 
 ## Magic System
 
-*Unchanged from v2.* See v2: [Magic System](cardGame-v2.md#magic-system).
+*Unchanged from v2.* See v2: [Magic System](Ux7-cardGame-v2.md#magic-system).
 
 ---
 
 ## Needs & Survival
 
-*Unchanged from v2.* See v2: [Needs & Survival](cardGame-v2.md#needs--survival).
+*Unchanged from v2.* See v2: [Needs & Survival](Ux7-cardGame-v2.md#needs--survival).
 
 ---
 
 ## AI Modes
 
-*Unchanged from v2.* See v2: [AI Modes](cardGame-v2.md#ai-modes).
+*Unchanged from v2.* See v2: [AI Modes](Ux7-cardGame-v2.md#ai-modes).
 
 The only change: AI opponent now fills 2 spots (when it loses initiative) or 3 spots (when it wins initiative) instead of variable AP-based spot count.
 
@@ -980,19 +982,19 @@ During placement phase, empty action spots show a "+" drop target:
 
 ## Poker Face (Online Only)
 
-*Unchanged from v2.* See v2: [Poker Face](cardGame-v2.md#poker-face-online-only).
+*Unchanged from v2.* See v2: [Poker Face](Ux7-cardGame-v2.md#poker-face-online-only).
 
 ---
 
 ## Live Narration System (Online Only)
 
-*Unchanged from v2.* See v2: [Live Narration System](cardGame-v2.md#live-narration-system-online-only).
+*Unchanged from v2.* See v2: [Live Narration System](Ux7-cardGame-v2.md#live-narration-system-online-only).
 
 ---
 
 ## Image Generation Pipeline
 
-*Unchanged from v2.* See v2: [Image Generation Pipeline](cardGame-v2.md#image-generation-pipeline).
+*Unchanged from v2.* See v2: [Image Generation Pipeline](Ux7-cardGame-v2.md#image-generation-pipeline).
 
 ---
 
@@ -1052,7 +1054,7 @@ The printable reference card is updated for v3 rules:
 
 ### Print Layout — Same as v2
 
-3×3 per US Letter page, duplex-ready. See v2: [Print Layout](cardGame-v2.md#print-layout).
+3×3 per US Letter page, duplex-ready. See v2: [Print Layout](Ux7-cardGame-v2.md#print-layout).
 
 ### Print Production Specifications
 
@@ -1121,13 +1123,13 @@ Safe area: 2.1" × 3.1" (53.34mm × 78.74mm)
 
 ### Print Export — Same as v2
 
-PDF, PNG, ZIP export. See v2: [Print-Ready Card Export](cardGame-v2.md#print-ready-card-export).
+PDF, PNG, ZIP export. See v2: [Print-Ready Card Export](Ux7-cardGame-v2.md#print-ready-card-export).
 
 ---
 
 ## Deck Theme Configuration
 
-*Unchanged from v2.* See v2: [Deck Theme Configuration](cardGame-v2.md#deck-theme-configuration).
+*Unchanged from v2.* See v2: [Deck Theme Configuration](Ux7-cardGame-v2.md#deck-theme-configuration).
 
 The only addition: themes may include `specialCards` arrays in their card pools to define theme-specific special cards.
 
@@ -1135,7 +1137,7 @@ The only addition: themes may include `specialCards` arrays in their card pools 
 
 ## Deck Builder & Snapshot Architecture
 
-*Unchanged from v2.* See v2: [Deck Builder & Snapshot Architecture](cardGame-v2.md#deck-builder--snapshot-architecture).
+*Unchanged from v2.* See v2: [Deck Builder & Snapshot Architecture](Ux7-cardGame-v2.md#deck-builder--snapshot-architecture).
 
 ---
 
@@ -2010,4 +2012,4 @@ The storage module (`state/storage.js`) has 14 error/warning paths covering deck
 
 ---
 
-*End of Card Game v3 specification. For unchanged mechanics, see [cardGame-v2.md](cardGame-v2.md).*
+*End of Card Game v3 specification. For unchanged mechanics, see [cardGame-v2.md](Ux7-cardGame-v2.md).*

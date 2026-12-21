@@ -1,6 +1,8 @@
+> Archived 2026-12-21: moved from `deprecated/AccountManagerUx7/client/view/` with the deprecated Ux7 tree. Still the v2 theme card-pool reference (companion to `Ux7-cardGame-v2.md`); status in `aiDocs/CardGameStatus.md`.
+
 # Card Game v2 — Theme Card Pools
 
-Complete card definitions for three launch themes. Each theme provides a full playable deck: starter cards, encounter deck, and loot pool. All card stats are tuned for the 1d20 + modifier system defined in [cardGame-v2.md](cardGame-v2.md).
+Complete card definitions for three launch themes. Each theme provides a full playable deck: starter cards, encounter deck, and loot pool. All card stats are tuned for the 1d20 + modifier system defined in [cardGame-v2.md](Ux7-cardGame-v2.md).
 
 **Stat modifier note:** All stat references below use the stat value directly as the modifier (1-20 scale). If the core rules adopt `stat/2` scaling, halve all `Requires` thresholds accordingly.
 
@@ -498,7 +500,7 @@ Complete card definitions for three launch themes. Each theme provides a full pl
 
 ## AI Config References Per Theme
 
-Each theme ships with a full set of AI configs stored under `Ux7/media/cardGame/`. These are stored as normal AM7 objects (not snapshotted) and referenced by name in the theme config. See [cardGame-v2.md — AI Config Storage](cardGame-v2.md#ai-config-storage-ux7mediacardgame) for the full naming convention and storage architecture.
+Each theme ships with a full set of AI configs stored under `Ux7/media/cardGame/`. These are stored as normal AM7 objects (not snapshotted) and referenced by name in the theme config. See [cardGame-v2.md — AI Config Storage](Ux7-cardGame-v2.md#ai-config-storage-ux7mediacardgame) for the full naming convention and storage architecture.
 
 ### Config File Manifest
 

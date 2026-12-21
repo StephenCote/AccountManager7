@@ -2,8 +2,8 @@
 
 ## Current State
 
-- **Container:** Apache Tomcat (external WAR deployment)
-- **REST Framework:** Jersey 3.1.5 / Jakarta RS 3.1.0
+- **Container:** Apache Tomcat (external WAR deployment; since 2026-07 also packaged in the Docker image — `src/Dockerfile`, `src/aiDocs/DockerComposeDesign.md`)
+- **REST Framework:** Jersey 3.1.11 / Jakarta RS 3.1.0 (`AccountManagerService7/pom.xml`, re-checked 2026-12-21)
 - **Servlet Spec:** Jakarta Servlet 6.1 / Jakarta EE 11
 - **WebSocket:** Jakarta WebSocket (Tomcat implementation)
 - **Auth:** JAAS (`AM7LoginModule`) + JWT (`TokenFilter`)

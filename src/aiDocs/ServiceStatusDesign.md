@@ -1,6 +1,14 @@
 # Service Status app: design of record (2026-11-27)
 
-Supersedes `SystemCheckDesign.md` (the 2026-11-17 proposal). Built from the planner's plan, Stephen's
+> **Status 2026-12-21: implemented.** `SystemCheckUtil` (Objects7), `SystemCheckService` (Service7),
+> `features/serviceStatus/*` + `components/serviceStatusBanner.js` (Ux752). Tests present:
+> `TestSystemCheckUtil`, `TestSystemCheckService`, Vitest `src/test/serviceStatus.test.js`, and
+> `e2e/adminPanelTabs.spec.js` (tab navigation only — no dedicated Playwright spec covering the §9
+> Playwright list was found; not re-run in this doc pass). Deviation from §8: Service Status has no aside
+> menu item of its own; it is a tab of the common Admin panel (`features/systemAdmin/adminTabs.js`;
+> `features.js` `serviceStatus.menuItems: []`).
+
+Supersedes `archive/SystemCheckDesign.md` (the 2026-11-17 proposal). Built from the planner's plan, Stephen's
 decisions of 2026-11-27, and the architect's pre-code review (CHANGES-NEEDED B1–B6, all folded in below).
 
 ## 1. Decisions (Stephen, 2026-11-27)
@@ -180,7 +188,8 @@ Probes run on a fixed 8-thread daemon pool with `future.get(timeout + 1 s)`. `sh
   with a 60 s TTL, does no deep test, and persists nothing.
 - `features.js` wiring: `{icon:'dns', label:'Service Status', route:'/admin/status', section:'aside',
   adminOnly:true, roles:['admin']}`, `routePrefixes:['/admin/status']`. Added to the `enterprise` and
-  `compliance` profiles.
+  `compliance` profiles. *(As built this changed: no menu item of its own — Service Status is a tab of
+  the common Admin panel; see the status note at the top.)*
 - Manifest entry: added to `AccountManagerObjects7/src/main/resources/features/uxFeatureManifest.json`,
   then **byte-copied** to `AccountManagerUx752/src/features.manifest.json`.
 

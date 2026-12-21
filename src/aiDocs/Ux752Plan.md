@@ -98,6 +98,15 @@ Ux752 is a **new project** (`AccountManagerUx752/`) forked from the Ux75 codebas
 
 `AccountManagerUx752/` is the working project from this point forward. `AccountManagerUx752/` is preserved as-is for reference.
 
+> **Status 2026-12-21 (doc pass):** the refactor phases below landed in March 2026 — `views/list.js`
+> delegates all rendering to `components/decorator.js` through `getListController()`; the file-by-file
+> plan is archived at `archive/Ux752ImplementationPlan.md`. Ux752 has since become the project's
+> primary/canonical UI (Ux7 is deprecated, at `src/deprecated/AccountManagerUx7/client/`; Ux75 survives
+> only as `src/deprecated/AccountManagerUx75.7z`), so the "Ux7 is the reference" principle below describes
+> how this refactor was done, not current precedence — see `.claude/rules/architecture.md`. The sentence
+> above saying "`AccountManagerUx752/` is preserved as-is" almost certainly meant Ux75 (left verbatim).
+> The standing orders and principles in this file remain in force.
+
 ## Guiding Principles
 
 1. **Ux7 is the reference.** When Ux7 does something and Ux75 doesn't, port it. When they conflict, Ux7 wins unless there's a documented reason Stephen approved.
@@ -190,7 +199,7 @@ ANTI-PATTERNS TO AVOID:
 ## PROJECT STRUCTURE
 
 **Detailed implementation plan with filled-in prompt templates for each phase:**
-→ `aiDocs/Ux752ImplementationPlan.md`
+→ `aiDocs/archive/Ux752ImplementationPlan.md` (archived 2026-12-21 — Phases 1–4 landed; see its banner)
 
 ### Summary of phases:
 

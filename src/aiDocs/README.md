@@ -1,8 +1,10 @@
 # aiDocs — Documentation Index
 
-**Where the truth is:** current PictureBook design = `PictureBookV3Design.md`; current build state =
-`PictureBookV3Implementation.md` (§1 status, §6.C "Open — Yours" index + rulings 228+, §16 the E2E usability gate, §17 the Phase 9 plan; closed phases under `archive/` with original section numbers); current defects/backlog =
-`KnownIssues.md`.
+**Where the truth is:** cross-area status = `ImplementationStatus.md` (one row per area, as of
+2026-12-21, pointing at each owning doc); current PictureBook design = `PictureBookV3Design.md`; PictureBook
+build state = `PictureBookV3Implementation.md` (header + §1 status, §6.C "Open — Yours" index and rulings
+through 318, §24 executed task list; closed phases under `archive/` with original section numbers); current
+defects/backlog = `KnownIssues.md`.
 
 Design, plan, and reference docs for AccountManager7. Behavioral/working-discipline rules live in
 `../../.claude/rules/llm-conduct.md`; architecture in `../../.claude/rules/architecture.md`.
@@ -16,28 +18,29 @@ each archived file opens with a `> Archived <date>: …` line saying what supers
 
 | File | Purpose | Status |
 |---|---|---|
-| `Ux752Plan.md` | Ux752 focused-refactor standing orders / guiding principles (parent doc) | active |
-| `Ux752ImplementationPlan.md` | Ux752 file-by-file implementation plan (4 files) | active |
-| `ConnectionRefactorPlan.md` | Connection model refactor (`system.connection`; backend complete; Ux752 client migration off inline `serverUrl`/`apiKey`/`requestTimeout` — caller list in its "Status 2026-10-07" section) + Ux752 list-view bug fixes (2026-06-17) | active |
+| `Ux752Plan.md` | Ux752 standing orders / guiding principles; the refactor phases landed (Mar 2026) — its implementation plan is archived | active |
+| `ConnectionRefactorPlan.md` | Connection model refactor (`system.connection`) — complete on backend and Ux752 (re-checked 2026-12-21: no Ux752 caller still reads inline `serverUrl`/`apiKey`/`requestTimeout`); call-site table; Part 3 list fixes in KnownIssues | reference |
 | `UxFeatureFlagDesign.md` | Feature profiles / flags design; D1 is the reference for the "read paths must not create" rule (`../../.claude/rules/architecture.md`, Ux752 `CLAUDE.md`, `core/featureProfile.js`) | reference |
-| `../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md` | ISO 42001 UI gap analysis + backend backlog (status refreshed 2026-10-07); cited by root `CLAUDE.md` and `ISO42001/README.md` | active |
+| `../AccountManagerUx752/aiDocs/Iso42001UxGapAnalysis.md` | ISO 42001 UI gap analysis + backend backlog (status refreshed 2026-12-21, source review only); cited by root `CLAUDE.md` and `ISO42001/README.md` | active |
 
 ## Backend / platform
 
 | File | Purpose | Status |
 |---|---|---|
-| `KnownIssues.md` | **Current** known-issues / backlog. Runs to **KI-99** (next free **KI-100**); numbering is global and never reused. KI-83..87 carried from `archive/IssueLog-2026-09-22.md`, KI-88 from the P4-14 gate (2026-10-23); KI-89/KI-90 carried from `archive/IssueLog-2026-08-25.md` and KI-91 from `archive/PictureBookWorkflowOverhaul.md` + `archive/PictureBookSdConfigRefactor.md` (2026-10-25). The 16 closed entries with no inbound citations live in `archive/KnownIssues-closed.md`; one-line stubs stay here so `KI-NN` greps still hit | active |
+| `KnownIssues.md` | **Current** known-issues / backlog. Runs to **KI-106** (next free **KI-107**); numbering is global and never reused. KI-83..87 carried from `archive/IssueLog-2026-09-22.md`, KI-88 from the P4-14 gate (2026-10-23); KI-89/KI-90 carried from `archive/IssueLog-2026-08-25.md` and KI-91 from `archive/PictureBookWorkflowOverhaul.md` + `archive/PictureBookSdConfigRefactor.md` (2026-10-25). The 16 closed entries with no inbound citations live in `archive/KnownIssues-closed.md`; one-line stubs stay here so `KI-NN` greps still hit | active |
 | `JwtLoginCorrection.md` | **Design correction, not implemented** (2026-12-19, KI-99): bind the `${jwt}` JAAS login to the token identity (name, org claim, `urn == jti/kid`), add expiry to the websocket's simple JWT, fix the seconds-vs-minutes expiry bug in `createJWTToken`; logout revocation scoped out (§7) | active |
+| `ImplementationStatus.md` | **Cross-area implementation status** (PictureBook V3, ISO 42001, Agent7, CardGame, Magic8, Service Status, JWT, SCIM, RPG) — one row each, pointing at the owning doc (2026-12-21) | active |
+| `ServiceStatusDesign.md` | Service Status admin tab + degraded banner (`/rest/system/check`) — design of record, implemented as an Admin-panel tab; status note at top; Playwright spec from §9 not written (KI-106) | reference |
 | `PageIndexDesign.md` | PageIndex hierarchical TOC index for Objects7 — core engine design (implemented & verified, 2026-07-07) | reference |
 | `PageIndexIntegrationPlan.md` | PageIndex REST/chat/MCP/Ux752 integration — phased plan mirroring the vector pattern (prerequisite + Tiers 1-3 all complete and live-verified 2026-07-09) | reference |
-| `SCIM.md` | SCIM 2.0 → AccountManager model mapping reference | reference |
+| `SCIM.md` | SCIM 2.0 design + model mapping; Phases 1–6 largely implemented (status note at top); remaining gaps in `ISO42001/enterpriseReadiness.md` gap #2 | reference |
 | `Objects7DeepReference.md` | Explanatory tour of Objects7 (design philosophy, providers, vault, query API, PBAC, Olio map system, validation, bulk ops, attributes, credentials, journaling, file layout) — moved out of `.claude/rules/objects7-reference.md` 2026-09-29; the rules file keeps only the gotchas | reference |
 | `Service7Reference.md` | Explanatory tour of the REST layer (Jersey/JAAS/JWT, per-service route tables, WebSocket, web.xml, pagination, integration testing) — moved out of `.claude/rules/service7-reference.md` 2026-09-29 | reference |
 | `DockerComposeDesign.md` | Single-container Docker Compose (Service7 + Ux752 + nginx) — design rationale, what is verified, storage map (`am7-data`/`am7-certs`), known follow-ups; config/doc accuracy audit 2026-09-01 | active |
 | `dockerDevSetup.md` | **Runbook:** build & start a fresh Docker AM7 install end-to-end (build → first boot → setup token → initial setup → verify), day-2 ops, config/storage map, E2E, troubleshooting. §12 is the LiteLLM + Langfuse `llmproxy` runbook; §13 the in-stack Ollama (`--ollama`) profile. Companion to `DockerComposeDesign.md` and `LiteLLMLangfuseIntegrationDesign.md` (which hold the *why*) | active |
 | `ArtifactInventory.md` | **Register of every log / test-image / scratch location** (what writes it, gitignored?, lifecycle class, size as of date, pending cleanup) — the register required by `.claude/rules/artifacts.md`, which holds the rule itself (where artifacts go, when they can and should be cleaned up). Created 2026-10-31 after ~7 GB of session scratch was found in `C:\tmp`; its cleanup manifest is `scratch/cleanup/` at the git root | active |
 | `../AccountManagerService7/futures.md` | Service7 futures (Tomcat → application container, etc.); ideas only, nothing scheduled | reference |
-| `../AccountManagerAgent7/CHAIN_PLAN.md` | Agent chain plan — implemented (see `ChainExecutor`); kept for the design rationale | reference |
+| `../AccountManagerAgent7/CHAIN_PLAN.md` | Agent chain plan — Phases 1, 2, 4 built; 3 partial (no MCP chain tools); 6 (SCIM steps, MCP notifications) not started; "Status 2026-12-21" section at top | active |
 
 ## PictureBook / ChapBook / Games
 
@@ -45,24 +48,27 @@ each archived file opens with a `> Archived <date>: …` line saying what supers
 |---|---|---|
 | `PictureBookV3Design.md` | **PictureBook V3 — canonical design** (composition model, Swarm/Comfy graph compilation, migration §28, phasing §30, decisions §34, traceability §35, Swarm inventory §36, Kontext §37 — removed at Phase 10 2026-11-10, history, spike contract §38) | active |
 | `PictureBookV3Implementation.md` | **PictureBook V3 — live build ledger** (status §1 one line per phase, P5+ service probes §3, §6.C intro + the "Open — Yours" index of every unanswered default + rulings 228+, the `## 13.` scope paragraphs, §16 the E2E usability gate definition, §17 the Phase 9 plan and start prompt). Closed phases are archived with the original section numbers — Phases 0–4 and §13.1–§13.4 in `archive/PictureBookV3Implementation-P0-P4.md`, Phases 5–8 (§6.C 207 / 210–227, §13.5–§13.6, §14, §15) in `archive/PictureBookV3Implementation-P5-P8.md`; the live file keeps a one-line stub at each moved heading | active |
-| `PictureBookSeriesChaptersPlan.md` | **Series / chapters (N-series) implementation plan** (authored 2026-09-20; **BUILT AND TESTED, re-derived 2026-11-12** — its §0a has the `file:line` / `log:line`; residue = the three §6.A authorization reds, Stephen's call, plus KI-83 / KI-87) — one Olio world per series with baseline + per-chapter shadow cast, `sourceRange` chapters, heading detection, series/chapter canvas views. Re-derived against the post-W-series code; its §1 table lists the overhaul doc's stale `file:line` refs. KI-84/85/86 re-verified 2026-11-12; KI-83 open, KI-87 Stephen's | reference |
+| `PictureBookSeriesChaptersPlan.md` | **Series / chapters (N-series) implementation plan** (authored 2026-09-20; **BUILT AND TESTED, re-derived 2026-11-12** — its §0a has the `file:line` / `log:line`; residue = **KI-87 only** — the §6.A reds closed 2026-11-12 (§6.C 286), KI-83 closed 2026-11-14) — one Olio world per series with baseline + per-chapter shadow cast, `sourceRange` chapters, heading detection, series/chapter canvas views. Later series-style / series-image-grant commits sit outside this plan with no ledger evidence (§6.C 318). Archive candidate — Stephen's call | reference |
+| `PictureBookUxConsistencyDesign.md` | PictureBook/ChapBook view-vs-edit Ux consistency correction (2026-11-19): U0–U5 built, U6 retirement sweep not done, SD/LLM-gated legs mostly not run; 3 open issues for Stephen in §12.4 | active |
+| `ChatWardrobeTokensDesign.md` | Chat review (2026-11-17) + wardrobe-token design: §3 partly built (`ChatWardrobeTokenUtil`, `Chat.applyWardrobeTokens`, `chat/wardrobeTokens.js`, `TestChatWardrobeTokens`); re-evaluate, quick-open dialog, starting-wardrobe picker, portrait refresh not built | active |
 | `PictureBookAsyncJobDesign.md` | **Async background jobs** for the long PictureBook/ChapBook operations — shared `AsyncJobRegistry` + `JobService` polling, extraction checkpoint/resume across a restart, ChapBook progress & cancel. Closes KI-49 (the "504 with no server-side error" was nginx's `proxy_read_timeout`, not an app exception) | active |
-| `RPG.md` | Turn-based RPG design & build plan (living design document) | reference |
+| `RPG.md` | Turn-based RPG (world-map game) design & build plan — **not built**, no Ux752 view (status note at top); Ux7 UI spec is `archive/Ux7-cardGame-worldmap.md`. Roadmap or archive — Stephen's call | uncertain |
+| `CardGameStatus.md` | Card game (v2 deck game) Ux752 status: full port of Ux7 v2, correction plan applied, v3 not built, export disabled, test gaps (2026-12-21). Specs: `archive/Ux7-cardGame-v2.md`, `archive/Ux7-cardGame-v2-themes.md`, `archive/Ux7-cardGame-v3.md` | active |
+| `Magic8Status.md` | Magic8 Ux752 status: full port, `director.openChatMode`, test gaps (no session test) (2026-12-21). Spec: `archive/Ux7-Magic8.md` | active |
 
 ## Chat / prompt / conversation quality
 
 | File | Purpose | Status |
 |---|---|---|
-| `chatRefactor.md` | Chat & prompt template system — primary design reference | reference |
+| `chatRefactor.md` | Chat & prompt template system — primary design reference (Phase 14 "PLANNED" label stale, 14a–14e have code; Phase 15 not assessed — see top note) | reference |
 | `ConversationQualityPlan.md` | Conversation-quality backend plan (Phases 0-6 shipped; 5.1 deferred) | reference |
 | `ConversationQualityBaseline.md` | Conversation-quality metric baseline (regression reference) | reference |
-| `LiteLLMLangfuseIntegrationDesign.md` | LiteLLM (OpenAI-compatible proxy) chat dialect + Langfuse observability — design **and as-built record**. B1/B2/B3/B5 done, B4 partial (verified 2026-09-14); §6 "As-built" carries the measured concurrency-cap, timeout-ladder and behavioural-divergence findings, plus the tracked Objects7 follow-up that blocks repointing existing OLLAMA chatConfigs at the proxy | active |
+| `LiteLLMLangfuseIntegrationDesign.md` | LiteLLM (OpenAI-compatible proxy) chat dialect + Langfuse observability — design **and as-built record**. B1–B5 all done (B4 finished 2026-10-07); repointing OLLAMA chatConfigs resolved 2026-09-15 via `upstream`; §6 "As-built" has the measured concurrency-cap, timeout-ladder and divergence findings; open follow-ups in §6.10 | reference |
 
 ## Memory subsystem
 
 | File | Purpose | Status |
 |---|---|---|
-| `MEMORY_INTEGRATION_DESIGN.md` | Automatic memory injection in conversations — design reference | reference |
 | `MemoryKeyframeDecouplingPlan.md` | Memory / keyframe decoupling (2026-05-30) — implemented; remaining test/doc items audited 2026-10-07 (its §8) | reference |
 
 The Ux7-era API/domain notes that used to live here as `MEMORY.md` are now
@@ -73,7 +79,9 @@ The Ux7-era API/domain notes that used to live here as `MEMORY.md` are now
 ## ISO 42001
 
 See `ISO42001/README.md` for the ISO doc set (8 docs + its own README; the old Ux75-parented
-`ISO42001Plan.md` is archived). The UX gap analysis is listed under Frontend above.
+`ISO42001Plan.md` is archived). Status lives in `ISO42001/iso42001-implementation-plan.md` (header +
+tracker as of 2026-12-21, test inventory, open architectural debt; Phase 9 in progress). The UX gap
+analysis is listed under Frontend above.
 
 ## Archive (`archive/` — superseded/completed, moved never deleted)
 
@@ -114,3 +122,13 @@ See `ISO42001/README.md` for the ISO doc set (8 docs + its own README; the old U
 | `PictureBook2Plan.md` | PictureBook 2.0 design of record (graph model §2, Books universe §3, three blockers §4, PBAC role model §5, Comfy §6, canvas §6b, `olio.sd.config` persistence §6c); superseded by `PictureBookV3Design.md` (built on the PB2 graph, §1) and the as-built code — its banner says where each section landed (archived 2026-11-14, §24 C-2) |
 | `PictureBookDesign.md` | PB1 (legacy group+meta book) storage model, `resolveImageUrl`, reader/export design; PB1 removed at V3 Phase 10 (P10-1), reader/export are V3's — banner maps each section (archived 2026-11-14, §24 C-2) |
 | `PictureBookImageGenerationDesign.md` | Pre-V3 image-generation gap analysis G-1…G-36 (§2, with `[Fixed …]` annotations) + decisions (§3); superseded by `PictureBookV3Design.md` §30 / §36.8 + `PictureBookV3Implementation.md` §1 — its banner maps every G-id to where it landed; source still cites the G-ids bare (`G-n`, no path), so the move breaks nothing (archived 2026-11-13, §6.C 287–288) |
+| `SystemCheckDesign.md` | 2026-11-17 system-check proposal; self-declared superseded (archived 2026-12-21, superseded by `ServiceStatusDesign.md`) |
+| `Ux752ImplementationPlan.md` | March 2026 list/decorator refactor plan; Phases 1–4 landed in code, Phase 5 (manual browser profiling) has no recorded outcome (archived 2026-12-21, superseded by current Ux752 code + `Ux752Plan.md`) |
+| `MEMORY_INTEGRATION_DESIGN.md` | Feb-2026 memory-injection design; never built as specified — as-built is `Chat.retrieveRelevantMemories` + Objects7 `MemoryUtil` (archived 2026-12-21, superseded by `MemoryKeyframeDecouplingPlan.md` §1) |
+| `Ux7-cardGame-v2.md` | Ux7 v2 deck-game design (was `deprecated/AccountManagerUx7/client/view/`); still the authoritative v2 spec for the Ux752 port — status in `CardGameStatus.md` (archived 2026-12-21 with the deprecated Ux7 tree) |
+| `Ux7-cardGame-v2-themes.md` | Ux7 v2 card-game theme system (archived 2026-12-21 with the deprecated Ux7 tree; status in `CardGameStatus.md`) |
+| `Ux7-cardGame-v3.md` | Card-game v3 redesign — **unbuilt** (never built in Ux7 or Ux752); still the only v3 spec, not superseded (archived 2026-12-21 with the deprecated Ux7 tree; status in `CardGameStatus.md`) |
+| `Ux7-cardGame-worldmap.md` | Ux7 world-map card game (`bak/cardGame.js`) UI notes; no Ux752 view; design lives in `RPG.md` (archived 2026-12-21 with the deprecated Ux7 tree) |
+| `Ux7-websocket-cardgame-plan.md` | WebSocket streaming plan for the world-map game: Phase 1 backend exists (`GameStreamHandler`, `GameEventNotifier`, `GameService`), Phases 2/4 partly done in Ux7 only, Phase 3 never wired; Ux752 push routing is dead (KI-105) (archived 2026-12-21 with the deprecated Ux7 tree) |
+| `Ux7-Magic8.md` | Ux7 Magic8 design/implementation notes; the Ux752 port has no doc of its own — status in `Magic8Status.md` (archived 2026-12-21 with the deprecated Ux7 tree) |
+| `Ux7-audio-components.md` | Ux7 audio components README; superseded by Ux752 `components/audio.js` + `audioComponents.js` (archived 2026-12-21 with the deprecated Ux7 tree) |

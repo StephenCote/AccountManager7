@@ -2,6 +2,15 @@
 
 Date: 2026-06-17
 
+> **Re-checked 2026-12-21 (doc pass, grep only):** Parts 1 and 2 remain complete. No Ux752 `src/` file
+> reads `serverUrl` / `apiKey` / `requestTimeout` off a chatConfig; the remaining hits are the
+> `system.connection` form/model definitions (`core/formDef.js`, `core/modelDef.js`), `LLMConnector.js`'s
+> connection projection, `ChatSetupWizard.js` (posts a URL to `/rest/chat/library/init`, which creates the
+> connection), and explanatory comments in `chatUtil.js`, `moodRing.js` and `wordGame.js`. The
+> historical caller list in the next section is kept only for history; line numbers in this file are from
+> 2026-10-07. This document is a **completed plan kept as a reference** (call-site table below; cited by
+> `.claude/rules/architecture.md`).
+
 ## Status 2026-10-07
 
 - **Model name as shipped: `system.connection`** — not `olio.llm.connection` as this plan originally
