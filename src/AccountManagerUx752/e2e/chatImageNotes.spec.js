@@ -30,6 +30,7 @@ const RUN_TS = Date.now().toString(36);
 
 let _user = {};
 let _img = null;        // fixture data.data (identity + name)
+let _imgName = null;    // fixture data.data name (1000x1000, so a thumbnail-sized viewer image is detectable)
 let _bob = null;        // olio.charPerson, male — system character
 let _sally = null;      // olio.charPerson, female — user character
 let _cfg = null;        // olio.llm.chatConfig
@@ -43,8 +44,9 @@ test.beforeAll(async ({ request }) => {
         if (!(lr.ok() || lr.status() === 204)) throw new Error('login failed: HTTP ' + lr.status());
 
         let gal = await ensurePath(ctx, 'auth.group', 'data', '~/Gallery/ImageNotesE2E');
-        let imgB64 = fs.readFileSync(path.resolve(HERE, '..', 'public', 'media', 'femaleSilhouette.png')).toString('base64');
+        let imgB64 = fs.readFileSync(path.resolve(HERE, '..', 'public', 'media', 'maleModel.png')).toString('base64');
         let name = 'image-notes-' + RUN_TS + '.png';
+        _imgName = name;
         _img = await createObject(ctx, 'data.data', { groupId: gal.id, groupPath: gal.path, name, contentType: 'image/png', dataBytesStore: imgB64 });
         if (!_img || !_img.objectId) throw new Error('fixture image create failed: ' + JSON.stringify(_img));
 
@@ -71,7 +73,7 @@ test.beforeAll(async ({ request }) => {
     }
 });
 
-async function openChat(page) {
+async function openChatView(page) {
     await openChat(page);
     await page.waitForURL(/.*#!\/chat/, { timeout: 15000 });
     await expect(page.locator('button[title="Sessions"]')).toBeVisible({ timeout: 20000 });
@@ -84,6 +86,11 @@ async function openChat(page) {
 
 /// Sessions panel -> filter -> row click, waiting for the history fetch and the header (bugfix3-live pattern).
 async function selectSession(page, name) {
+    /// The session list loads once when the chat view opens (beforeEach), i.e. before the test seeds its
+    /// session, so reload and reopen the chat to list the new row. (Calling ConversationManager.refresh()
+    /// through a dynamic import refreshed a list the rendered panel did not use.)
+    await page.reload();
+    await openChatView(page);
     await page.locator('button[title="Sessions"]').click();
     await page.locator('input[placeholder="Filter sessions..."]').fill(name);
     let row = page.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: name });
@@ -118,7 +125,7 @@ test.describe('Chat image action notes (live backend)', () => {
 
     test.beforeEach(async ({ page }) => {
         await login(page, { user: _user.testUserName, password: _user.testPassword });
-        await openChat(page);
+        await openChatView(page);
     });
 
     test('note helpers: build, detect, idempotent replace, and the real tagger caption', async ({ page }) => {
@@ -220,12 +227,101 @@ test.describe('Chat image action notes (live backend)', () => {
 
         // Idempotent across a fresh page load (empty in-memory cache re-triggers resolution).
         await page.reload();
-        await openChat(page);
+        await openChatView(page);
         await selectSession(page, name);
         await expect(page.locator('img[data-token-key^="' + _img.objectId + '"]').first()).toBeVisible({ timeout: 60000 });
         await page.waitForTimeout(8000);
         let after = await readSession(page, setup.sessionType, setup.sessionId);
         let total = after.map(mm => (mm.content || '').match(/\[image\]/g) || []).reduce((n, x) => n + x.length, 0);
         expect(total, 'no notes stacked after a reload').toBe(2);
+    });
+
+    /// 2026-12-21 bug: a tag-only token (${image.casual}) resolved and was patched to ${image.<oid>.casual},
+    /// but the view kept the placeholder until a page refresh. The renderer looked the cache up only by the
+    /// token's full key ("<oid>.casual"), which nothing had cached (resolve caches the oid and the OLD key),
+    /// and the follow-up resolve skipped the token because its oid WAS cached. Seed the image so the
+    /// tag search finds it (character name tag + a unique content tag) — no SD generation needed.
+    test('a tag-only token renders its image in place, without a refresh', async ({ page }) => {
+        test.setTimeout(240000);
+        page.on('pageerror', e => console.log('[pageerror] ' + e.message));
+        let name = 'ImageTagOnly-' + RUN_TS + '-' + Date.now().toString(36);
+        /// Alphanumeric only: a '-' would make the parser read it as an objectId, a '.' as a separator.
+        let ctag = 'e2etag' + RUN_TS + Date.now().toString(36);
+        let tok = '${image.' + ctag + '}';
+
+        let setup = await page.evaluate(async ({ name, cfgOid, promptOid, tok, ctag, imgOid, bobName }) => {
+            let { am7client } = await import('/src/core/am7client.js');
+            let { am7model } = await import('/src/core/model.js');
+            let { am7chat } = await import('/src/chat/chatUtil.js');
+            let { am7view } = await import('/src/core/view.js');
+            let { page: pg } = await import('/src/core/pageClient.js');
+
+            let tagDir = await pg.makePath('auth.group', 'data', '~/Tags');
+            if (!tagDir) return { error: 'no ~/Tags' };
+            async function tagImage(tagName) {
+                let q = am7client.newQuery('data.tag');
+                q.field('name', tagName);
+                q.field('type', 'data.data');
+                q.cache(false);
+                let qr = await pg.search(q);
+                let t = qr && qr.results && qr.results.length ? qr.results[0] : null;
+                if (!t) {
+                    let nt = am7model.newPrimitive('data.tag');
+                    nt.name = tagName; nt.type = 'data.data'; nt.groupId = tagDir.id; nt.groupPath = tagDir.path;
+                    t = await new Promise(r => am7client.create('data.tag', nt, r));
+                }
+                if (!t || !t.objectId) return false;
+                return new Promise(r => am7client.member('data.tag', t.objectId, null, 'data.data', imgOid, true, r));
+            }
+            if (!await tagImage(bobName)) return { error: 'name tag failed' };
+            if (!await tagImage(ctag)) return { error: 'content tag failed' };
+
+            let req = await am7chat.getChatRequest(name, { objectId: cfgOid }, { objectId: promptOid });
+            if (!req) return { error: 'chat/new failed' };
+            let q0 = am7client.newQuery('olio.llm.chatRequest');
+            q0.field('objectId', req.objectId);
+            q0.cache(false);
+            q0.entity.request.push('id', 'objectId', 'session', 'sessionType');
+            let full = (await pg.search(q0)).results[0];
+            if (!full || !full.session) return { error: 'no session' };
+            let q = am7view.viewQuery(am7model.newInstance(full.sessionType));
+            q.field('id', full.session.id);
+            q.cache(false);
+            q.entity.request.push('messages');
+            let sess = (await pg.search(q)).results[0];
+            if (!sess.messages) sess.messages = [];
+            sess.messages.push({ schema: 'olio.llm.openai.openaiMessage', role: 'assistant', content: 'Look at this ' + tok });
+            if (!sess[am7model.jsonModelKey]) sess[am7model.jsonModelKey] = full.sessionType;
+            let patched = await pg.patchObject(sess);
+            am7client.clearCache(full.sessionType);
+            await Promise.resolve(am7client.clearCache('olio.llm.chatRequest', false));
+            return { sessionId: full.session.id, sessionType: full.sessionType, patched };
+        }, { name, cfgOid: _cfg.objectId, promptOid: _prompt.objectId, tok, ctag, imgOid: _img.objectId, bobName: 'Bob Notes' + RUN_TS });
+        expect(setup.error, JSON.stringify(setup)).toBeUndefined();
+
+        await selectSession(page, name);
+
+        // The token must be rewritten to carry the found image's objectId on the server ...
+        await expect.poll(async () => {
+            let msgs = await readSession(page, setup.sessionType, setup.sessionId);
+            let a = msgs ? msgs.find(mm => mm.role === 'assistant' && (mm.content || '').indexOf('Look at this') === 0) : null;
+            return a ? a.content.indexOf('${image.' + _img.objectId + '.' + ctag + '}') : -2;
+        }, { timeout: 150000, intervals: [2000] }).toBe('Look at this '.length);
+
+        // ... and the image must appear in the open view with NO reload.
+        await expect(page.locator('img[data-token-key^="' + _img.objectId + '"]').first(),
+            'resolved image must render without a refresh').toBeVisible({ timeout: 20000 });
+
+        // Clicking the inline (256px thumbnail) image opens the viewer at FULL size, from /media — not
+        // /thumbnail with the size stripped, which serves a scaled-down image (2026-12-21).
+        await page.locator('img[data-token-key^="' + _img.objectId + '"]').first().click();
+        let viewerImg = page.locator('img:not([data-token-key])[src*="/' + _imgName + '"]');
+        await expect(viewerImg, 'viewer image must open').toBeVisible({ timeout: 15000 });
+        let src = await viewerImg.getAttribute('src');
+        console.log('[image-notes] viewer src=' + src);
+        expect(src, 'viewer must load from /media').toContain('/media/');
+        expect(src).not.toContain('/thumbnail/');
+        await expect.poll(() => viewerImg.evaluate(el => el.complete ? el.naturalWidth : 0), { timeout: 15000 })
+            .toBe(1000);
     });
 });

@@ -89,7 +89,16 @@ const ChatTokenRenderer = {
             // Process in reverse to preserve indices
             for (let i = tokens.length - 1; i >= 0; i--) {
                 let tok = tokens[i];
-                let cached = window.am7imageTokens.cache ? window.am7imageTokens.cache[tok.key] : null;
+                /// DISPLAY looks up by objectId as well as the full key (as am7imageTokens.processContent
+                /// does). A tag-only token is resolved, cached under the oid and its OLD key, and patched to
+                /// ${image.<oid>.<tags>} — a key nothing caches — so a keyed lookup alone left the placeholder
+                /// up until a page refresh (resolveChatImages skips a token whose oid is already cached).
+                /// RESOLUTION is still triggered on a keyed miss, exactly as before: resolveChatImages also
+                /// writes the per-message [image] note, and a token whose image another message already
+                /// resolved (same oid, different tags) still needs its own note.
+                let tcache = window.am7imageTokens.cache;
+                let keyed = tcache ? tcache[tok.key] : null;
+                let cached = keyed || (tcache && tok.id ? tcache[tok.id] : null);
                 let replacement;
                 if (cached && cached.url) {
                     replacement = '<img src="' + escapeHtmlAttr(cached.url) + '" '
@@ -100,11 +109,11 @@ const ChatTokenRenderer = {
                     replacement = '<span class="inline-block bg-gray-200 dark:bg-gray-700 rounded px-2 py-1 text-xs text-gray-500">'
                         + '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">image</span> '
                         + escapeHtmlAttr(tok.tags) + '</span>';
-                    // Trigger async resolution
-                    if (state && !state.resolvingImages[tok.key]) {
-                        state.resolvingImages[tok.key] = true;
-                        ChatTokenRenderer._resolveImages(msgIndex, characters, state, onResolve);
-                    }
+                }
+                // Trigger async resolution (once per token key)
+                if (!(keyed && keyed.url) && state && !state.resolvingImages[tok.key]) {
+                    state.resolvingImages[tok.key] = true;
+                    ChatTokenRenderer._resolveImages(msgIndex, characters, state, onResolve);
                 }
                 result = result.substring(0, tok.start) + replacement + result.substring(tok.end);
             }

@@ -253,6 +253,17 @@ async function patchChatImageToken(replacements) {
     return patched;
 }
 
+/// One rendered pass can start a resolution for every message that carries a token. Each one ends in
+/// patchChatImageToken, which reads the WHOLE session's messages, edits one, and writes the array back,
+/// so two in flight at once lose one message's [image] note (last writer wins; seen in
+/// e2e/chatImageNotes.spec.js, user intro left un-annotated). Run them one after another.
+let _resolveChain = Promise.resolve();
+function resolveChatImagesSerial(msgIndex) {
+    let run = _resolveChain.then(function() { return resolveChatImages(msgIndex); });
+    _resolveChain = run.catch(function(e) { console.error("resolveChatImages failed:", e); });
+    return run;
+}
+
 /**
  * Resolve all image tokens in a message one at a time, patching after each.
  * Port of Ux7 chat.js:322-375.
@@ -620,7 +631,7 @@ function getFormattedContent(content, msg, idx) {
     let sessionId = inst ? inst.api.objectId() : null;
     let placeholders = [];
     processed = ChatTokenRenderer.processImageTokens(processed, msg.role, idx, characters, { resolvingImages: resolvingImages }, function(msgIdx) {
-        return resolveChatImages(msgIdx);
+        return resolveChatImagesSerial(msgIdx);
     });
     processed = ChatTokenRenderer.processAudioTokens(processed, msg.role, idx, characters, sessionId);
     // Stash rendered HTML tokens as placeholders so marked doesn't escape them
@@ -1500,23 +1511,21 @@ if (typeof document !== 'undefined') {
     document.addEventListener('click', function(e) {
         let img = e.target.closest('img[data-token-key]');
         if (img && img.src) {
-            // Extract the full-size URL from the thumbnail URL (remove size suffix)
-            let src = img.src;
-            let fullSrc = src.replace(/\/\d+x\d+$/, '');
-            // Open in image viewer dialog
-            let Dialog = page.components.dialog;
-            if (Dialog) {
-                Dialog.open({
-                    title: img.alt || 'Image',
-                    size: 'lg',
-                    content: m('div', { class: 'flex flex-col items-center' }, [
-                        m('img', { src: fullSrc, class: 'max-w-full max-h-[70vh] rounded shadow', style: 'object-fit:contain' })
-                    ]),
-                    closable: true,
-                    actions: [{ label: 'Close', icon: 'close', onclick: function() { Dialog.close(); } }]
-                });
-                m.redraw();
+            /// Full size comes from /media, not /thumbnail: stripping the "/WxH" suffix off the inline
+            /// /thumbnail URL still served a (default-size) thumbnail. Prefer the resolved data.data record
+            /// from the token cache and the shared viewer (page.imageView builds /media/<org>/data.data<path>/<name>,
+            /// as the charPerson image views do); fall back to rewriting the thumbnail URL to its /media form.
+            let key = img.getAttribute('data-token-key');
+            let tcache = am7imageTokens ? am7imageTokens.cache : null;
+            let oid = key ? key.split('.')[0] : null;
+            let entry = tcache ? (tcache[key] || (oid ? tcache[oid] : null)) : null;
+            if (entry && entry.image && entry.image.groupPath && entry.image.name) {
+                page.imageView(entry.image);
+            } else {
+                let src = img.src.replace('/thumbnail/', '/media/').replace(/\/\d+x\d+$/, '');
+                page.imageView({ src: src, name: img.alt || 'Image' });
             }
+            m.redraw();
         }
     });
 }
