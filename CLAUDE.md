@@ -94,7 +94,7 @@ stack for testing (Playwright E2E, manual REST checks, etc.) should bring this u
 `docker-compose up` rather than assuming/depending on an ad hoc locally-managed Tomcat instance.
 
 **LLM for tests: local container first, then Azure, then `.42`.** `src/am7-docker-up.bat --ollama`
-(implies `--llmproxy`) adds an in-stack Ollama at `http://127.0.0.1:11435` that pulls
+(add `--llmproxy` for LiteLLM/Langfuse tracing) adds an in-stack Ollama at `http://127.0.0.1:11435` that pulls
 `nomic-embed-text` (embeddings), `qwen3:8b` (analysis) and `goekdenizguelmez/JOSIEFIED-Qwen3:8b`
 (PictureBook/ChapBook) and points the app's embeddings at it — runbook §13 of `dockerDevSetup.md`.
 `LlmTestGate` (Objects7 `BaseTest.setup()`) and `resolveChatRoute()` (`e2e/helpers/api.js`) pick the

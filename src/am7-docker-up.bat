@@ -17,9 +17,9 @@ REM    am7-docker-up.bat --ollama        ALSO start a containerized Ollama (comp
 REM                                      profile `ollama`: the `ollama` server plus a
 REM                                      one-shot `ollama-init` that pulls qwen3:8b,
 REM                                      goekdenizguelmez/JOSIEFIED-Qwen3:8b and
-REM                                      nomic-embed-text). IMPLIES --llmproxy, so the
-REM                                      `*-ctr` LiteLLM aliases route to it and every
-REM                                      test call is traceable in Langfuse. Also points
+REM                                      nomic-embed-text). Does NOT start LiteLLM/
+REM                                      Langfuse - add --llmproxy for the `*-ctr`
+REM                                      aliases and Langfuse traces. Also points
 REM                                      the app's embeddings at the container
 REM                                      (openai_compat / nomic-embed-text) unless
 REM                                      AM7_OLLAMA_EMBED=0. Host port 11435 (loopback).
@@ -194,12 +194,10 @@ if /i "%~1"=="--llmproxy-only" (
     set "LLMPROXY_ONLY=1"
     set "BUILD_FLAG="
 )
-REM  --ollama IMPLIES --llmproxy: the point of the container is that the `*-ctr`
-REM  LiteLLM aliases route to it and every test call lands in Langfuse.
-if /i "%~1"=="--ollama" (
-    set "OLLAMA=1"
-    set "LLMPROXY=1"
-)
+REM  --ollama is independent of --llmproxy (2026-12-22): the app's embeddings and
+REM  the test LLM gates reach the container directly on :11434 / 127.0.0.1:11435.
+REM  Add --llmproxy as well for the `*-ctr` LiteLLM aliases and Langfuse traces.
+if /i "%~1"=="--ollama" set "OLLAMA=1"
 if /i "%~1"=="--app-only" set "APP_ONLY=1"
 if /i "%~1"=="--embed" set "PYSVC_SERVICES=%PYSVC_SERVICES% embed"
 if /i "%~1"=="--tag" set "PYSVC_SERVICES=%PYSVC_SERVICES% tag"
@@ -386,8 +384,9 @@ REM  feeds docker-compose ${VAR} INTERPOLATION only; anything litellm must see i
 REM  its own process is additionally declared in the service `environment:` block.
 REM  Absent file = compose defaults, which are the throwaway test values.
 REM  Keyed on LLMPROXY, not on "any profile": --env-file REPLACES compose's default
-REM  src\.env, so a Python-sidecar-only run must not trigger it. Identical to the
-REM  old condition for llmproxy/ollama, which both set LLMPROXY.
+REM  src\.env, so a Python-sidecar-only run must not trigger it. Since --ollama no
+REM  longer sets LLMPROXY, an --ollama run without --llmproxy reads src\.env like a
+REM  plain run (OLLAMA_* overrides belong there, or in the shell, for that case).
 if defined LLMPROXY (
     if exist "%SRC_DIR%volatile\llmproxy.env" set "ENVFILE_ARGS=--env-file .\volatile\llmproxy.env"
 )
@@ -420,10 +419,10 @@ if defined CA_FILE_ARGS (
 )
 if defined OLLAMA (
     if defined AM7_OLLAMA_GPU (echo    ollama       : ON  - http://127.0.0.1:%OLLAMA_HOST_PORT%  gpu=%AM7_OLLAMA_GPU%) else (echo    ollama       : ON  - http://127.0.0.1:%OLLAMA_HOST_PORT%  gpu=cpu-only)
-    echo                   litellm aliases: qwen3:8b-ctr  qwen3:8b-jos-ctr  nomic-embed-text-ctr
+    if defined LLMPROXY (echo                   litellm aliases: qwen3:8b-ctr  qwen3:8b-jos-ctr  nomic-embed-text-ctr) else (echo                   direct only - no litellm aliases ^(add --llmproxy for *-ctr + Langfuse^))
     if not "%AM7_OLLAMA_EMBED%"=="0" (echo    embeddings   : %EMBEDDING_SERVER%  type=%EMBEDDING_TYPE%  model=%EMBEDDING_MODEL%) else (echo    embeddings   : compose defaults ^(AM7_OLLAMA_EMBED=0^))
 ) else (
-    echo    ollama       : off ^(pass --ollama for a containerized Ollama; implies --llmproxy^)
+    echo    ollama       : off ^(pass --ollama for a containerized Ollama^)
 )
 echo ============================================================
 echo.
@@ -437,6 +436,8 @@ REM  vectors already in the fixed-width common.vectorExt.embedding column carry 
 REM  provenance. (architecture.md "Config: DB-backed vs boot-pinned".)
 set "EMBED_PREVIOUS="
 if not defined LIFECYCLE if not defined LLMPROXY_ONLY if exist "%EMBED_MARKER%" set /p EMBED_PREVIOUS=<"%EMBED_MARKER%"
+REM  Markers written before 2026-12-22 carry one stray trailing space (see the writer below).
+if defined EMBED_PREVIOUS if "%EMBED_PREVIOUS%"=="%EMBED_EFFECTIVE% " set "EMBED_PREVIOUS=%EMBED_EFFECTIVE%"
 if defined EMBED_PREVIOUS if not "%EMBED_PREVIOUS%"=="%EMBED_EFFECTIVE%" (
     echo   WARNING: embedding provider differs from the one this data dir last booted with.
     echo            was : %EMBED_PREVIOUS%
@@ -608,9 +609,11 @@ if errorlevel 1 (
 )
 
 REM  Record the embedding provider this data dir was just booted with (feeds the
-REM  sticky WARN above on the next run). Redirect-first so no trailing space lands
-REM  in the file; best-effort, must not fail the `up`.
->"%EMBED_MARKER%" echo %EMBED_EFFECTIVE% 2>nul
+REM  sticky WARN above on the next run). BOTH redirects go first: a trailing
+REM  `echo X 2>nul` writes "X " (the space before 2>nul is echoed), which made
+REM  the WARN fire on every boot with identical was/now (fixed 2026-12-22).
+REM  Best-effort, must not fail the `up`.
+2>nul >"%EMBED_MARKER%" echo %EMBED_EFFECTIVE%
 
 echo.
 echo [4/4] Status:
@@ -620,9 +623,9 @@ if defined OLLAMA (
     echo.
     echo  Ollama container : http://127.0.0.1:%OLLAMA_HOST_PORT%/api/tags
     echo  Model pull       : ollama-init pulls nomic-embed-text, qwen3:8b, goekdenizguelmez/JOSIEFIED-Qwen3:8b
-    echo                     ^(multi-GB on first run; the *-ctr LiteLLM aliases 404 until it exits 0^). Follow it:
+    echo                     ^(multi-GB on first run; models 404 until it exits 0^). Follow it:
     echo                     docker compose -p %PROJECT% -f %COMPOSE_FILE% %ALL_PROFILES% logs -f ollama-init
-    echo  Aliases          : curl -s -H "Authorization: Bearer <LITELLM_MASTER_KEY>" http://127.0.0.1:4000/v1/models ^| findstr -- -ctr
+    if defined LLMPROXY echo  Aliases          : curl -s -H "Authorization: Bearer <LITELLM_MASTER_KEY>" http://127.0.0.1:4000/v1/models ^| findstr -- -ctr
 )
 
 REM Give the entrypoint a moment to render web.xml and mint the setup token.
@@ -773,7 +776,7 @@ echo    --no-build        start the existing am7:latest image
 echo    --prebuilt        build with PREBUILT=1 (host-built WAR)
 echo    --llmproxy        also start the LiteLLM + Langfuse sidecars (7 containers)
 echo    --ollama          also start a containerized Ollama + one-shot model pull
-echo                      (2 containers; IMPLIES --llmproxy). Publishes 127.0.0.1:11435.
+echo                      (2 containers; add --llmproxy for LiteLLM/Langfuse). Publishes 127.0.0.1:11435.
 echo                      Points the app's embeddings at it unless AM7_OLLAMA_EMBED=0.
 echo    --llmproxy-only   start ONLY the sidecars - no app, no build, no seed
 echo                      (with --ollama, the Ollama pair is included)

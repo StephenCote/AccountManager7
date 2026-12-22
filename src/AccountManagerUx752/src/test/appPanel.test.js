@@ -258,6 +258,38 @@ describe('App Panel view', () => {
         }
     });
 
+    // 2026-12-22: a page-index build's stream (unattributable: activeLLMCalls carry only a call id) showed in
+    // Active Calls while the "Last active chat" section above it said "No server activity for this chat",
+    // which read as "the server is idle". The per-chat line must say what it counts, and the server-wide
+    // list must carry its own heading.
+    it('does not report the server idle in the last-chat section while an unattributed call is active', async () => {
+        requestSpy.mockRestore();
+        stubStatus({
+            summarizations: [], llmRequests: [], bufferModeStreams: 1, activeLLMCallCount: 1,
+            activeLLMCalls: [{ id: 'stream-1', kind: 'chat', startMs: Date.now() - 50000, ageMs: 50000 }]
+        });
+        LLMDebugPanel.setLastChatSession({ sessionId: 'cr-idle', requestId: 'sess-idle', name: 'Idle chat', model: 'qwen3:8b' });
+        try {
+            window.location.hash = '';
+            await mountApp();
+            let last = root.querySelector('[data-last-chat]');
+            let dbg = root.querySelector('[data-llm-debug]');
+            await waitFor(function () { return /Active Calls \(1\)/.test(dbg.textContent); }, 'active call row');
+            expect(dbg.textContent).toContain('stream-1');
+            let idle = last.querySelector('[data-session-idle]');
+            expect(idle).not.toBeNull();
+            expect(idle.textContent).not.toMatch(/No server activity/);
+            expect(idle.textContent).toContain('Active Calls');
+            expect(last.textContent).toContain('Requests for this chat');
+            let heading = root.querySelector('[data-server-activity]');
+            expect(heading).not.toBeNull();
+            expect(heading.textContent).toBe('All server activity');
+            expect(heading.compareDocumentPosition(dbg) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        } finally {
+            LLMDebugPanel.setLastChatSession(null);
+        }
+    });
+
     it('LLM Debug ignores a fetch that resolves after the panel was unmounted', async () => {
         requestSpy.mockRestore();
         // Every status fetch stays pending until the test resolves it, so timing is under test control.

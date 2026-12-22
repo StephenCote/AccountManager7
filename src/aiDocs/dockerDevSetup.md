@@ -974,7 +974,8 @@ prints usage.
 | `am7-docker-up.bat --llmproxy` | app + `am7-pg` + all seven sidecars | started |
 | `am7-docker-up.bat --llmproxy-only` | **only** the proxy/observability stack — no app, no build, no Olio seed staging | started |
 | `am7-docker-up.bat --app-only` | **only** app + `am7-pg` | **stopped** (reclaims the overhead; also stops `ollama`/`ollama-init`) |
-| `am7-docker-up.bat --ollama` | app + `am7-pg` + all seven sidecars **+ `ollama` + `ollama-init`** (implies `--llmproxy`) — see §13 | started |
+| `am7-docker-up.bat --ollama` | app + `am7-pg` **+ `ollama` + `ollama-init`** — no LiteLLM/Langfuse (add `--llmproxy` for those) — see §13 | started |
+| `am7-docker-up.bat --ollama --llmproxy` | app + `am7-pg` + all seven sidecars + `ollama` + `ollama-init` | started |
 | `am7-docker-up.bat --llmproxy-only --ollama` | proxy/observability stack + the Ollama container, no app | started |
 
 - **`--llmproxy-only`** names `litellm langfuse-web langfuse-worker` explicitly and lets compose pull
@@ -1405,7 +1406,9 @@ cd C:\Projects\GitHub\AccountManager7\src
 .\am7-docker-up.bat --llmproxy-only --ollama   # proxy stack + Ollama, no app
 ```
 
-`--ollama` **implies `--llmproxy`**: the point is to front the container with LiteLLM so every test
+`--ollama` **does not start LiteLLM/Langfuse** (it implied `--llmproxy` until 2026-12-22). Without the
+proxy, the app embeds against `http://ollama:11434` directly and `LlmTestGate` / `resolveChatRoute()`
+use the container directly on `127.0.0.1:11435`. Add `--llmproxy` to front it with LiteLLM so every test
 call is traced in Langfuse. `litellm/config.yaml` carries three container-backed aliases, all with
 `api_base: os.environ/OLLAMA_CONTAINER_API_BASE` (default `http://ollama:11434`):
 

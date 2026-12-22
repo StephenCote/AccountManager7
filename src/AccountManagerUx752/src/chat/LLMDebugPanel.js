@@ -406,9 +406,14 @@ function sessionView(vnode) {
                 info.extracting ? "Extracting…" : "Extract memories"
             ])
         ]) : null,
-        m("div", { class: SECTION + " mt-3" }, "Server activity for this chat"),
+        /// Only this chat's own requests/summarizations can be attributed (see sessionRows). The old wording
+        /// ("No server activity for this chat") read as "the server is idle" while a page-index build's stream
+        /// sat in Active Calls just below it in the App Panel (2026-12-22), so say what is and is not counted.
+        m("div", { class: SECTION + " mt-3" }, "Requests for this chat"),
         (rows.llmRequests.length === 0 && rows.summarizations.length === 0)
-            ? m("div", { class: "text-gray-500", "data-session-idle": "1" }, !_loaded ? "Loading…" : (_data ? "No server activity for this chat" : "LLM status unavailable"))
+            ? m("div", { class: "text-gray-500", "data-session-idle": "1" }, !_loaded ? "Loading…"
+                : (_data ? "None for this chat. Calls not tied to a chat session (page index, analysis, embeddings) are listed under Active Calls."
+                    : "LLM status unavailable"))
             : [
                 rows.llmRequests.length > 0 ? m("table", { class: "w-full mb-2" }, [
                     m("thead", m("tr", { class: HEAD }, [

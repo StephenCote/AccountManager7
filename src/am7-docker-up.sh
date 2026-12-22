@@ -19,9 +19,9 @@
 #                                       profile `ollama`: the `ollama` server plus a
 #                                       one-shot `ollama-init` that pulls qwen3:8b,
 #                                       goekdenizguelmez/JOSIEFIED-Qwen3:8b and
-#                                       nomic-embed-text). IMPLIES --llmproxy, so the
-#                                       `*-ctr` LiteLLM aliases route to it and every
-#                                       test call is traceable in Langfuse. Also
+#                                       nomic-embed-text). Does NOT start LiteLLM/
+#                                       Langfuse - add --llmproxy for the `*-ctr`
+#                                       aliases and Langfuse traces. Also
 #                                       points the app's embeddings at the container
 #                                       (openai_compat / nomic-embed-text) unless
 #                                       AM7_OLLAMA_EMBED=0. Host port 11435 (loopback).
@@ -252,7 +252,7 @@ usage() {
    --prebuilt        build with PREBUILT=1 (host-built WAR)
    --llmproxy        also start the LiteLLM + Langfuse sidecars (7 containers)
    --ollama          also start a containerized Ollama + one-shot model pull
-                     (2 containers; IMPLIES --llmproxy). Publishes 127.0.0.1:11435.
+                     (2 containers; add --llmproxy for LiteLLM/Langfuse). Publishes 127.0.0.1:11435.
                      Points the app's embeddings at it unless AM7_OLLAMA_EMBED=0.
    --embed --tag --face --tts --wordscore
                      also start that Python sidecar (src/Tools); combinable.
@@ -310,10 +310,10 @@ while [ $# -gt 0 ]; do
     --prebuilt)       BUILD_FLAG=""; PREBUILT_BUILD=1 ;;
     --llmproxy)       LLMPROXY=1 ;;
     --llmproxy-only)  LLMPROXY=1; LLMPROXY_ONLY=1; BUILD_FLAG="" ;;
-    # --ollama IMPLIES --llmproxy: the point of the container is that the `*-ctr`
-    # LiteLLM aliases route to it and every test call lands in Langfuse, so a
-    # proxy-less variant would be a third routing shape nothing needs.
-    --ollama)         OLLAMA=1; LLMPROXY=1 ;;
+    # --ollama is independent of --llmproxy (2026-12-22): the app's embeddings and
+    # the test LLM gates reach the container directly on :11434 / 127.0.0.1:11435.
+    # Add --llmproxy as well for the `*-ctr` LiteLLM aliases and Langfuse traces.
+    --ollama)         OLLAMA=1 ;;
     --app-only)       APP_ONLY=1 ;;
     --embed|--tag|--face|--tts|--wordscore) add_pysvc "${1#--}" ;;
     --pysvc)          add_pysvc "${ALL_PYSVC[@]}" ;;
@@ -444,7 +444,8 @@ fi
 # src/.env, so passing it for a Python-sidecar-only run would silently drop every
 # value src/.env sets (AM7_TTS_VOICES, AM7_TORCH_INDEX, ...). Before the pysvc
 # profiles existed the two conditions were identical (llmproxy/ollama both set
-# LLMPROXY), so this keeps the old behaviour exactly.
+# LLMPROXY). Since --ollama no longer sets LLMPROXY (2026-12-22), an --ollama run
+# without --llmproxy reads src/.env like a plain run.
 if [ -n "$LLMPROXY" ] && [ -f "$SRC_DIR/volatile/llmproxy.env" ]; then
   ENVFILE_ARGS=(--env-file ./volatile/llmproxy.env)
 fi
@@ -592,14 +593,18 @@ if [ "${#CA_FILE_ARGS[@]}" -gt 0 ]; then
 fi
 if [ -n "$OLLAMA" ]; then
   echo "   ollama       : ON  - http://127.0.0.1:$OLLAMA_HOST_PORT  gpu=${AM7_OLLAMA_GPU:-cpu-only}"
-  echo "                  litellm aliases: qwen3:8b-ctr  qwen3:8b-jos-ctr  nomic-embed-text-ctr"
+  if [ -n "$LLMPROXY" ]; then
+    echo "                  litellm aliases: qwen3:8b-ctr  qwen3:8b-jos-ctr  nomic-embed-text-ctr"
+  else
+    echo "                  direct only - no litellm aliases (add --llmproxy for *-ctr + Langfuse)"
+  fi
   if [ "$AM7_OLLAMA_EMBED" != "0" ]; then
     echo "   embeddings   : $EMBEDDING_SERVER  type=$EMBEDDING_TYPE  model=$EMBEDDING_MODEL"
   else
     echo "   embeddings   : compose defaults (AM7_OLLAMA_EMBED=0)"
   fi
 else
-  echo "   ollama       : off (pass --ollama for a containerized Ollama; implies --llmproxy)"
+  echo "   ollama       : off (pass --ollama for a containerized Ollama)"
 fi
 echo "============================================================"
 echo
@@ -954,10 +959,12 @@ if [ -n "$OLLAMA" ]; then
 
  Ollama container : http://127.0.0.1:$OLLAMA_HOST_PORT/api/tags
  Model pull       : ollama-init pulls ${OLLAMA_PULL_MODELS:-nomic-embed-text qwen3:8b goekdenizguelmez/JOSIEFIED-Qwen3:8b}
-                    (multi-GB on first run; the *-ctr LiteLLM aliases 404 until it exits 0). Follow it:
+                    (multi-GB on first run; models 404 until it exits 0). Follow it:
                     ${COMPOSE[*]} -p $PROJECT -f $COMPOSE_FILE ${ALL_PROFILES[*]} logs -f ollama-init
- Aliases          : curl -s -H "Authorization: Bearer \$LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/models | grep -- -ctr
 EOF
+  if [ -n "$LLMPROXY" ]; then
+    echo ' Aliases          : curl -s -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/models | grep -- -ctr'
+  fi
 fi
 
 # Give the entrypoint a moment to render web.xml and mint the setup token.

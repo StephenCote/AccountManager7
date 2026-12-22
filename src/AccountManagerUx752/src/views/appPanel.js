@@ -86,6 +86,7 @@ function llmDebugCard() {
             m("div", { class: "text-sm font-medium text-gray-700 dark:text-gray-200 mb-1" }, "Last active chat"),
             m(LLMDebugPanel.SessionView, { info: LLMDebugPanel.getLastChatSession() })
         ]) : null,
+        m("div", { class: "text-sm font-medium text-gray-700 dark:text-gray-200 mb-1", "data-server-activity": "1" }, "All server activity"),
         m(LLMDebugPanel.InlineView)
     ]);
 }

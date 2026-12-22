@@ -650,7 +650,7 @@ services:
   # ---------------------------------------------------------------------------
   # OPTIONAL containerized Ollama (compose profile `ollama`).
   #
-  #   ./am7-docker-up.sh --ollama          (implies --llmproxy; see the wrapper)
+  #   ./am7-docker-up.sh --ollama          (add --llmproxy for the *-ctr aliases + Langfuse)
   #
   # Purpose: a self-contained LLM + embedding backend so the test order can be
   # LOCAL CONTAINER -> Azure -> LAN Spark (192.168.1.42) without depending on
