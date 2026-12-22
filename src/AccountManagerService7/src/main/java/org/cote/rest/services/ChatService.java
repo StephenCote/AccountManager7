@@ -1495,10 +1495,14 @@ public class ChatService {
 
 		/// 2. Load configs and create Chat instance
 		BaseRecord chatConfig = OlioUtil.getFullRecord(chatReq.getChatConfig());
-		BaseRecord promptConfig = OlioUtil.getFullRecord(chatReq.getPromptConfig());
-		if (chatConfig == null || promptConfig == null) {
-			logger.error("generateScene: Missing chatConfig or promptConfig");
-			return Response.status(400).entity("{\"error\":\"Missing chatConfig or promptConfig\"}").build();
+		/// A chat's prompt comes from a promptConfig OR a promptTemplate (Chat / PromptUtil accept either, and
+		/// nothing below reads the promptConfig). Requiring the promptConfig refused every template-based
+		/// chat with an immediate 400 (2026-12-21).
+		BaseRecord promptConfig = chatReq.getPromptConfig();
+		BaseRecord promptTemplate = chatReq.get("promptTemplate");
+		if (chatConfig == null || (promptConfig == null && promptTemplate == null)) {
+			logger.error("generateScene: Missing chatConfig, or neither promptConfig nor promptTemplate");
+			return Response.status(400).entity("{\"error\":\"Missing chatConfig, or neither promptConfig nor promptTemplate\"}").build();
 		}
 
 		BaseRecord systemChar = OlioUtil.getFullRecord(chatConfig.get("systemCharacter"));
