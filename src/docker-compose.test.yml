@@ -839,9 +839,11 @@ services:
       # service working dir (/home/steve/ai/services): piper_models/*.onnx(.json)
       # plus female_speaker_0.mp3 at the root, so on the Spark point
       # AM7_TTS_VOICES straight at that directory.
-      # NOTE: the default sits under AM7_DATA_DIR, which `am7-docker-down --reset` DELETES.
-      # Voices are supplied by hand, not re-downloaded - keep the real set outside it.
-      - ${AM7_TTS_VOICES:-${AM7_DATA_DIR:-./docker-data}/tts}:/voices
+      # Default: the staged Olio seed dir (assemble-seed copies SEED_STAGING ->
+      # ${AM7_DATA_DIR}/am7/datagen on every am7-docker-up), so voices kept in
+      # SEED_STAGING/piper_models (+ SEED_STAGING/female_speaker_0.mp3 for XTTS)
+      # resolve here, and are re-staged after an `am7-docker-down --reset`.
+      - ${AM7_TTS_VOICES:-${AM7_DATA_DIR:-./docker-data}/am7/datagen}:/voices
     healthcheck:
       <<: *pysvc-health
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/', timeout=5)"]

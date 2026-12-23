@@ -1713,7 +1713,8 @@ already in use" otherwise. After the first `up`, `restart: unless-stopped` plus 
 `docker.service` brings the containers back on every boot; `--stop` is honoured across reboots.
 
 Export `AM7_TTS_VOICES` (or put it in `src/.env`) for **every** later `up` that includes `--tts`;
-a run without it recreates `tts` against the empty default directory.
+a run without it recreates `tts` against the default — the staged seed dir — which has no voices
+unless `SEED_STAGING/piper_models` exists on that host.
 
 Optional, to skip re-downloading ~20 GB of weights: `AM7_PYSVC_MODELS=/some/host/dir` uses a bind mount
 instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`, `tagger/`).
@@ -1730,7 +1731,7 @@ instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`,
 | `AM7_TAG_BASE` | `torch` | the stage `tag` is built from: `torch` (the `AM7_TORCH_INDEX` layer) or `torch-rocm` (AMD gfx1151). The `.bat` sets `torch-rocm` with `AM7_PYSVC_GPU=rocm`. |
 | `AM7_TORCH_INDEX` | `.sh`: `…/whl/cu130`; `.bat`: `…/whl/cpu` unless `AM7_PYSVC_GPU=nvidia` | torch (and torchcodec) wheel index for the build. The `.bat` (AMD dev box, CPU sidecars) defaults it to `https://download.pytorch.org/whl/cpu`, since the cu130 default pulled several GB of `nvidia-*` wheels it can never load and `nvidia-cudnn-cu13` (553 MB) hit pip's read timeout (2026-11-28). A value in the shell or `src\.env` wins in both scripts. |
 | `AM7_PYSVC_MODELS` | `am7-pymodels` volume | model cache; a path makes it a bind mount |
-| `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/tts` | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). The default is under the data dir, which `am7-docker-down --reset` **deletes** — keep real voices elsewhere. |
+| `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/am7/datagen` (the staged Olio seed) | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). Since 2026-12-22 the default is the seed staging pattern: keep voices in `SEED_STAGING/piper_models` (speaker sample at `SEED_STAGING/female_speaker_0.mp3`); `assemble-seed` copies them into the datagen dir on every `am7-docker-up`, so the next `up` restores them after an `am7-docker-down --reset`. After adding a voice, run `assemble-seed.bat` by hand. No `tts` restart is needed, because Piper loads each voice on first request. |
 | `PYSVC_BIND_HOST` | `0.0.0.0` (`.sh`), `127.0.0.1` (`.bat`) | publish address for all five |
 | `WORD_SERVER` | `http://192.168.1.42:8004` | app → wordScore URL (`word.server`). Right on the Spark (host-published port). On any other host set `http://wordscore:8004` (service name). |
 | `EMBED_/TAG_/FACE_/TTS_/WORDSCORE_HOST_PORT` | 8123/8000/8003/8001/8004 | host ports |

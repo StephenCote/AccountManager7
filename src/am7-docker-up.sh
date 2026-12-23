@@ -202,7 +202,8 @@ ALL_PROFILES=(--profile llmproxy --profile ollama \
 #   AM7_TORCH_INDEX   torch wheel index for the image build (compose default cu130;
 #                     https://download.pytorch.org/whl/cpu for a CPU-only box).
 #   AM7_PYSVC_MODELS  model cache: named volume am7-pymodels, or a host path.
-#   AM7_TTS_VOICES    host dir mounted at /voices for tts (default ./docker-data/tts).
+#   AM7_TTS_VOICES    host dir mounted at /voices for tts (default ./docker-data/am7/datagen,
+#                     i.e. the staged seed: SEED_STAGING/piper_models).
 #   PYSVC_BIND_HOST   0.0.0.0 (default, LAN-visible like the systemd services) or 127.0.0.1.
 ALL_PYSVC=(embed tag face tts wordscore)
 # AM7_PYSVC_GPU defaults to auto only AFTER src/.env is imported (import_env_embedding),
@@ -734,8 +735,9 @@ if [ "${#PYSVC_SERVICES[@]}" -gt 0 ]; then
   echo "                    ports embed:8123 tag:8000 face:8003 tts:8001 wordscore:8004 on ${PYSVC_BIND_HOST:-0.0.0.0}"
   for s in "${PYSVC_SERVICES[@]}"; do
     if [ "$s" = "tts" ] && [ -z "${AM7_TTS_VOICES:-}" ]; then
-      echo "   NOTE: tts voices from ./docker-data/tts (AM7_TTS_VOICES unset). Piper needs"
-      echo "         piper_models/<voice>.onnx(.json) there, XTTS needs female_speaker_0.mp3."
+      echo "   NOTE: tts voices from the staged seed ./docker-data/am7/datagen (AM7_TTS_VOICES unset)."
+      echo "         Piper needs SEED_STAGING/piper_models/<voice>.onnx(.json), XTTS needs"
+      echo "         SEED_STAGING/female_speaker_0.mp3."
       echo "         On the Spark: AM7_TTS_VOICES=/home/steve/ai/services"
     fi
   done
