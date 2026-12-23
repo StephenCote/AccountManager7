@@ -90,6 +90,8 @@ initTheme();
 let listControl = newListControl();
 let objectPageControl = newObjectPage();
 page.objectPage = objectPageControl;
+/// The top menu's quick chat reads the list's checked rows through this (chat/quickChat.js).
+page.components.listView = listControl;
 let navigatorControl = newNavigatorControl();
 let explorerControl = newExplorerControl();
 

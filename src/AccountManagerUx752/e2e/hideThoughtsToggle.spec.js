@@ -16,6 +16,7 @@
 import { test, expect } from '@playwright/test';
 import { login, screenshot } from './helpers/auth.js';
 import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureChatSessionsSidebar } from './helpers/nav.js';
 import { request as pwRequest } from '@playwright/test';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:8899';
@@ -119,11 +120,8 @@ test.describe('Show/Hide thoughts toggle', () => {
             await page.waitForTimeout(800);
         }
 
-        // Open sessions sidebar
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        await expect(sessionsBtn).toBeVisible({ timeout: 10000 });
-        await sessionsBtn.click();
-        await page.waitForTimeout(800);
+        // Sessions sidebar (open by default)
+        await ensureChatSessionsSidebar(page);
 
         // Filter to any HideThoughtsTest_ session (could be from a prior run —
         // doesn't matter, our route mock provides the rendered message anyway).
@@ -170,7 +168,7 @@ test.describe('Show/Hide thoughts toggle', () => {
 
         await screenshot(page, 'thoughts-hidden');
 
-        // The toggle lives in the chat's LLM Debug drawer (toolbar overflow > LLM Debug).
+        // The toggle lives in the conversation panel's LLM Debug tab (session menu > LLM Debug).
         await page.locator('button[title="More chat actions"]').click();
         await page.locator('.context-menu [data-testid="chat-llm-debug"]').click();
         await expect(page.locator('[data-testid="chat-llm-debug-drawer"]')).toBeVisible({ timeout: 5000 });

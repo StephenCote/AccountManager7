@@ -15,6 +15,8 @@ import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.io.db.DBUtil;
 import org.cote.accountmanager.io.stream.StreamSegmentUtil;
 import org.cote.accountmanager.model.field.FieldType;
+import org.cote.accountmanager.olio.llm.ChatUtil;
+import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.LooseRecord;
 import org.cote.accountmanager.record.RecordDeserializerConfig;
@@ -153,9 +155,15 @@ public class ModelService {
 			return Response.status(404).entity(null).build();
 		}
 
+		/// A chat session may own a private chat config copy (Characters tab); resolve it before the session goes
+		BaseRecord sessionConfigCopy = OlioModelNames.MODEL_CHAT_REQUEST.equals(type) ? ChatUtil.findSessionConfigCopy(user, objectId) : null;
+
 		boolean deleted = IOSystem.getActiveContext().getAccessPoint().delete(user, rec);
 		if(ms.isVectorize() && deleted && VectorUtil.isVectorSupported()) {
 			IOSystem.getActiveContext().getVectorUtil().deleteVectorStore(rec);
+		}
+		if(deleted && sessionConfigCopy != null) {
+			ChatUtil.deleteSessionConfigCopy(user, sessionConfigCopy);
 		}
 		return Response.status(200).entity(deleted).build();
 	}

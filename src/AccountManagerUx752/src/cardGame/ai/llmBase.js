@@ -34,15 +34,6 @@ class CardGameLLM {
         return getLLMConnector()?.findChatDir();
     }
 
-    // Find or create the ~/CardGame/Chats directory (CardGame-specific, not in LLMConnector)
-    static async findCardGameChatDir() {
-        const chatDir = await getPage().makePath("auth.group", "data", "~/CardGame/Chats");
-        if (!chatDir) {
-            console.warn("[CardGameLLM] ~/CardGame/Chats could not be created");
-        }
-        return chatDir;
-    }
-
     // Get the "Open Chat" template config
     static async getOpenChatTemplate(chatDir) {
         return getLLMConnector()?.getOpenChatTemplate(chatDir);
@@ -53,13 +44,6 @@ class CardGameLLM {
         // LLMConnector.ensurePrompt expects array; wrap single string
         let system = Array.isArray(systemPrompt) ? systemPrompt : [systemPrompt];
         return getLLMConnector()?.ensurePrompt(name, system);
-    }
-
-    // Ensure a chat config exists (find existing or create from template)
-    static async ensureChatConfig(chatDir, template, name, temperature) {
-        let overrides = {};
-        if (temperature) overrides.chatOptions = { temperature: temperature };
-        return getLLMConnector()?.ensureConfig(name, template, overrides, chatDir);
     }
 
     // Extract text content from LLM response
@@ -78,8 +62,11 @@ class CardGameLLM {
         return parsed ? JSON.stringify(parsed) : null;
     }
 
-    // Initialize LLM with standard pattern (Phase 10: uses LLMConnector)
-    async initializeLLM(chatName, promptName, systemPrompt, temperature) {
+    // Initialize LLM with standard pattern (Phase 10: uses LLMConnector).
+    // chatName names the session (per game); configName names the dedicated, user-editable chat config
+    // (e.g. "cardGame.director.chat") — used as-is if it exists, else cloned from Open Chat with
+    // `temperature` applied at creation only (LLMConnector.ensureDedicatedConfig).
+    async initializeLLM(chatName, promptName, systemPrompt, temperature, configName) {
         try {
             const connector = getLLMConnector();
             if (!connector) {
@@ -95,28 +82,14 @@ class CardGameLLM {
                 if (ChatSetupWizard) {
                     let self = this;
                     ChatSetupWizard.show(function() {
-                        self.initializeLLM(chatName, promptName, systemPrompt, temperature);
+                        self.initializeLLM(chatName, promptName, systemPrompt, temperature, configName);
                     });
                 }
                 return false;
             }
 
-            const chatDir = await connector.findChatDir();
-            if (!chatDir) {
-                this.lastError = "~/Chat directory not found";
-                return false;
-            }
-
-            const template = await connector.getOpenChatTemplate(chatDir);
-            if (!template) {
-                this.lastError = "Open Chat template not found";
-                return false;
-            }
-
-            // Use ~/CardGame/Chats for chatConfig storage (CardGame-specific)
-            const cgChatDir = await CardGameLLM.findCardGameChatDir();
-            if (!cgChatDir) {
-                this.lastError = "~/CardGame/Chats directory not found";
+            if (!configName) {
+                this.lastError = "No chat config name";
                 return false;
             }
 
@@ -129,13 +102,13 @@ class CardGameLLM {
 
             let overrides = {};
             if (temperature) overrides.chatOptions = { temperature: temperature };
-            this.chatConfig = await connector.ensureConfig(chatName, template, overrides, cgChatDir);
+            this.chatConfig = await connector.ensureDedicatedConfig(configName, overrides);
             if (!this.chatConfig) {
-                this.lastError = "Failed to create chat config";
+                this.lastError = "No '" + configName + "' chat config and no Open Chat template to create it from";
                 return false;
             }
 
-            this.chatRequest = await connector.createSession(chatName, this.chatConfig, this.promptConfig);
+            this.chatRequest = await connector.ensureSession(chatName, this.chatConfig, this.promptConfig);
             this.initialized = !!this.chatRequest;
             if (!this.initialized) {
                 this.lastError = "Failed to get chat request";

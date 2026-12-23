@@ -3,25 +3,15 @@
  * Each test states what it verifies and what it cannot verify.
  */
 import { test as base, expect } from '@playwright/test';
-import { openChat } from './helpers/nav.js';
+import { openChat, ensureChatSessionsSidebar, openChatMenu, openChatPanelTab, chatSidePanel } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
 import { ensureSharedTestUser } from './helpers/api.js';
 
 const test = base;
 
-/** The portrait toggle lives in the chat toolbar's overflow (features/chat.js chatOverflowItems). */
-async function openChatOverflow(page) {
-    let menu = page.locator('.context-menu');
-    if (await menu.isVisible().catch(() => false)) { await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0); }
-    await page.locator('button[title="More chat actions"]').click();
-    await expect(menu).toBeVisible({ timeout: 3000 });
-}
-async function closeChatOverflow(page) {
-    let menu = page.locator('.context-menu');
-    if (await menu.isVisible().catch(() => false)) await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-}
+/** Character portraits live in the conversation panel's Characters tab (features/chat.js renderCharactersTab). */
+const PORTRAIT_IMG = 'img[title="View portrait"]';
 
 let _testUser = {};
 test.beforeAll(async ({ request }) => {
@@ -32,11 +22,12 @@ function testLogin(page) {
     return login(page, { user: _testUser.testUserName, password: _testUser.testPassword });
 }
 
-// ── Item 1: Chat portrait toggle ────────────────────────────────────
+// ── Item 1: Chat portraits (was the header portrait strip + "Show/Hide portraits" toggle; now the
+//    conversation panel's Characters tab, closed by default) ──────────
 
 test.describe('Chat portrait header', () => {
 
-    test('portrait toggle button exists and portraits are OFF by default', async ({ page }) => {
+    test('portraits are OFF by default and the Characters tab shows/hides them', async ({ page }) => {
         test.setTimeout(60000);
         await testLogin(page);
 
@@ -52,61 +43,43 @@ test.describe('Chat portrait header', () => {
         // Wait for a session to load (need characters assigned for portrait button)
         await page.waitForTimeout(3000);
 
-        // Check portrait toggle exists (toolbar overflow item)
-        await openChatOverflow(page);
-        let portraitBtn = page.locator('.context-menu button[title="Show portraits"]');
-        let hideBtn = page.locator('.context-menu button[title="Hide portraits"]');
+        // The old "Show/Hide portraits" menu toggle is gone from the session menu
+        let menu = await openChatMenu(page);
+        await expect(menu.locator('button[title="Show portraits"], button[title="Hide portraits"]')).toHaveCount(0);
+        await page.keyboard.press('Escape');
 
-        // Default should be OFF — so "Show portraits" should be visible (not "Hide")
-        let showVisible = await portraitBtn.isVisible({ timeout: 5000 }).catch(() => false);
-        let hideVisible = await hideBtn.isVisible({ timeout: 1000 }).catch(() => false);
-
-        if (!showVisible && !hideVisible) {
-            console.log('Portrait toggle not visible — session may not have characters assigned');
+        let panelToggle = page.locator('[data-testid="chat-panel-toggle"]');
+        if (!(await panelToggle.isVisible({ timeout: 5000 }).catch(() => false))) {
+            console.log('No active session (no Conversation panel toggle)');
+            await screenshot(page, 'verify-portraits-no-session');
             console.log('I DID NOT VERIFY this feature works. Need a session with characters.');
             return;
         }
 
-        // Portraits should be OFF by default
-        if (showVisible) {
-            console.log('VERIFIED: Portrait toggle shows "Show portraits" — default is OFF');
-            await closeChatOverflow(page);
+        // Portraits are OFF by default: the conversation panel starts closed, so no portrait renders
+        await expect(chatSidePanel(page), 'conversation panel is closed by default').toHaveCount(0);
+        await expect(page.locator(PORTRAIT_IMG)).toHaveCount(0);
+        console.log('VERIFIED: conversation panel closed by default — no portraits shown');
 
-            // No portrait header should be visible
-            let portraitHeader = page.locator('.flex.justify-around img[style*="120px"]');
-            let headerVisible = await portraitHeader.isVisible({ timeout: 1000 }).catch(() => false);
-            expect(headerVisible).toBe(false);
-            console.log('VERIFIED: No portrait header visible when toggle is OFF');
-
-            // Click to enable
-            await openChatOverflow(page);
-            await portraitBtn.click();
-            await page.waitForTimeout(500);
-
-            // Now "Hide portraits" should be offered
-            await openChatOverflow(page);
-            await expect(page.locator('.context-menu button[title="Hide portraits"]')).toBeVisible({ timeout: 3000 });
-            await closeChatOverflow(page);
-            console.log('VERIFIED: Toggle switches to "Hide portraits" after click');
-
-            // Portrait images should now appear (if characters have portraits)
-            let portraits = page.locator('.flex.justify-around img');
-            let pCount = await portraits.count();
-            console.log('Portrait images after toggle ON: ' + pCount);
-
-            await screenshot(page, 'verify-portraits-on');
-
-            // Toggle back off
-            await openChatOverflow(page);
-            await page.locator('.context-menu button[title="Hide portraits"]').click();
-            await openChatOverflow(page);
-            await expect(page.locator('.context-menu button[title="Show portraits"]')).toBeVisible({ timeout: 3000 });
-            await closeChatOverflow(page);
-            console.log('VERIFIED: Toggle back to OFF works');
-        } else {
-            console.log('Portrait toggle shows "Hide portraits" — default is ON, which is WRONG');
-            expect(showVisible).toBe(true); // Fail — default should be OFF
+        // Show: open the Characters tab
+        let panel = await openChatPanelTab(page, 'characters');
+        let cards = panel.locator('[data-testid^="chat-char-links-"]');
+        if (await cards.count() === 0) {
+            await expect(panel).toContainText("This chat's config has no characters.");
+            console.log('Session has no characters assigned');
+            console.log('I DID NOT VERIFY this feature works. Need a session with characters.');
+            return;
         }
+        console.log('VERIFIED: Characters tab shows ' + await cards.count() + ' character card(s)');
+        let pCount = await panel.locator(PORTRAIT_IMG).count();
+        console.log('Portrait images with the Characters tab open: ' + pCount);
+        await screenshot(page, 'verify-portraits-on');
+
+        // Hide: close the panel
+        await panel.locator('button[title="Close panel"]').click();
+        await expect(chatSidePanel(page)).toHaveCount(0);
+        await expect(page.locator(PORTRAIT_IMG)).toHaveCount(0);
+        console.log('VERIFIED: closing the panel hides the portraits again');
     });
 });
 
@@ -298,7 +271,7 @@ test.describe('Gallery pop-in', () => {
 // What it cannot prove here: the LLM reply. login() (helpers/auth.js:39-53) stubs window.WebSocket because the
 // Docker nginx proxy drops the session cookie on the WS upgrade, so the dispatched frame never leaves the
 // browser and NO LLM traffic is generated by this test (which is also why it needs no LLM env gate).
-// The Send control is the form's `button[type="submit"]` with text "Send" (chat.js:1021-1025); it has no title.
+// The Send control is the form's `button[type="submit"][title="Send"]`, an icon button whose label is an sr-only "Send" span.
 
 test.describe('Pending animation', () => {
 
@@ -335,12 +308,10 @@ test.describe('Pending animation', () => {
             await page.locator('button:has-text("Cancel")').click();
         }
 
-        // Select our session (ConversationManager.js:118-155 rows; filter box :106-116)
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        await expect(sessionsBtn).toBeVisible({ timeout: 15000 });
-        await sessionsBtn.click();
-        await page.locator('input[placeholder="Filter sessions..."]').fill(setup.name);
-        let sessionItem = page.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: setup.name });
+        // Select our session in the sessions sidebar (ConversationManager.js sessionItemView rows; filter box searchBarView)
+        let sidebar = await ensureChatSessionsSidebar(page);
+        await sidebar.locator('input[placeholder="Filter sessions..."]').fill(setup.name);
+        let sessionItem = sidebar.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: setup.name });
         await expect(sessionItem, 'the fresh session must be listed').toHaveCount(1, { timeout: 15000 });
         // Selecting runs doPeek (chat.js:95-141), which ends by replacing chatCfg.history with the server
         // history; let that land before sending so the pushed user message is not overwritten by it.

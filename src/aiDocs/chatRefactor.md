@@ -10,6 +10,18 @@
 >   and `ConversationQualityPlan.md`. Not re-tested in this pass.
 > - Paths written `AccountManagerUx7/...` / `client/view/...` refer to the **deprecated** Ux7 client,
 >   now at `src/deprecated/AccountManagerUx7/`. The active UI is `src/AccountManagerUx752/`.
+> - **Chat layout (2026-12-23):** the "sidebar"/"toolbar" placements described below are superseded. Ux752
+>   `features/chat.js` now uses a chatbox-style layout: left = sessions only (New chat + `ConversationManager`
+>   list); header = title, Conversation panel toggle, session menu (Edit messages, Export, LLM Debug,
+>   Fullscreen, Clear history, Delete session); composer card with tool row (Memory Gossip, Scene Gallery,
+>   Emoji, model chip); right "Conversation panel" tabs = Settings (chat config / prompt pickers, model) ·
+>   Context (`ContextPanel`) · Memories (`MemoryPanel`) · Characters (portraits, character + outfit links) ·
+>   LLM Debug (`LLMDebugPanel.SessionView`). Pinned by `src/test/chatToolbarOverflow.test.js`.
+>   **Quick chat:** the top menu's "Start a chat…" box (`components/topMenu.js` → `chat/quickChat.js` →
+>   `features/chat.js executeQuickChat`, hidden inside `/chat`) creates an "Open Chat" + `openChat`-template
+>   session, attaches the viewed object or the checked list rows when they are `data.data` / `data.note` /
+>   `data.tag` (characters and configs are excluded on purpose — attaching them rebinds the shared chatConfig),
+>   and sends the text as the first message. Pinned by `src/test/quickChat.test.js` and `e2e/quickChat.spec.js`.
 > - The `serverUrl` / `apiKey` rows in the chatConfig field tables predate the connection refactor;
 >   those fields now live on `system.connection` (`ConnectionRefactorPlan.md`).
 

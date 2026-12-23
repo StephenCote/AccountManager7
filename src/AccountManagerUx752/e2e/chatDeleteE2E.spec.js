@@ -4,7 +4,7 @@
  * then exercises edit mode delete.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { openChat } from './helpers/nav.js';
+import { openChat, chatNewSessionButton, chatSessionsSidebar, clickChatMenuItem } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { ensureSharedTestUser } from './helpers/api.js';
 
@@ -31,12 +31,9 @@ test.describe('Chat message delete E2E', () => {
             await page.waitForTimeout(500);
         }
 
-        // Open sidebar, create new session via UI
-        await page.locator('button[title="Sessions"]').click();
-        await page.waitForTimeout(500);
-        let newBtn = page.locator('button:has-text("New Session")').or(page.locator('button:has-text("New")'));
-        await expect(newBtn.first()).toBeVisible({ timeout: 10000 });
-        await newBtn.first().click();
+        // Sessions sidebar (open by default): create a new session via its "New chat" button
+        let newBtn = await chatNewSessionButton(page);
+        await newBtn.click();
         let dialog = page.locator('text=New Chat Session');
         await expect(dialog).toBeVisible({ timeout: 10000 });
         // The dialog opens empty and then runs loadNewSessionDefaults() + updateNewSessionDefaultName()
@@ -105,8 +102,8 @@ test.describe('Chat message delete E2E', () => {
         expect(result.historyMsgs).toBeGreaterThan(0);
 
         // Now click our session in the sidebar to trigger pickSession → doPeek
-        // The sidebar should still be open from before
-        let filterInput = page.locator('input[placeholder*="Filter"]');
+        // The sessions sidebar is open (default)
+        let filterInput = chatSessionsSidebar(page).locator('input[placeholder*="Filter"]');
         if (await filterInput.isVisible({ timeout: 2000 }).catch(() => false)) {
             await filterInput.fill(sessionName);
             await page.waitForTimeout(500);
@@ -115,7 +112,7 @@ test.describe('Chat message delete E2E', () => {
         // onclick selectSession), not the last div containing the name, which is the main pane's title container
         // once the new session is active: clicking that issues no request, so the injected history is never
         // reloaded (archive §4.6 run-2 triage, §6.C 145 (c)(1); applied §24 U-6).
-        let sessionItem = page.locator('div.cursor-pointer.group').filter({ hasText: sessionName }).first();
+        let sessionItem = chatSessionsSidebar(page).locator('div.cursor-pointer.group').filter({ hasText: sessionName }).first();
         await expect(sessionItem).toBeVisible({ timeout: 5000 });
         // Double-click to ensure selection (single click may not trigger if already selected)
         await sessionItem.click();
@@ -135,8 +132,9 @@ test.describe('Chat message delete E2E', () => {
 
         expect(keepVisible).toBe(true);
 
-        // === EDIT MODE ===
-        await page.locator('button[title="Edit messages"]').click();
+        // === EDIT MODE === (session menu > Edit messages)
+        await clickChatMenuItem(page, 'Edit messages');
+        await expect(page.locator('[data-testid="chat-edit-bar"]')).toBeVisible({ timeout: 5000 });
         await page.waitForTimeout(500);
 
         // Click the in-message "delete" button for DELETE-ME
@@ -153,7 +151,7 @@ test.describe('Chat message delete E2E', () => {
 
         // Save
         consoleLog = [];
-        await page.locator('button[title="Save edits"]').click();
+        await page.locator('[data-testid="chat-edit-bar"] button[title="Save edits"]').click();
         await page.waitForTimeout(3000);
 
         let saveLogs = consoleLog.filter(l => l.includes('saveEdits'));

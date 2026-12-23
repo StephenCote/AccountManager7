@@ -1672,6 +1672,11 @@ function newListControl() {
         return pickerMode;
     };
 
+    /// Checked rows on the current page (the top menu's quick chat attaches them — chat/quickChat.js).
+    listPage.getSelected = function () {
+        return getSelected();
+    };
+
     // Test helpers
     listPage._testHelpers = function () {
         return {

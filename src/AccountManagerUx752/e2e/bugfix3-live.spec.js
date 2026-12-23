@@ -23,7 +23,7 @@
  *   - am7imageTokens.generateForTags -> POST /olio/olio.charPerson/{id}/reimage.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { openChat } from './helpers/nav.js';
+import { openChat as openChatViaAppPanel, ensureChatSessionsSidebar, openChatMenu } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { ensureSharedTestUser, ensurePath, createObject, apiLogin, apiLogout } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
@@ -44,8 +44,8 @@ const MSG_ROWS = 'div.flex.mb-3:is(.justify-end, .justify-start)';
 const USER_ROW = 'div.flex.mb-3.justify-end';
 const THINKING = 'div.flex.justify-start.mb-3:has(span.animate-spin):has-text("Thinking...")';
 const STREAM_ROW = 'div.flex.mb-3.justify-start:has(span.inline-block.w-2.h-4.animate-pulse)';
-const CHAT_INPUT = 'input[name="chatmessage"]';
-const SEND_BTN = 'form button[type="submit"]:has-text("Send")';
+const CHAT_INPUT = 'textarea[name="chatmessage"]';
+const SEND_BTN = 'form button[type="submit"][title="Send"]';
 
 let _testUser = {};
 let _fixtureImage = null;   // data.data created in beforeAll (identity fields + name)
@@ -85,9 +85,9 @@ function testLogin(page) {
 
 /// Chat feature route; the one-time "Chat Library Setup" wizard is dismissed if it is showing.
 async function openChat(page) {
-    await openChat(page);
+    await openChatViaAppPanel(page);
     await page.waitForURL(/.*#!\/chat/, { timeout: 15000 });
-    await expect(page.locator('button[title="Sessions"]')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('button[title="More chat actions"]')).toBeVisible({ timeout: 20000 });
     let wizardTitle = page.locator('text=Chat Library Setup');
     if (await wizardTitle.isVisible()) {
         await page.locator('button:has-text("Cancel")').click();
@@ -148,13 +148,13 @@ async function seedSession(page, prefix, messages) {
     return setup;
 }
 
-/// Sessions panel -> filter -> row click; resolves once the session's history has been fetched
+/// Sessions sidebar -> filter -> row click; resolves once the session's history has been fetched
 /// (the click triggers POST /rest/chat/history) and the header shows the session name.
 async function selectSession(page, name) {
-    await page.locator('button[title="Sessions"]').click();
-    await page.locator('input[placeholder="Filter sessions..."]').fill(name);
-    // Rows: chat/ConversationManager.js:118-155 — `div.cursor-pointer` with the delete_outline span.
-    let row = page.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: name });
+    let sidebar = await ensureChatSessionsSidebar(page);
+    await sidebar.locator('input[placeholder="Filter sessions..."]').fill(name);
+    // Rows: chat/ConversationManager.js sessionItemView — `div.cursor-pointer` with the delete_outline span.
+    let row = sidebar.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: name });
     await expect(row, 'the seeded session must be listed').toHaveCount(1, { timeout: 15000 });
     await Promise.all([
         page.waitForResponse(r => r.url().includes('/rest/chat/history') && r.request().method() === 'POST', { timeout: 30000 }),
@@ -405,14 +405,14 @@ test.describe('Edit mode save (live backend)', () => {
             }
         });
 
-        await page.locator('button[title="Edit messages"]').click();
+        await (await openChatMenu(page)).locator('button[title="Edit messages"]').click();
         // Edit mode renders one textarea#editMessage-<displayIndex> per message (chat.js:480-483).
         let ta = page.locator('textarea#editMessage-1');
         await expect(ta, 'assistant message textarea must render in edit mode').toBeVisible({ timeout: 5000 });
         await expect(ta).toHaveValue('Original reply');
         await ta.fill('Original reply ' + marker);
 
-        await page.locator('button[title="Save edits"]').click();
+        await page.locator('[data-testid="chat-edit-bar"] button[title="Save edits"]').click();
         // saveEdits (chat.js:441-507): search session -> PATCH /rest/model -> re-peek via /rest/chat/history.
         const historyAfterPatch = () => {
             let p = networkCalls.findIndex(c => c.startsWith('PATCH /rest/model'));
@@ -429,7 +429,9 @@ test.describe('Edit mode save (live backend)', () => {
         await expect(rows.nth(1)).toContainText(marker);
         await expect(rows.nth(0)).toContainText('Edit me');
         await expect(page.locator('textarea#editMessage-1')).toHaveCount(0);
-        await expect(page.locator('button[title="Edit messages"]')).toBeVisible();
+        await expect(page.locator('[data-testid="chat-edit-bar"]')).toHaveCount(0);
+        await expect((await openChatMenu(page)).locator('button[title="Edit messages"]')).toBeVisible();
+        await page.keyboard.press('Escape');
 
         // Persistence: a fresh, uncached read of the session record carries the edited content.
         let persisted = await page.evaluate(async ({ sessionId, sessionType }) => {
@@ -473,9 +475,9 @@ test.describe('Scene generation (live backend)', () => {
             route.fulfill({ status: 204, body: '' });
         });
 
-        // Toolbar "Scene Gallery" (chat.js:931-937); with no characters on the chat openSceneGallery
+        // Composer tool row "Scene Gallery" (chat.js renderComposerTools); with no characters on the chat openSceneGallery
         // goes straight to SceneGenerator.show (SceneGenerator.js:404-410).
-        await page.locator('button[title="Scene Gallery"]').click();
+        await page.locator('form button[title="Scene Gallery"]').click();
         let dialog = page.locator('[role="dialog"]', { hasText: 'Scene Generation' });
         await expect(dialog, 'Scene Generation dialog must open').toBeVisible({ timeout: 15000 });
         // The panel renders a loading state until /olio/randomImageConfig resolves (SceneGenerator.js:342-344).

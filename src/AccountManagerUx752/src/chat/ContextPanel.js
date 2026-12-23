@@ -136,7 +136,8 @@ function handleDrop(e) {
 
     if (schema === "olio.llm.chatConfig") attach("chatConfig", oid);
     else if (schema === "olio.llm.promptConfig") attach("promptConfig", oid);
-    else if (schema === "olio.charPerson") attach("systemCharacter", oid);
+    // A dropped character is an object reference for introspection/analysis (described in context each
+    // turn), not a persona — the persona is set on the Characters tab.
     else if (schema === "data.tag") attach("tag", oid);
     else attach("context", oid, schema);
 }
@@ -282,7 +283,7 @@ let _attachTypes = [
     // backend also pulls PageIndex-ranked leaves for whichever of these are already built.
     { label: "Note", icon: "note", type: "data.note", attachType: "context" },
     { label: "Tag", icon: "label", type: "data.tag", attachType: "tag" },
-    { label: "Character", icon: "person", type: "olio.charPerson", attachType: "systemCharacter" },
+    { label: "Character", icon: "person", type: "olio.charPerson", attachType: "context" },
     { label: "Chat Config", icon: "settings", type: "olio.llm.chatConfig", attachType: "chatConfig" },
     { label: "Prompt Config", icon: "edit_note", type: "olio.llm.promptConfig", attachType: "promptConfig" }
 ];
@@ -348,6 +349,7 @@ function attachMenuView() {
         m("div", { class: "flex items-center gap-1" }, [
             m("button", {
                 class: "flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded text-xs bg-blue-600 text-white hover:bg-blue-500",
+                "data-testid": "context-attach",
                 onclick: function() { _attachMenuOpen = !_attachMenuOpen; }
             }, [
                 m("span", { class: "material-symbols-outlined", style: "font-size: 14px;" }, "attach_file"),
@@ -358,6 +360,7 @@ function attachMenuView() {
         _attachMenuOpen ? m("div", { class: "mt-1.5 space-y-0.5" }, _attachTypes.map(function(t) {
             return m("button", {
                 class: "w-full flex items-center gap-2 px-2 py-1 text-xs rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300",
+                "data-testid": "context-attach-" + t.type,
                 onclick: function() { openAttachPicker(t); }
             }, [
                 m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size: 14px;" }, t.icon),
@@ -374,15 +377,26 @@ function panelContentView() {
     let rows = [];
 
     if (_contextData.summarizing) {
-        rows.push(m("div", { class: "text-xs text-yellow-500 italic px-1 mb-1", "data-context-summarizing": "1" }, "Summarizing…"));
+        /// Stop ends the whole summarization job (remaining chunks and the reduce phase), not just the current LLM
+        /// call; nothing partial is saved (ChatUtil.createSummary), so the document is summarized again on a later attach.
+        rows.push(m("div", { class: "flex items-center gap-2 text-xs text-yellow-500 italic px-1 mb-1", "data-context-summarizing": "1" }, [
+            m("span", { class: "flex-1" }, "Summarizing…"),
+            m("button", {
+                type: "button",
+                class: "not-italic px-2 py-0.5 rounded border border-red-300 text-red-600 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-900/30",
+                title: "Stop summarizing (cancels the remaining chunks; nothing partial is saved)",
+                "data-testid": "context-stop-summarize",
+                onclick: function() { cancelSummarize(null); }
+            }, "Stop")
+        ]));
     }
 
     if (_contextData.chatConfig) {
         rows.push(contextRowView("Config", _contextData.chatConfig, null));
     }
     if (_contextData.promptConfig) rows.push(contextRowView("Prompt", _contextData.promptConfig, null));
-    if (_contextData.systemCharacter) rows.push(contextRowView("System Char", _contextData.systemCharacter, "systemCharacter"));
-    if (_contextData.userCharacter) rows.push(contextRowView("User Char", _contextData.userCharacter, "userCharacter"));
+    if (_contextData.systemCharacter) rows.push(contextRowView("System Char", _contextData.systemCharacter, null));
+    if (_contextData.userCharacter) rows.push(contextRowView("User Char", _contextData.userCharacter, null));
 
     if (_contextData.contextRefs && _contextData.contextRefs.length > 0) {
         _contextData.contextRefs.forEach(ref => rows.push(contextRefRowView(ref)));

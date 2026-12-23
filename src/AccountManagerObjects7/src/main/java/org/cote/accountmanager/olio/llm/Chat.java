@@ -2658,8 +2658,8 @@ public class Chat {
 			oact = LineAction.CONTINUE;
 		} else if (line.equals("/look")) {
 
-			String char1 = NarrativeUtil.describe(null, chatConfig.get("systemCharacter"));
-			String char2 = NarrativeUtil.describe(null, chatConfig.get("userCharacter"));
+			String char1 = NarrativeUtil.describeForPrompt(chatConfig.get("systemCharacter"));
+			String char2 = NarrativeUtil.describeForPrompt(chatConfig.get("userCharacter"));
 			logger.info("Character 1: " + char1);
 			logger.info("Character 2: " + char2);
 			if (req != null && req.getMessages().size() > 3) {

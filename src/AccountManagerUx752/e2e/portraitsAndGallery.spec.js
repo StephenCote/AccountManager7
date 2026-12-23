@@ -4,7 +4,7 @@
  * Uses test user, not admin.
  */
 import { test as base, expect } from '@playwright/test';
-import { openChat } from './helpers/nav.js';
+import { openChat, ensureChatSessionsSidebar, chatSessionRows, openChatMenu, openChatPanelTab, chatSidePanel } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
 import { ensureSharedTestUser } from './helpers/api.js';
@@ -13,18 +13,12 @@ import path from 'path';
 
 const test = base;
 
-/** The portrait toggle lives in the chat toolbar's overflow (features/chat.js chatOverflowItems). */
-async function openChatOverflow(page) {
-    let menu = page.locator('.context-menu');
-    if (await menu.isVisible().catch(() => false)) { await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0); }
-    await page.locator('button[title="More chat actions"]').click();
-    await expect(menu).toBeVisible({ timeout: 3000 });
-}
-async function closeChatOverflow(page) {
-    let menu = page.locator('.context-menu');
-    if (await menu.isVisible().catch(() => false)) await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-}
+/**
+ * Character portraits live in the conversation panel's Characters tab (features/chat.js renderCharactersTab),
+ * which replaced the header portrait strip and its "Show/Hide portraits" menu toggle. The panel is closed by
+ * default, so portraits are OFF by default.
+ */
+const PORTRAIT_IMG = 'img[title="View portrait"]';
 
 test.describe('Portraits, Gallery, Image Viewer', () => {
     let testInfo = {};
@@ -40,8 +34,9 @@ test.describe('Portraits, Gallery, Image Viewer', () => {
         await login(page, { user: testInfo.testUserName, password: testInfo.testPassword });
 
         // Load a static image as base64 for portrait upload
-        let imgPath = path.resolve('..', 'AccountManagerUx7', 'media', 'femaleSilhouette.png');
-        let imgPath2 = path.resolve('..', 'AccountManagerUx7', 'media', 'maleSilhouette.png');
+        // Ux752's own copies (the old ../AccountManagerUx7/media path went away when Ux7 moved to deprecated/).
+        let imgPath = path.resolve('public', 'media', 'femaleSilhouette.png');
+        let imgPath2 = path.resolve('public', 'media', 'maleSilhouette.png');
         let img1B64 = fs.existsSync(imgPath) ? fs.readFileSync(imgPath).toString('base64') : null;
         let img2B64 = fs.existsSync(imgPath2) ? fs.readFileSync(imgPath2).toString('base64') : null;
 
@@ -165,10 +160,14 @@ test.describe('Portraits, Gallery, Image Viewer', () => {
 
             let chatReq = await am7chat.getChatRequest('PortraitTest-' + ts, chatCfg, promptCfg);
             log.push('ChatRequest: ' + (chatReq ? chatReq.objectId : 'FAILED'));
+            // ConversationManager lists chatRequests through the client + server caches; drop them so the new
+            // session is listed (same as verifyFixes / bugfix3-live seedSession).
+            await Promise.resolve(am7client.clearCache('olio.llm.chatRequest', false));
 
             return {
                 char1Id: char1.objectId, char2Id: char2.objectId,
                 chatReqId: chatReq ? chatReq.objectId : null,
+                chatReqName: 'PortraitTest-' + ts,
                 log
             };
         }, { img1B64, img2B64 });
@@ -182,7 +181,16 @@ test.describe('Portraits, Gallery, Image Viewer', () => {
         }
 
         // Step 2: Navigate to chat, select the session, check portrait toggle
-        // Reload chat page to pick up new session
+        // Report the chat library as initialized: for a user without one the setup wizard opens, and cancelling it
+        // skips initChatView, which leaves the session list stale and session selection unwired (same stub as
+        // chatToolbarOverflow / hideThoughtsToggle). Everything else below is the live backend.
+        await page.route('**/AccountManagerService7/rest/chat/library/status', (route) =>
+            route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ initialized: true }) }));
+        // Reload chat page to pick up new session. ConversationManager keeps its session list in module state
+        // loaded when the chat first opened (above, before the session existed), so a full reload is needed
+        // (same as chatImageNotes selectSession).
+        await page.reload();
+        await page.locator('button[title="Home"]').waitFor({ state: 'visible', timeout: 30000 });
         await page.locator('button[title="Home"]').click();
         await page.waitForTimeout(1000);
         await openChat(page);
@@ -202,49 +210,49 @@ test.describe('Portraits, Gallery, Image Viewer', () => {
             if (await cancelBtn.isVisible({ timeout: 1000 }).catch(() => false)) await cancelBtn.click();
         }
 
-        // Open sessions sidebar and find PortraitTest session
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        if (await sessionsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await sessionsBtn.click();
-            await page.waitForTimeout(1000);
-        }
-
-        let sessionItem = page.locator('text=/PortraitTest/');
+        // Sessions sidebar (open by default): find the PortraitTest session
+        let sidebar = await ensureChatSessionsSidebar(page);
+        await sidebar.locator('input[placeholder="Filter sessions..."]').fill(setup.chatReqName);
+        let sessionItem = chatSessionRows(page).filter({ hasText: setup.chatReqName }).locator('span.text-sm.truncate').first();
         let found = await sessionItem.isVisible({ timeout: 5000 }).catch(() => false);
         if (found) {
             await sessionItem.click();
             await page.waitForTimeout(3000);
             console.log('Selected PortraitTest session');
         } else {
-            console.log('PortraitTest session not found in sidebar');
+            console.log('PortraitTest session not found in sidebar: ' + ((await sidebar.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').substring(0, 300));
+            await screenshot(page, 'verify-portraits-session-not-found');
             // Try clicking first available
-            let firstSession = page.locator('.overflow-y-auto .truncate').first();
+            let firstSession = chatSessionRows(page).locator('span.text-sm.truncate').first();
             if (await firstSession.isVisible({ timeout: 3000 }).catch(() => false)) {
                 await firstSession.click();
                 await page.waitForTimeout(3000);
             }
         }
 
-        // Check portrait toggle (toolbar overflow item)
-        await openChatOverflow(page);
-        let showPortrait = page.locator('.context-menu button[title="Show portraits"]');
-        let hidePortrait = page.locator('.context-menu button[title="Hide portraits"]');
-        let showVisible = await showPortrait.isVisible({ timeout: 5000 }).catch(() => false);
-        let hideVisible = await hidePortrait.isVisible({ timeout: 1000 }).catch(() => false);
+        // Portraits: the old menu toggle is gone; the Characters tab of the conversation panel shows them
+        let menu = await openChatMenu(page);
+        await expect(menu.locator('button[title="Show portraits"], button[title="Hide portraits"]')).toHaveCount(0);
+        await page.keyboard.press('Escape');
 
-        if (showVisible) {
-            console.log('VERIFIED: Portrait toggle exists, default is OFF');
+        let panelToggle = page.locator('[data-testid="chat-panel-toggle"]');
+        let hasSession = await panelToggle.isVisible({ timeout: 5000 }).catch(() => false);
+        let charCards = 0;
+        let panel = null;
+        if (hasSession) {
+            // OFF by default: the panel is closed and no portrait is rendered
+            await expect(chatSidePanel(page), 'conversation panel is closed by default').toHaveCount(0);
+            await expect(page.locator(PORTRAIT_IMG)).toHaveCount(0);
+            panel = await openChatPanelTab(page, 'characters');
+            charCards = await panel.locator('[data-testid^="chat-char-links-"]').count();
+        }
 
-            // Toggle ON
-            await showPortrait.click();
-            await page.waitForTimeout(500);
-            await openChatOverflow(page);
-            await expect(page.locator('.context-menu button[title="Hide portraits"]')).toBeVisible({ timeout: 3000 });
-            await closeChatOverflow(page);
-            console.log('VERIFIED: Toggle switches to ON');
+        if (hasSession && charCards > 0) {
+            console.log('VERIFIED: portraits OFF by default (panel closed)');
+            console.log('VERIFIED: Characters tab shows ' + charCards + ' character card(s)');
 
-            // Check for portrait images
-            let portraits = page.locator('img[style*="120px"]');
+            // Check for portrait images (256x256 thumbnails)
+            let portraits = panel.locator(PORTRAIT_IMG);
             let pCount = await portraits.count();
             console.log('Portrait images visible: ' + pCount);
             if (pCount > 0) {
@@ -275,20 +283,16 @@ test.describe('Portraits, Gallery, Image Viewer', () => {
                 }
             }
 
-            // Toggle OFF
-            await openChatOverflow(page);
-            await page.locator('.context-menu button[title="Hide portraits"]').click();
-            await openChatOverflow(page);
-            await expect(page.locator('.context-menu button[title="Show portraits"]')).toBeVisible({ timeout: 3000 });
-            await closeChatOverflow(page);
-            console.log('VERIFIED: Toggle back to OFF');
-
             await screenshot(page, 'verify-portraits');
-        } else if (hideVisible) {
-            console.log('FAIL: Portrait default is ON (should be OFF)');
-            expect(showVisible).toBe(true);
+
+            // OFF again: close the panel
+            await chatSidePanel(page).locator('button[title="Close panel"]').click();
+            await expect(chatSidePanel(page)).toHaveCount(0);
+            await expect(page.locator(PORTRAIT_IMG)).toHaveCount(0);
+            console.log('VERIFIED: closing the panel hides the portraits');
         } else {
-            console.log('Portrait toggle not visible — characters may not have loaded into chatCfg');
+            console.log(hasSession ? 'Characters tab shows no characters — characters may not have loaded into chatCfg'
+                : 'No active session (no Conversation panel toggle)');
             console.log('I DID NOT VERIFY portrait toggle');
         }
 

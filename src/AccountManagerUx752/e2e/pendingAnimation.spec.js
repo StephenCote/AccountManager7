@@ -5,7 +5,7 @@
  * Uses test user. Creates a chatConfig with startMode=system.
  */
 import { test as base, expect } from '@playwright/test';
-import { openChat } from './helpers/nav.js';
+import { openChat, ensureChatSessionsSidebar, chatSessionRows, chatMessageArea } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
 import { ensureSharedTestUser } from './helpers/api.js';
@@ -126,18 +126,15 @@ test.describe('Pending animation', () => {
             await page.locator('button:has-text("Cancel")').click();
         }
 
-        // Open sessions sidebar and find PendingTest
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        if (await sessionsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await sessionsBtn.click();
-            await page.waitForTimeout(2000);
-        }
+        // Sessions sidebar (open by default): find PendingTest
+        let sidebar = await ensureChatSessionsSidebar(page);
+        await page.waitForTimeout(2000);
 
-        let sessionItem = page.locator('text=/PendingTest/');
+        let sessionItem = sidebar.locator('text=/PendingTest/');
         let found = await sessionItem.isVisible({ timeout: 5000 }).catch(() => false);
         if (!found) {
             // Try scrolling or looking for truncated name
-            let allItems = page.locator('.overflow-y-auto .truncate');
+            let allItems = chatSessionRows(page).locator('.truncate');
             let count = await allItems.count();
             console.log('Sidebar items: ' + count);
             for (let i = 0; i < count; i++) {
@@ -176,7 +173,7 @@ test.describe('Pending animation', () => {
             console.log('Thinking... did NOT appear — checking if response arrived too fast');
             // Check if messages appeared (response came before we could check)
             await page.waitForTimeout(5000);
-            let messages = page.locator('.overflow-y-auto .mb-3');
+            let messages = chatMessageArea(page).locator('div.flex.mb-3');
             let msgCount = await messages.count();
             console.log('Messages after waiting: ' + msgCount);
             if (msgCount > 0) {

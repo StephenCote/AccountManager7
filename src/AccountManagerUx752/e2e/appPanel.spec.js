@@ -162,6 +162,39 @@ test.describe('App Panel — flyout entry, tool cards, LLM Debug, breadcrumb swi
         );
     });
 
+    test('tiles fill the section width (more than 2 per row) and Diagnostics is not clipped at the bottom', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 800 });
+        await loginAsSharedUser(page);
+        await gotoAppPanel(page);
+        await expect(page.locator('[data-tool]').first()).toBeVisible({ timeout: 10000 });
+
+        // Per section: distinct tile row tops / lefts. A section with >= 3 tiles must use more than 2 columns.
+        let layout = await page.evaluate(() => [...document.querySelectorAll('[data-app-panel] [data-group]')].map((g) => {
+            let kids = [...g.children].map((c) => c.getBoundingClientRect());
+            return { group: g.getAttribute('data-group'), tiles: kids.length, cols: new Set(kids.map((r) => Math.round(r.left))).size,
+                width: Math.round(g.getBoundingClientRect().width) };
+        }));
+        console.log('[app-panel] ' + JSON.stringify(layout));
+        let multi = layout.filter((s) => s.tiles >= 3);
+        expect(multi.length, 'at least one section has 3+ tiles to lay out').toBeGreaterThan(0);
+        for (let s of multi) expect(s.cols, s.group + ': tiles should fill the row, not stop at 2 columns').toBe(Math.min(s.tiles, Math.floor((s.width + 12) / (256 + 12))));
+        for (let s of layout) expect(s.cols, s.group).toBeGreaterThan(0);
+
+        // Scroll the page's scroll container to the bottom: the Diagnostics card must end inside the visible area,
+        // with breathing room below it.
+        let gap = await page.evaluate(() => {
+            let root = document.querySelector('[data-app-panel]');
+            let sc = root.parentElement;
+            while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+            if (sc) sc.scrollTop = sc.scrollHeight; else window.scrollTo(0, document.body.scrollHeight);
+            let card = document.querySelector('[data-server-activity]').closest('div[class*="rounded"]') || document.querySelector('[data-server-activity]').parentElement;
+            let visibleBottom = sc ? sc.getBoundingClientRect().bottom : window.innerHeight;
+            return Math.round(visibleBottom - card.getBoundingClientRect().bottom);
+        });
+        console.log('[app-panel] space below Diagnostics card when scrolled to the bottom: ' + gap + 'px');
+        expect(gap, 'Diagnostics card must be fully visible with room below it').toBeGreaterThanOrEqual(32);
+    });
+
     test('Breadcrumb Bar switch hides and re-shows nav.breadcrumb-bar', async ({ page }) => {
         await loginAsSharedUser(page);
         await gotoAppPanel(page);
@@ -175,9 +208,21 @@ test.describe('App Panel — flyout entry, tool cards, LLM Debug, breadcrumb swi
         await expect(bar).toHaveCount(0, { timeout: 5000 });
         await expect(toggle).not.toHaveClass(/active/);
 
+        // The choice persists across a refresh (localStorage "am7.breadcrumb"); it used to reset to visible.
+        await page.reload();
+        await expect(toggle, 'App Panel re-rendered after reload').toBeVisible({ timeout: 15000 });
+        await expect(toggle, 'hidden state survives a refresh').not.toHaveClass(/active/);
+        await expect(bar).toHaveCount(0);
+        expect(await page.evaluate(() => localStorage.getItem('am7.breadcrumb'))).toBe('off');
+
         await toggle.click();
         await expect(bar).toBeVisible({ timeout: 5000 });
         await expect(toggle).toHaveClass(/active/);
+
+        await page.reload();
+        await expect(toggle).toBeVisible({ timeout: 15000 });
+        await expect(toggle, 'shown state survives a refresh').toHaveClass(/active/);
+        await expect(bar).toBeVisible({ timeout: 10000 });
     });
 
     test('chat toolbar: Fullscreen lives in the overflow, no server-wide LLM Debug panel on the chat page', async ({ page }) => {

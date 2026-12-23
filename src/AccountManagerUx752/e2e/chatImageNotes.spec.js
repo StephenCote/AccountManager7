@@ -16,7 +16,7 @@
  *   PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443 npx playwright test e2e/chatImageNotes.spec.js --workers=1 --project=chromium-vite
  */
 import { test, expect } from './helpers/fixtures.js';
-import { openChat } from './helpers/nav.js';
+import { openChat, ensureChatSessionsSidebar } from './helpers/nav.js';
 import { login } from './helpers/auth.js';
 import { ensureSharedTestUser, ensurePath, createObject, apiLogin, apiLogout } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
@@ -76,7 +76,7 @@ test.beforeAll(async ({ request }) => {
 async function openChatView(page) {
     await openChat(page);
     await page.waitForURL(/.*#!\/chat/, { timeout: 15000 });
-    await expect(page.locator('button[title="Sessions"]')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('button[title="More chat actions"]')).toBeVisible({ timeout: 20000 });
     let wizardTitle = page.locator('text=Chat Library Setup');
     if (await wizardTitle.isVisible()) {
         await page.locator('button:has-text("Cancel")').click();
@@ -84,16 +84,16 @@ async function openChatView(page) {
     }
 }
 
-/// Sessions panel -> filter -> row click, waiting for the history fetch and the header (bugfix3-live pattern).
+/// Sessions sidebar -> filter -> row click, waiting for the history fetch and the header (bugfix3-live pattern).
 async function selectSession(page, name) {
     /// The session list loads once when the chat view opens (beforeEach), i.e. before the test seeds its
     /// session, so reload and reopen the chat to list the new row. (Calling ConversationManager.refresh()
     /// through a dynamic import refreshed a list the rendered panel did not use.)
     await page.reload();
     await openChatView(page);
-    await page.locator('button[title="Sessions"]').click();
-    await page.locator('input[placeholder="Filter sessions..."]').fill(name);
-    let row = page.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: name });
+    let sidebar = await ensureChatSessionsSidebar(page);
+    await sidebar.locator('input[placeholder="Filter sessions..."]').fill(name);
+    let row = sidebar.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: name });
     await expect(row, 'the seeded session must be listed').toHaveCount(1, { timeout: 15000 });
     /// The select callback is wired inside the async initChatView (chat.js ConversationManager.onSelect);
     /// a click that lands before it only highlights the row. Retry until the history request fires.

@@ -13,7 +13,7 @@
  * Runs under the chromium-vite project (dynamic `/src/...` imports need the Vite dev server).
  */
 import { test, expect } from './helpers/fixtures.js';
-import { openChat } from './helpers/nav.js';
+import { openChat, ensureChatSessionsSidebar, openChatMenu } from './helpers/nav.js';
 import { login } from './helpers/auth.js';
 import { ensureSharedTestUser } from './helpers/api.js';
 
@@ -76,15 +76,14 @@ test.describe('Chat delete message', () => {
         await openChat(page);
         await page.waitForURL(/.*#!\/chat/, { timeout: 10000 });
 
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        await expect(sessionsBtn).toBeVisible({ timeout: 15000 });
-        await sessionsBtn.click();
+        // Sessions sidebar (open by default)
+        let sidebar = await ensureChatSessionsSidebar(page);
 
         // Session rows (chat/ConversationManager.js:118-155): `div.cursor-pointer` holding the delete_outline
         // span and a `span.text-sm` with the name. A bare `div` + hasText resolves to the outermost page
         // wrapper and clicking it selects nothing (the chat then stays on the auto-selected first session).
-        await page.locator('input[placeholder="Filter sessions..."]').fill(setup.name);
-        let sessionItem = page.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: setup.name });
+        await sidebar.locator('input[placeholder="Filter sessions..."]').fill(setup.name);
+        let sessionItem = sidebar.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: setup.name });
         await expect(sessionItem, 'the seeded session must be listed').toHaveCount(1, { timeout: 15000 });
         await sessionItem.click();
         await expect(page.locator('h2', { hasText: setup.name }), 'chat header must show the selected session').toBeVisible({ timeout: 15000 });
@@ -110,9 +109,9 @@ test.describe('Chat delete message', () => {
             }
         });
 
-        // Enter edit mode (chat.js:903-907)
-        let editBtn = page.locator('button[title="Edit messages"]');
-        await expect(editBtn, 'Edit messages button must render for a selected session').toBeVisible({ timeout: 5000 });
+        // Enter edit mode (session menu > Edit messages; chat.js chatOverflowItems)
+        let editBtn = (await openChatMenu(page)).locator('button[title="Edit messages"]');
+        await expect(editBtn, 'Edit messages item must render for a selected session with messages').toBeVisible({ timeout: 5000 });
         await editBtn.click();
 
         // Per-message delete buttons (chat.js:580-587) — NOT the toolbar "Clear history" (delete_sweep).
@@ -123,7 +122,7 @@ test.describe('Chat delete message', () => {
         await expect(rows.first()).toHaveClass(/line-through/);
         await expect(rows.first().locator('button:text-is("restore")')).toBeVisible();
 
-        let saveBtn = page.locator('button[title="Save edits"]');
+        let saveBtn = page.locator('[data-testid="chat-edit-bar"] button[title="Save edits"]');
         await expect(saveBtn, 'Save edits button must render in edit mode').toBeVisible({ timeout: 3000 });
         await saveBtn.click();
 
@@ -149,7 +148,9 @@ test.describe('Chat delete message', () => {
         await expect(page.locator(MSG_ROWS, { hasText: 'Msg to delete' })).toHaveCount(0);
         // Edit mode has been exited: no textareas, no per-row delete buttons.
         await expect(page.locator(ROW_DELETE)).toHaveCount(0);
-        await expect(page.locator('button[title="Edit messages"]')).toBeVisible();
+        await expect(page.locator('[data-testid="chat-edit-bar"]')).toHaveCount(0);
+        await expect((await openChatMenu(page)).locator('button[title="Edit messages"]')).toBeVisible();
+        await page.keyboard.press('Escape');
 
         let msgCount = await rows.count();
         console.log('[chatDelete] messages visible in UI after save:', msgCount);

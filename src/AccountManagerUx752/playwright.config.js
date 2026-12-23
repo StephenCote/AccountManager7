@@ -34,7 +34,7 @@ const WORKERS = process.env.PLAYWRIGHT_WORKERS ? Number(process.env.PLAYWRIGHT_W
 // PLAYWRIGHT_VITE_URL overrides that default. With PLAYWRIGHT_BASE_URL unset both projects use 8899.
 // Membership is by grep: `rg -l "import\(['\"]/src/" e2e/*.spec.js`.
 const VITE_SOURCE_SPECS = [
-  'apparelSequence', 'audioMemoryGossipMcp', 'bugfix3-live', 'cardGame', 'cardGameBuilderFlow',
+  'apparelSequence', 'audioMemoryGossipMcp', 'bugfix3-live', 'cardGame', 'cardGameBuilderFlow', 'cardGameDedicatedConfig',
   'charGallery', 'chatCreateDelete', 'chatImageNotes', 'chatDeleteE2E', 'chatDeleteMsg', 'chatDeleteMsgDebug',
   'chatDeleteMsgUI', 'chatDuel', 'chatEditSave', 'magic8Connection', 'pendingAnimation',
   'pictureBookLive', 'portraitsAndGallery', 'sdConfigFlow', 'sdConfigLandscapePersist',

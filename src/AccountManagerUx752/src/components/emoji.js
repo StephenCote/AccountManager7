@@ -111,6 +111,32 @@ function markdownEmojis(text) {
     return text;
 }
 
+function escapeAttr(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/// Wrap each known emoji in `<span class="am7-emoji" title="description">` for a hover tooltip — the Ux7
+/// chat ran markdownEmojis before marked.parse; this is the same lookup emitted as inline HTML, because
+/// markdownEmojis' `[😀](## "…")` link navigates the hash router when clicked. Code spans and fenced
+/// blocks are left alone (HTML there would render as literal text). Returns the text unchanged until
+/// loadEmojiDict() has finished.
+function tooltipEmojis(text) {
+    if (!emojiDict || !text || typeof text !== 'string') return text;
+    let parts = text.split(/(```[\s\S]*?```|`[^`\n]*`)/g);
+    for (let p = 0; p < parts.length; p += 2) {
+        let seg = parts[p];
+        let ea = Array.from(new Set(extractEmojis(seg)));
+        for (let e of ea) {
+            let desc = findEmojiDesc(e);
+            let txt = desc?.alt || desc?.description || findEmojiName(e);
+            if (!txt) continue;
+            seg = seg.replaceAll(e, '<span class="am7-emoji" title="' + escapeAttr(txt) + '">' + e + '</span>');
+        }
+        parts[p] = seg;
+    }
+    return parts.join("");
+}
+
 async function exportEmojis(delim) {
     await loadEmojiDict();
     const headers = ['Category', 'Subcategory', 'Emoji', 'Name', 'Keywords', 'Unicode'];
@@ -219,13 +245,14 @@ function renderEmojiButton(opts) {
 
 // The picker panel WITHOUT its own trigger button, for hosts that open it from elsewhere (the chat
 // overflow menu, 2026-12-23 — the picker moved there from the top menu). Renders nothing while closed;
-// the host wraps it in a `relative` element where it should drop down. opts.below as above.
+// the host wraps it in a `relative` element where it should drop down. opts.below as above;
+// opts.alignLeft anchors the panel's left edge to the host (the chat composer's tool row) instead of its right.
 function renderEmojiPanel(opts) {
     opts = opts || {};
     if (!emojiOpen) return null;
     let place = opts.below ? "top-full mt-1" : "bottom-full mb-1";
     return m("div", {
-        class: "absolute " + place + " right-0 w-72 max-h-80 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 p-2",
+        class: "absolute " + place + (opts.alignLeft ? " left-0" : " right-0") + " w-72 max-h-80 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 p-2",
         "data-testid": "emoji-panel",
         onclick: e => e.stopPropagation()
     }, [
@@ -259,6 +286,7 @@ const emoji = {
     open: openEmojiPanel,
     isOpen: () => emojiOpen,
     markdownEmojis,
+    tooltipEmojis,
     findEmojis,
     findEmojiDesc,
     emojis: () => emojiDict,

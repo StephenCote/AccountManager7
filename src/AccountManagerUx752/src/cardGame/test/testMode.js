@@ -1375,7 +1375,8 @@ async function runTestBody() {
                             "CardGame Test Chat",
                             "CardGame Test Prompt",
                             "You are a helpful test assistant for a card game. Respond briefly.",
-                            0.3
+                            0.3,
+                            "cardGame.director.chat"  // exercise a config the game really uses
                         );
                         testLog("llm", "LLM init: " + (initOk ? "success" : "failed -- " + (testLlm.lastError || "unknown")), initOk ? "pass" : "warn");
 

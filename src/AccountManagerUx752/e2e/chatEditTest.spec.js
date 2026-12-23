@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { setupWorkflowTestData, cleanupTestUser } from './helpers/api.js';
 import { login, screenshot } from './helpers/auth.js';
+import { openChatMenu } from './helpers/nav.js';
 
 test('chat edit: modify message via toggle, verify save', async ({ page, request }) => {
     test.setTimeout(120000);
@@ -26,15 +27,16 @@ test('chat edit: modify message via toggle, verify save', async ({ page, request
     await page.waitForTimeout(3000);
 
     // Send a message
-    let chatInput = page.locator('input[name="chatmessage"]');
+    let chatInput = page.locator('textarea[name="chatmessage"]');
     await expect(chatInput).toBeEnabled({ timeout: 10000 });
     await chatInput.fill('Hello test message for edit');
-    await page.locator('button:has-text("Send")').click();
+    await page.locator('button[type="submit"][title="Send"]').click();
     await page.waitForTimeout(10000);
     await screenshot(page, 'chat-edit-01-sent');
 
-    // Enter edit mode
-    let editBtn = page.locator('button:has(span:text("edit_note"))');
+    // Enter edit mode (session menu > Edit messages)
+    let menu = await openChatMenu(page);
+    let editBtn = menu.locator('button[title="Edit messages"]');
     if (!(await editBtn.isVisible({ timeout: 5000 }).catch(() => false))) { test.skip('No edit button'); return; }
     await editBtn.click();
     await page.waitForTimeout(1000);
@@ -60,8 +62,9 @@ test('chat edit: modify message via toggle, verify save', async ({ page, request
         }
     });
 
-    // Toggle OFF = save
-    await editBtn.click();
+    // Toggle OFF = save (the session menu's edit item reads "Save edits" while editing)
+    menu = await openChatMenu(page);
+    await menu.locator('button[title="Save edits"]').click();
     await page.waitForTimeout(5000);
     await screenshot(page, 'chat-edit-03-saved');
 

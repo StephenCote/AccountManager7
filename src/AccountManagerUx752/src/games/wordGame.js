@@ -7,6 +7,10 @@
  */
 import m from 'mithril';
 import { am7model } from '../core/model.js';
+// LLM plumbing is imported directly: `page.components.chat` / `page.components.llmConnector` are never
+// registered in Ux752, so reading them made every game run "without AI" (same fix as cardGame/ai/llmBase.js).
+import { am7chat as chatApi } from '../chat/chatUtil.js';
+import { LLMConnector } from '../chat/LLMConnector.js';
 
 function getPage() { return am7model._page; }
 function getClient() { return am7model._client; }
@@ -188,7 +192,7 @@ async function handleEndOfRound() {
 
     for (const combo of combosToEvaluate) {
         try {
-            let am7chat = page.components.chat;
+            let am7chat = chatApi;
             const response = am7chat ? await am7chat.chat(gameChat, combo.phrase) : null;
             const lastMessage = response?.messages?.[response.messages.length - 1]?.content;
             if (lastMessage && lastMessage.toLowerCase().trim() !== 'incoherent') {
@@ -246,7 +250,7 @@ async function triggerEndGame(finalPhrases) {
     const finalPrompt = `Create a poem and brief analysis from the following coherent phrases:\n\n${finalPhrases.join("\n")}.`;
     let finalMessage = "### Final Summary\n\nThe AI summary could not be generated at this time.";
     try {
-        let am7chat = page.components.chat;
+        let am7chat = chatApi;
         const response = am7chat ? await am7chat.chat(endGameChat, finalPrompt) : null;
         const content = response?.messages?.[response.messages.length - 1]?.content;
         if (content) finalMessage = content;
@@ -259,21 +263,15 @@ async function triggerEndGame(finalPhrases) {
     m.redraw();
 }
 
-let chatName = "A1 Mini";
+/// Dedicated config: "wordBattle.chat" (user's ~/Chat, else library) as-is; if absent, cloned from Open Chat.
+const chatConfigName = "wordBattle.chat";
 async function prepareChatConfig() {
-    let page = getPage();
-    if (page.components.llmConnector) {
-        let libCfg = await page.components.llmConnector.resolveConfig("generalChat");
-        if (libCfg) return libCfg;
-    }
-    let am7chat = page.components.chat;
-    // Endpoint comes from the library system.connection (makeChat resolves it); no serverUrl here.
-    return am7chat ? am7chat.makeChat(chatName, "herm-local", null, "ollama") : null;
+    return LLMConnector.ensureDedicatedConfig(chatConfigName);
 }
 
 let endPromptName = "WordBattleEndRound.prompt";
 async function prepareEndPrompt() {
-    let am7chat = getPage().components.chat;
+    let am7chat = chatApi;
     if (!am7chat) return null;
     return am7chat.makePrompt(endPromptName, [
         "You are the controller for a word battle game. You receive phrases you have identified as coherent.",
@@ -286,7 +284,7 @@ async function prepareEndPrompt() {
 
 let promptName = "WordBattlePhraseCoherence.prompt";
 async function preparePrompt() {
-    let am7chat = getPage().components.chat;
+    let am7chat = chatApi;
     if (!am7chat) return null;
     return am7chat.makePrompt(promptName, [
         "You are the controller for a word battle game. Random words will be assembled into phrases. Possible coherent phrases will be sent to you to be evaluated.",
@@ -311,15 +309,15 @@ let endGameChat = null;
 
 async function startGame() {
     let page = getPage();
-    let am7chat = page.components.chat;
+    let am7chat = chatApi;
 
     promptCfg = await preparePrompt();
     endPromptCfg = await prepareEndPrompt();
     chatCfg = await prepareChatConfig();
 
     if (am7chat && promptCfg && chatCfg) {
-        gameChat = await am7chat.getChatRequest(chatRequestName, chatCfg, promptCfg);
-        endGameChat = endPromptCfg ? await am7chat.getChatRequest(endChatRequestName, chatCfg, endPromptCfg) : null;
+        gameChat = await LLMConnector.ensureSession(chatRequestName, chatCfg, promptCfg);
+        endGameChat = endPromptCfg ? await LLMConnector.ensureSession(endChatRequestName, chatCfg, endPromptCfg) : null;
         if (!gameChat) {
             page.toast("warn", "AI phrase analysis unavailable — playing without AI");
         }
@@ -864,7 +862,7 @@ const wordGame = {
     oninit: function() { setup(); },
     onremove: function() {
         let page = getPage();
-        let am7chat = page.components.chat;
+        let am7chat = chatApi;
         if (data) data.isPaused = true;
         if (am7chat) {
             if (gameChat) am7chat.deleteChat(gameChat, true);

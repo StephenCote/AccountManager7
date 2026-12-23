@@ -2,8 +2,9 @@ import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { applicationPath } from '../core/config.js';
 import { page } from '../core/pageClient.js';
-import { getMenuItems, isMenuItemVisible } from '../features.js';
+import { getMenuItems, isMenuItemVisible, isEnabled } from '../features.js';
 import { notificationButton } from './notifications.js';
+import { quickChat } from '../chat/quickChat.js';
 
 // The emoji picker that sat here (beside the profile menu, as in Ux7) moved into the chat's "More chat
 // actions" overflow on 2026-12-23 (features/chat.js chatOverflowItems) — it copies an emoji to the
@@ -54,6 +55,50 @@ function initTheme() {
     }
 }
 
+const QUICK_CHAT_PLACEHOLDER = "Start a chat…";
+
+/// The quick chat box: type and press Enter to start an Open Chat session in /chat with this text as the
+/// first message, attaching the object being viewed or the checked list rows when they are a supported type
+/// (chat/quickChat.js). Uncontrolled, and its attachment hint is written to the DOM on focus, so it never
+/// needs a nav redraw (router.js NavGuard). Hidden in the chat view itself and when the chat feature is off.
+function quickChatBox() {
+    if (!isEnabled('chat') || /^\/chat(\/|$)/.test(m.route.get() || '')) return null;
+    function hint(el) {
+        let what = quickChat.describeAttachments(quickChat.currentAttachments());
+        el.placeholder = what ? "Chat about " + what + "…" : QUICK_CHAT_PLACEHOLDER;
+        el.title = what ? "Press Enter to start a new chat with " + what + " attached" : "Press Enter to start a new chat";
+    }
+    return m("form", {
+        class: "hidden md:flex items-center gap-1.5 h-9 px-3 mr-1 rounded-full border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500",
+        role: "search",
+        "data-testid": "quick-chat",
+        onsubmit: function (e) {
+            e.preventDefault();
+            let input = e.target.querySelector("input");
+            if (!input || !input.value.trim()) return;
+            let text = input.value;
+            let attachments = quickChat.currentAttachments();
+            input.value = "";
+            input.blur();
+            quickChat.start(text, attachments);
+        }
+    }, [
+        m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px", 'aria-hidden': 'true' }, "chat"),
+        m("input", {
+            type: "text",
+            name: "quickchat",
+            class: "w-44 lg:w-64 bg-transparent border-0 outline-none focus:ring-0 text-sm text-gray-800 dark:text-gray-100 placeholder-gray-400 p-0",
+            placeholder: QUICK_CHAT_PLACEHOLDER,
+            'aria-label': "Start a chat",
+            autocomplete: "off",
+            onfocus: function (e) { hint(e.target); },
+            onkeydown: function (e) {
+                if (e.key === "Escape") { e.target.value = ""; e.target.blur(); }
+            }
+        })
+    ]);
+}
+
 function profileImage(userName) {
     let profilePath = null;
     if (page.user) {
@@ -97,6 +142,7 @@ const topMenu = {
                 }, m("span", { class: "material-symbols-outlined", 'aria-hidden': 'true' }, mi.icon));
             });
         return m("div", { class: "flex items-center gap-2", role: "toolbar", 'aria-label': "Main toolbar" }, [
+            quickChatBox(),
             m("button", {
                 class: "menu-button",
                 onclick: function () { m.route.set("/main"); },

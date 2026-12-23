@@ -93,7 +93,8 @@ class CardGameNarrator extends CardGameLLM {
             chatName,
             "CardGame Narrator Prompt",
             systemPrompt,
-            0.7  // Higher temperature for creative narration
+            0.7,  // Higher temperature for creative narration (applied when the config is first created)
+            "cardGame.narrator.chat"
         );
         if (ok) console.log("[CardGameNarrator] Initialized with profile:", this.profile);
         return ok;

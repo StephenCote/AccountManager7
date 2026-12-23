@@ -350,7 +350,8 @@ const ConversationManager = {
             if (!sessions) loadSessions();
         },
         view: function(vnode) {
-            let onNew = vnode.attrs.onNew || onNewSessionCallback;
+            /// hideNew: the host renders its own "New chat" button (features/chat.js sessions sidebar).
+            let onNew = vnode.attrs.hideNew ? null : (vnode.attrs.onNew || onNewSessionCallback);
             return m("div", { class: "flex flex-col flex-1 overflow-hidden" }, [
                 searchBarView(),
                 onNew ? m("div", { class: "px-2 py-1 border-b border-gray-200 dark:border-gray-600" }, [

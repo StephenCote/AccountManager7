@@ -51,8 +51,12 @@ import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.LooseRecord;
 import org.cote.accountmanager.record.RecordDeserializerConfig;
 import org.cote.accountmanager.record.RecordFactory;
+import org.cote.accountmanager.model.field.FieldEnumType;
+import org.cote.accountmanager.model.field.FieldType;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.schema.FieldSchema;
 import org.cote.accountmanager.schema.ModelNames;
+import org.cote.accountmanager.schema.ModelSchema;
 import org.cote.accountmanager.schema.type.ComparatorEnumType;
 import org.cote.accountmanager.schema.type.ConnectionDialectEnumType;
 import org.cote.accountmanager.schema.type.ConnectionUpstreamEnumType;
@@ -176,8 +180,8 @@ public class ChatUtil {
 		String cd1 = null;
 		String cd2 = null;
 		if(!json) {
-			cd1 = NarrativeUtil.describe(octx, character1, true, true, false);
-			cd2 = NarrativeUtil.describe(octx, character2, true, true, false);
+			cd1 = NarrativeUtil.describeForPrompt(octx, character1, true, true, false);
+			cd2 = NarrativeUtil.describeForPrompt(octx, character2, true, true, false);
 			id1 = NarrativeUtil.describeInteraction(interaction);
 		}
 		else {
@@ -860,20 +864,32 @@ public class ChatUtil {
 		}
 		
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		logger.info("Vectorizing reference ...");
-		progress.setPhase("vectorize");
-		try {
-			List<BaseRecord> chunks = vu.createVectorStore(ref, chunkType, chunkCount);
-			if(chunks.size() == 0) {
-				logger.warn("Failed to create summary vector store");
-			}
-			else {
-				IOSystem.getActiveContext().getWriter().write(chunks.toArray(new BaseRecord[0]));
-			}
+		/// Reuse the reference's existing vector store unless recreate was asked for. createVectorStore REPLACES
+		/// an existing store (delete + re-embed), so calling it unconditionally here wiped the embeddings of every
+		/// document the first time it was summarized — including right after a chat attach had confirmed they
+		/// existed — and any chat retrieving citations from that document during the rebuild found nothing
+		/// (2026-12-23, quick chat "What's this story about?" refused while the store was being replaced).
+		/// composeSummary reads its chunks from the store, so an existing store is all it needs.
+		int existingChunks = vu.countVectorStore(ref);
+		if(existingChunks > 0 && !recreate) {
+			logger.info("Reusing existing vector store for " + name + " (" + existingChunks + " chunks)");
 		}
-		catch (FieldException | WriterException e) {
-			logger.error(e);
-			e.printStackTrace();
+		else {
+			logger.info("Vectorizing reference ...");
+			progress.setPhase("vectorize");
+			try {
+				List<BaseRecord> chunks = vu.createVectorStore(ref, chunkType, chunkCount);
+				if(chunks.size() == 0) {
+					logger.warn("Failed to create summary vector store");
+				}
+				else {
+					IOSystem.getActiveContext().getWriter().write(chunks.toArray(new BaseRecord[0]));
+				}
+			}
+			catch (FieldException | WriterException e) {
+				logger.error(e);
+				e.printStackTrace();
+			}
 		}
 		if (progress.isCancelled()) {
 			logger.info("Summarization cancelled after vectorize phase");
@@ -883,6 +899,13 @@ public class ChatUtil {
 		logger.info("Composing summary...");
 
 		List<String> summaries = composeSummary(user, chatConfig, promptTemplate, promptConfig, ref, remote, progress);
+		/// A cancelled run returns whatever chunk summaries finished so far (map) and skips reduce. Persisting
+		/// those would store a partial "summary" that getSummary() then treats as complete, so nothing is saved.
+		if (progress.isCancelled()) {
+			logger.info("Summarization cancelled during compose for '" + name + "' — nothing saved (" + summaries.size() + " partial chunk summaries discarded)");
+			progress.setPhase("cancelled");
+			return null;
+		}
 		if(summaries.size() == 0) {
 			logger.error("composeSummary returned empty — saving placeholder to prevent infinite retry");
 			/// Save a placeholder note so getSummary() returns non-null and autoSummarize does not re-trigger.
@@ -1526,6 +1549,15 @@ public class ChatUtil {
 					if(
 						frec.getSchema().equals(OlioModelNames.MODEL_CHAR_PERSON)
 					) {
+						/// An attached character is an object reference for introspection/analysis, not a persona:
+						/// its current description goes in whole on every turn. A similarity search over its
+						/// embedding (below) misses a short profile for most questions, and the profile changes
+						/// (outfit, stats) without the embedding being rebuilt.
+						String charCit = getCharacterCitation(frec);
+						if(charCit != null) {
+							logger.info("Adding character description for " + frec.get(FieldNames.FIELD_NAME));
+							dataCit.add(charCit);
+						}
 						vects.addAll(vu.find(null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 3, 0.6, false));
 					}
 					vects.addAll(vu.find(frec, frec.getSchema(), tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
@@ -1559,6 +1591,224 @@ public class ChatUtil {
 			}
 		}
 		return dataCit;
+	}
+
+	/// Context objects whose content is described live on each turn (getCharacterCitation) rather than
+	/// embedded and summarized when attached.
+	public static boolean isDescribedContext(String schema) {
+		return OlioModelNames.MODEL_CHAR_PERSON.equals(schema);
+	}
+
+	/// The character's current description (VectorProvider.describe via DocumentUtil) as an MCP context
+	/// resource, or null when the character has no narrative to describe.
+	public static String getCharacterCitation(BaseRecord character) {
+		if(character == null) {
+			return null;
+		}
+		String desc = DocumentUtil.getStringContent(character);
+		if(desc == null || desc.isBlank()) {
+			return null;
+		}
+		String uri = Am7Uri.toUri(character);
+		if(uri == null) {
+			uri = "am7://default/" + OlioModelNames.MODEL_CHAR_PERSON + "/" + character.get(FieldNames.FIELD_OBJECT_ID);
+		}
+		Map<String, Object> data = new HashMap<>();
+		data.put("name", character.get(FieldNames.FIELD_NAME));
+		data.put("description", desc);
+		McpContextBuilder builder = new McpContextBuilder();
+		builder.addResource(uri, "urn:am7:olio:character", data, true);
+		return builder.build();
+	}
+
+	/// Session-private chat configs live here, one per session that has had its characters changed.
+	public static final String SESSION_CONFIG_PATH = "~/Chat/Sessions";
+	private static final Pattern SESSION_CONFIG_TAG = Pattern.compile(" \\(session [0-9A-Fa-f\\-]{1,8}\\)$");
+	/// Not carried onto a fork: per-config runtime state (the chat event and its interactions belong to the
+	/// original config's history), vault metadata (the fork holds no ciphertext of its own), and the fields
+	/// the fork sets itself.
+	private static final Set<String> SESSION_FORK_SKIP = new HashSet<>(Arrays.asList(
+		"event", "interaction", "interactions",
+		"keyId", "vaultId", "vaulted", "vaultedFields", "unvaultedFields",
+		FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_GROUP_PATH
+	));
+
+	public static String getSessionConfigTag(BaseRecord chatReq) {
+		String oid = chatReq.get(FieldNames.FIELD_OBJECT_ID);
+		return " (session " + oid.substring(0, Math.min(8, oid.length())) + ")";
+	}
+
+	/// Return the chat config that belongs to this session alone, forking the session's current config
+	/// into SESSION_CONFIG_PATH (and repointing the session at the fork) the first time. Changing a
+	/// character on a shared config would change it for every session that uses that config.
+	///
+	/// This is an explicit, user-initiated write: the fork is created and the session updated as the
+	/// requesting user through AccessPoint, so a user who may not update the session gets null.
+	/// Foreign references (characters, connection, promptTemplate, policy) are shared with the original;
+	/// owned sub-records (chatOptions, narratives, episodes) are copied so editing the fork's options does
+	/// not edit the original's.
+	public static BaseRecord getOrForkSessionChatConfig(BaseRecord user, BaseRecord chatReq) {
+		BaseRecord cfgRef = chatReq.get("chatConfig");
+		if(cfgRef == null) {
+			return null;
+		}
+		BaseRecord cfg = OlioUtil.getFullRecord(cfgRef);
+		if(cfg == null) {
+			return null;
+		}
+		BaseRecord dir = IOSystem.getActiveContext().getPathUtil().makePath(user, ModelNames.MODEL_GROUP, SESSION_CONFIG_PATH, GroupEnumType.DATA.toString(), user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		if(dir == null) {
+			logger.error("Could not find or create " + SESSION_CONFIG_PATH);
+			return null;
+		}
+		long dirId = dir.get(FieldNames.FIELD_ID);
+		String tag = getSessionConfigTag(chatReq);
+		String cfgName = cfg.get(FieldNames.FIELD_NAME);
+		Long cfgGroupId = cfg.get(FieldNames.FIELD_GROUP_ID);
+		if(cfgGroupId != null && cfgGroupId == dirId && cfgName != null && cfgName.endsWith(tag)) {
+			return cfg;
+		}
+
+		String forkName = SESSION_CONFIG_TAG.matcher(cfgName != null ? cfgName : "Chat").replaceAll("") + tag;
+		/// A fork left by an earlier attempt whose session update failed is reused, not duplicated
+		Query fq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_GROUP_ID, dirId);
+		fq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		fq.field(FieldNames.FIELD_NAME, forkName);
+		fq.setCache(false);
+		BaseRecord fork = IOSystem.getActiveContext().getAccessPoint().find(user, fq);
+
+		if(fork == null) {
+			ModelSchema ms = RecordFactory.getSchema(cfg.getSchema());
+			List<String> fields = new ArrayList<>();
+			for(FieldSchema fs : ms.getFields()) {
+				if(fs.isIdentity() || fs.isVirtual() || fs.isEphemeral() || SESSION_FORK_SKIP.contains(fs.getName()) || !cfg.hasField(fs.getName())) {
+					continue;
+				}
+				fields.add(fs.getName());
+			}
+			BaseRecord copy = cfg.copyRecord(fields.toArray(new String[0]));
+			try {
+				for(FieldType f : copy.getFields()) {
+					FieldSchema fs = ms.getFieldSchema(f.getName());
+					if(fs == null || fs.isForeign() || f.getValue() == null) {
+						continue;
+					}
+					if(f.getValueType() == FieldEnumType.MODEL) {
+						f.setValue(((BaseRecord)f.getValue()).copyDeidentifiedRecord());
+					}
+					else if(f.getValueType() == FieldEnumType.LIST && ModelNames.MODEL_MODEL.equals(fs.getBaseType())) {
+						List<BaseRecord> src = f.getValue();
+						f.setValue(src.stream().map(BaseRecord::copyDeidentifiedRecord).collect(Collectors.toList()));
+					}
+				}
+				copy.set(FieldNames.FIELD_NAME, forkName);
+				copy.set(FieldNames.FIELD_GROUP_ID, dirId);
+				copy.set(FieldNames.FIELD_GROUP_PATH, dir.get(FieldNames.FIELD_PATH));
+				/// AccessPoint.create does not assign an owner; the fork belongs to the requesting user, not the original's owner
+				if(copy.hasField(FieldNames.FIELD_OWNER_ID)) copy.set(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
+				else copy.setValue(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
+				/// getFullRecord does not project organizationId, so the copy would otherwise be written with 0
+				copy.setValue(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+			}
+			catch(ValueException | FieldException | ModelNotFoundException e) {
+				logger.error("Could not prepare session chat config fork: " + e.getMessage(), e);
+				return null;
+			}
+			fork = IOSystem.getActiveContext().getAccessPoint().create(user, copy);
+			if(fork == null) {
+				logger.error("Failed to create session chat config " + forkName);
+				return null;
+			}
+			logger.info("Forked chat config '" + cfgName + "' to '" + forkName + "' for session " + chatReq.get(FieldNames.FIELD_OBJECT_ID));
+		}
+
+		try {
+			BaseRecord patch = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_REQUEST, new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "chatConfig"});
+			patch.set(FieldNames.FIELD_ID, chatReq.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, chatReq.get(FieldNames.FIELD_OBJECT_ID));
+			patch.set("chatConfig", fork);
+			if(IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
+				logger.error("Failed to point session " + chatReq.get(FieldNames.FIELD_OBJECT_ID) + " at " + forkName);
+				return null;
+			}
+			chatReq.set("chatConfig", fork);
+		}
+		catch(ValueException | FieldException | ModelNotFoundException e) {
+			logger.error("Could not repoint session at its chat config: " + e.getMessage(), e);
+			return null;
+		}
+		return OlioUtil.getFullRecord(fork);
+	}
+
+	/// The session's private chat config copy (see getOrForkSessionChatConfig), or null when the session uses a
+	/// config it does not own. Read BEFORE the session is deleted — afterwards there is nothing to resolve it from.
+	public static BaseRecord findSessionConfigCopy(BaseRecord user, String chatRequestObjectId) {
+		if(user == null || chatRequestObjectId == null) {
+			return null;
+		}
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatRequestObjectId);
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "chatConfig"});
+		q.setCache(false);
+		BaseRecord req = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		if(req == null || req.get("chatConfig") == null) {
+			return null;
+		}
+		BaseRecord cfgRef = req.get("chatConfig");
+		Query cq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, cfgRef.get(FieldNames.FIELD_ID));
+		cq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		cq.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_GROUP_PATH});
+		cq.setCache(false);
+		BaseRecord cfg = IOSystem.getActiveContext().getAccessPoint().find(user, cq);
+		if(cfg == null) {
+			return null;
+		}
+		String gpath = cfg.get(FieldNames.FIELD_GROUP_PATH);
+		String name = cfg.get(FieldNames.FIELD_NAME);
+		String tag = getSessionConfigTag(req);
+		if(gpath == null || !gpath.endsWith("/Chat/Sessions") || name == null || !name.endsWith(tag)) {
+			return null;
+		}
+		return cfg;
+	}
+
+	/// Delete a session's private config copy once its session is gone, as the requesting user (PBAC applies).
+	public static boolean deleteSessionConfigCopy(BaseRecord user, BaseRecord copy) {
+		if(copy == null) {
+			return false;
+		}
+		boolean ok = IOSystem.getActiveContext().getAccessPoint().delete(user, copy);
+		if(ok) {
+			logger.info("Deleted session chat config '" + copy.get(FieldNames.FIELD_NAME) + "'");
+		}
+		else {
+			logger.warn("Could not delete session chat config '" + copy.get(FieldNames.FIELD_NAME) + "'");
+		}
+		return ok;
+	}
+
+	/// Set or clear (character == null) systemCharacter / userCharacter on a chat config, patching only that
+	/// field as the requesting user. Returns false when the field is not a character field or the update fails.
+	public static boolean setConfigCharacter(BaseRecord user, BaseRecord chatConfig, String field, BaseRecord character) {
+		if(!"systemCharacter".equals(field) && !"userCharacter".equals(field)) {
+			return false;
+		}
+		try {
+			BaseRecord patch = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, field});
+			patch.set(FieldNames.FIELD_ID, chatConfig.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, chatConfig.get(FieldNames.FIELD_OBJECT_ID));
+			patch.set(field, character);
+			if(IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
+				logger.error("Failed to set " + field + " on chat config " + chatConfig.get(FieldNames.FIELD_NAME));
+				return false;
+			}
+			chatConfig.set(field, character);
+			return true;
+		}
+		catch(ValueException | FieldException | ModelNotFoundException e) {
+			logger.error("Could not set " + field + ": " + e.getMessage(), e);
+			return false;
+		}
 	}
 
 	public static Set<String> getChatTrack() {

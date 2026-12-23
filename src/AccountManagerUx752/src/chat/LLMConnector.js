@@ -341,6 +341,59 @@ const LLMConnector = {
         }
     },
 
+    /// Dedicated, user-editable config for a feature (e.g. "wordBattle.chat", "cardGame.director.chat").
+    /// If a config by that name exists — the user's own (~/Chat), else the shared library — it is returned
+    /// UNCHANGED: unlike ensureConfig, nothing is synced from a template or overridden, so model/connection/
+    /// option edits the user makes to it stick. Otherwise the "Open Chat" config is cloned into ~/Chat under
+    /// that name, with `overrides` (e.g. { chatOptions: { temperature: 0.4 } }) applied at creation only.
+    /// No model or endpoint is hard-coded: everything comes from the existing config or the Open Chat template.
+    ensureDedicatedConfig: async function(name, overrides) {
+        try {
+            let existing = await LLMConnector.resolveConfig(name);
+            if (existing && existing.objectId) return existing;
+
+            let chatDir = await LLMConnector.findChatDir();
+            if (!chatDir) return null;
+            // Direct ~/Chat lookup as well, so a transient resolve miss can never route an existing config
+            // through ensureConfig's template-sync branch (which would overwrite the user's model/connection).
+            let q = am7view.viewQuery(am7model.newInstance("olio.llm.chatConfig"));
+            q.field("groupId", chatDir.id);
+            q.field("name", name);
+            q.cache(false);
+            let qr = await page.search(q);
+            if (qr && qr.results && qr.results.length > 0) return qr.results[0];
+
+            let template = await LLMConnector.getOpenChatTemplate(chatDir);
+            if (!template) {
+                console.warn("[LLMConnector] ensureDedicatedConfig: no Open Chat template to clone for '" + name + "'");
+                return null;
+            }
+            return await LLMConnector.ensureConfig(name, template, overrides, chatDir);
+        } catch (err) {
+            console.error("[LLMConnector] ensureDedicatedConfig failed for '" + name + "':", err);
+            return null;
+        }
+    },
+
+    /// createSession, but a session found by name that points at a DIFFERENT chat or prompt config (e.g. one
+    /// left over from before a feature moved to a dedicated config) is deleted and recreated, so a stale
+    /// same-named session can never pin the old config. Matches on objectId, else id, of each reference.
+    ensureSession: async function(name, chatCfg, promptCfg) {
+        function sameRef(a, b) {
+            if (!a || !b) return false;
+            if (a.objectId && b.objectId) return a.objectId === b.objectId;
+            return a.id !== undefined && a.id === b.id;
+        }
+        let sess = await LLMConnector.createSession(name, chatCfg, promptCfg);
+        if (sess && (!sameRef(sess.chatConfig, chatCfg) || !sameRef(sess.promptConfig, promptCfg))) {
+            console.info("[LLMConnector] Session '" + name + "' used another config; recreating it");
+            if (!sess[am7model.jsonModelKey]) sess[am7model.jsonModelKey] = "olio.llm.chatRequest";
+            await LLMConnector.deleteSession(sess, true);
+            sess = await LLMConnector.createSession(name, chatCfg, promptCfg);
+        }
+        return sess;
+    },
+
     createSession: async function(name, chatCfg, promptCfg) {
         // Delegates to chatUtil.getChatRequest — import lazily to avoid circular
         const { am7chat } = await import('./chatUtil.js');

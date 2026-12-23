@@ -3,7 +3,7 @@
  * Tests for Issues #24-#33 against live backend at localhost:8443
  */
 import { test, expect } from './helpers/fixtures.js';
-import { openChat } from './helpers/nav.js';
+import { openChat, chatNewSessionButton, ensureChatSessionsSidebar, chatSessionRows, openChatMenu, openChatPanelTab } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { ensureSharedTestUser } from './helpers/api.js';
 
@@ -17,30 +17,26 @@ function testLogin(page) {
 }
 
 /**
- * Open the chat sidebar's conversations panel (it starts collapsed to the icon strip) and
- * return the "add New" button that lives at the top of that panel.
+ * Make sure the chat's left sessions sidebar is showing (open by default) and return its
+ * "New chat" button.
  */
 async function openSessionsPanel(page) {
-    let sessionsBtn = page.locator('button[title="Sessions"]');
-    await expect(sessionsBtn).toBeVisible({ timeout: 15000 });
-    await sessionsBtn.click();
-    let newBtn = page.locator('div.w-64 button').filter({ hasText: /^\s*add\s*New\s*$/ });
-    await expect(newBtn).toBeVisible({ timeout: 15000 });
-    return newBtn;
+    return chatNewSessionButton(page);
 }
 
 /**
- * Select the first session row in the (already open) sessions panel. Session rows are
+ * Select the first session row in the sessions sidebar. Session rows are
  * `div.group.cursor-pointer` items (ConversationManager.sessionItemView), not buttons.
  * If the user has no sessions, create one through the "New Chat Session" dialog so the
  * test is self-sufficient on a fresh stack.
  */
 async function selectFirstSession(page) {
-    let sessionRow = page.locator('div.w-64 div.group.cursor-pointer');
-    let noSessions = page.locator('div.w-64 div:text-is("No sessions")');
+    let sidebar = await ensureChatSessionsSidebar(page);
+    let sessionRow = chatSessionRows(page);
+    let noSessions = sidebar.locator('div:text-is("No sessions")');
     await expect(sessionRow.or(noSessions).first()).toBeVisible({ timeout: 15000 });
     if (await sessionRow.count() === 0) {
-        await page.locator('div.w-64 button').filter({ hasText: /^\s*add\s*New\s*$/ }).click();
+        await (await chatNewSessionButton(page)).click();
         let dialog = page.locator('h3:has-text("New Chat Session")');
         await expect(dialog).toBeVisible({ timeout: 10000 });
         await expect(page.locator('input[placeholder="Session name"]')).not.toHaveValue('', { timeout: 15000 });
@@ -53,6 +49,23 @@ async function selectFirstSession(page) {
     await sessionRow.first().click();
     // Selection is reflected by the toolbar h2 (renderToolbar) no longer reading "No session"
     await expect(page.locator('h2').first()).not.toHaveText('No session', { timeout: 15000 });
+}
+
+/**
+ * Select a session that has messages. The session menu only offers "Edit messages" when the active
+ * chat has messages (chat.js chatOverflowItems), so the edit-mode test needs one. Walks the first
+ * few sidebar rows; fails (rather than passing vacuously) if none has messages.
+ */
+async function selectSessionWithMessages(page) {
+    await selectFirstSession(page);
+    let rows = chatSessionRows(page);
+    let messages = page.locator('[data-chat-role]');
+    let n = Math.min(await rows.count(), 8);
+    for (let i = 0; i < n && (await messages.count()) === 0; i++) {
+        await rows.nth(i).locator('span.text-sm.truncate').first().click();
+        await page.waitForTimeout(2000);
+    }
+    expect(await messages.count(), 'need a chat session with messages for the edit-mode test').toBeGreaterThan(0);
 }
 
 // ── Test 9: Clear Cache / Cleanup toasts (#33) ─────────────────────
@@ -202,19 +215,15 @@ test.describe('Issue #26: Scene generation with SdConfigPanel', () => {
         }
 
         // Need a session open — check if there's already one or create one
-        // Try clicking the first session in the sidebar
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        if (await sessionsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await sessionsBtn.click();
-            await page.waitForTimeout(1000);
-        }
+        // (the sessions sidebar is open by default)
+        await ensureChatSessionsSidebar(page);
 
         // Check if we have a session active (toolbar shows a name)
         let toolbar = page.locator('h2');
         let hasSession = await toolbar.filter({ hasNotText: 'No session' }).isVisible({ timeout: 3000 }).catch(() => false);
         if (!hasSession) {
             // Create a session first
-            let newBtn = page.locator('button:has-text("New Session")').or(page.locator('button:has-text("New")'));
+            let newBtn = page.locator('button:has-text("New Session")').or(page.locator('[data-testid="chat-new-session"]'));
             if (await newBtn.first().isVisible({ timeout: 3000 }).catch(() => false)) {
                 await newBtn.first().click();
                 let dialog = page.locator('text=New Chat Session');
@@ -257,7 +266,7 @@ test.describe('Issue #26: Scene generation with SdConfigPanel', () => {
     });
 });
 
-// ── Test 6: Sidebar config picker click (#28) ───────────────────────
+// ── Test 6: Config picker click (#28) — now the conversation panel's Settings tab ──
 
 test.describe('Issue #28: Sidebar config picker click', () => {
 
@@ -265,7 +274,7 @@ test.describe('Issue #28: Sidebar config picker click', () => {
         await testLogin(page);
     });
 
-    test('config accordion is visible in sidebar and clickable', async ({ page }) => {
+    test('config row is visible in the conversation panel Settings tab and clickable', async ({ page }) => {
         await openChat(page);
         await page.waitForURL(/.*#!\/chat/, { timeout: 10000 });
         await page.waitForTimeout(3000);
@@ -278,21 +287,20 @@ test.describe('Issue #28: Sidebar config picker click', () => {
             await expect(wizardTitle).not.toBeVisible({ timeout: 5000 });
         }
 
-        // Open the sessions panel (sidebar starts collapsed to the icon strip)
+        // The sessions sidebar is open by default
         await openSessionsPanel(page);
 
-        // The config accordion only renders with an active session. Session rows are
-        // `div.group.cursor-pointer` items (not buttons) in the sessions panel; select the first.
+        // The config rows only render with an active session. Session rows are
+        // `div.group.cursor-pointer` items (not buttons) in the sessions sidebar; select the first.
         await selectFirstSession(page);
 
-        // Config accordion toggle (renderConfigAccordion: "settings Config" button under the list)
-        let configToggle = page.locator('div.w-64 button').filter({ hasText: /^\s*settings\s*Config\s*/ });
-        await expect(configToggle).toBeVisible({ timeout: 10000 });
-        await configToggle.click();
+        // Config rows live in the right conversation panel's Settings tab (renderSettingsTab → configRow)
+        let panel = await openChatPanelTab(page, 'settings');
 
-        // "Chat Config:" row (configRow) appears when expanded
-        let chatConfigRow = page.locator('div.w-64 div.cursor-pointer').filter({ hasText: 'Chat Config:' });
+        // "Chat Config" row (configRow, data-config-row="chatConfig")
+        let chatConfigRow = panel.locator('[data-config-row="chatConfig"]');
         await expect(chatConfigRow).toBeVisible({ timeout: 5000 });
+        await expect(chatConfigRow).toContainText('Chat Config');
 
         // Click on the Chat Config row to open the library picker (Issue #28)
         await chatConfigRow.click();
@@ -331,29 +339,38 @@ test.describe('Issue #24: Edit mode save', () => {
             await expect(wizardTitle).not.toBeVisible({ timeout: 5000 });
         }
 
-        // Open the sessions panel and select the first session row (rows are divs, not buttons)
+        // Sessions sidebar (open by default): select a session row that has messages (rows are divs, not buttons)
         await openSessionsPanel(page);
-        await selectFirstSession(page);
+        await selectSessionWithMessages(page);
 
-        // Edit toggle renders in the toolbar whenever a session is active (chat.js renderToolbar)
-        let editBtn = page.locator('button[title="Edit messages"]');
+        // The edit toggle is the session menu's "Edit messages" item (chat.js chatOverflowItems)
+        let menu = await openChatMenu(page);
+        let editBtn = menu.locator('button[title="Edit messages"]');
         await expect(editBtn).toBeVisible({ timeout: 10000 });
         await editBtn.click();
 
-        // After clicking, button title changes to "Exit edit mode"
-        let exitEditBtn = page.locator('button[title="Exit edit mode"]');
-        await expect(exitEditBtn).toBeVisible({ timeout: 5000 });
-
-        // Save button should be visible
-        let saveBtn = page.locator('button[title="Save edits"]');
+        // Edit mode: the edit bar shows Save + Cancel above the composer
+        let editBar = page.locator('[data-testid="chat-edit-bar"]');
+        let saveBtn = editBar.locator('button[title="Save edits"]');
         await expect(saveBtn).toBeVisible({ timeout: 5000 });
+        await expect(editBar.locator('button[title="Cancel edits"]')).toBeVisible({ timeout: 5000 });
+
+        // ...and the menu's edit item now reads "Save edits" (the toggle-off)
+        menu = await openChatMenu(page);
+        let exitEditBtn = menu.locator('[data-testid="chat-edit"]');
+        await expect(exitEditBtn).toHaveAttribute('title', 'Save edits');
 
         await screenshot(page, 'bugfix3-edit-mode');
 
         // Toggle back to normal mode
         await exitEditBtn.click();
-        await expect(page.locator('button[title="Edit messages"]')).toBeVisible({ timeout: 5000 });
         await expect(saveBtn).not.toBeVisible({ timeout: 5000 });
+        // Exiting saves and re-peeks the history (saveEdits empties it, then doPeek reloads); the menu's
+        // items are computed when it opens, so wait for the messages to come back first.
+        await expect(page.locator('[data-chat-role]').first()).toBeVisible({ timeout: 15000 });
+        menu = await openChatMenu(page);
+        await expect(menu.locator('button[title="Edit messages"]')).toBeVisible({ timeout: 5000 });
+        await page.keyboard.press('Escape');
     });
 });
 

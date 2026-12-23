@@ -11,7 +11,13 @@ import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 
 let crumbButtons;
-let showBreadcrumb = true; // default on for testing — Ux7 defaulted to false
+// Visibility persists in localStorage ("am7.breadcrumb", same am7.* convention as am7.theme / am7.density) so the
+// App Panel toggle survives a refresh. Default on when unset (Ux7 defaulted to false).
+const BREADCRUMB_KEY = 'am7.breadcrumb';
+function readBreadcrumbPref() {
+    try { return localStorage.getItem(BREADCRUMB_KEY) !== 'off'; } catch (e) { return true; }
+}
+let showBreadcrumb = readBreadcrumbPref();
 // Last successfully-built path string. While a newly-selected group's context is
 // fetching ('pending'), we rebuild crumbs from this path so the bar doesn't blank
 // on each hop.
@@ -239,6 +245,7 @@ function buildBreadCrumb() {
 const breadCrumb = {
     toggleBreadcrumb: function () {
         showBreadcrumb = !showBreadcrumb;
+        try { localStorage.setItem(BREADCRUMB_KEY, showBreadcrumb ? 'on' : 'off'); } catch (e) { /* storage unavailable: session-only */ }
         m.redraw();
     },
     isVisible: function () {

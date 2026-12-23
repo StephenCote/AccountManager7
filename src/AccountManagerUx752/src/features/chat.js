@@ -1,6 +1,7 @@
 /**
  * Chat feature — main chat view + route export (ESM)
- * Three-panel layout: sidebar (sessions/context/memory) | chat messages | input
+ * Layout (chatbox-style, 2026-12-23): sessions sidebar | header + centered messages + composer card |
+ * conversation panel (Settings / Context / Memories / Characters / LLM Debug tabs)
  */
 import m from 'mithril';
 import { page } from '../core/pageClient.js';
@@ -16,6 +17,7 @@ import { MemoryPanel } from '../chat/MemoryPanel.js';
 import { ChatTokenRenderer } from '../chat/ChatTokenRenderer.js';
 import { ChatSetupWizard } from '../chat/ChatSetupWizard.js';
 import { AnalysisManager } from '../chat/AnalysisManager.js';
+import { quickChat } from '../chat/quickChat.js';
 import { am7chat } from '../chat/chatUtil.js';
 import { ObjectPicker } from '../components/picker.js';
 import { GossipPanel } from '../chat/GossipPanel.js';
@@ -42,16 +44,33 @@ let inst = null;
 let chatCfg = newChatConfig();
 let resolvingImages = {};
 let hideThoughts = true;
-let sidebarCollapsed = true;
-let sidebarActivePanel = null; // null | "conversations" | "memories" | "context"
+/// Composer Enter key: true = Enter sends (Shift+Enter new line); false = Enter adds a new line and
+/// Ctrl/Cmd+Enter sends. Toggled from the composer tool row, remembered per browser.
+let enterSends = (function() {
+    try { return localStorage.getItem("am7.chat.enterSends") !== "false"; } catch (e) { return true; }
+})();
+function setEnterSends(v) {
+    enterSends = !!v;
+    try { localStorage.setItem("am7.chat.enterSends", enterSends ? "true" : "false"); } catch (e) { /* private mode */ }
+    m.redraw();
+}
+/// Layout (2026-12-23, chatbox-style): left = sessions sidebar (open by default, collapsible from the header);
+/// right = the "Conversation panel" with tabs for Settings / Context / Memories / Characters / LLM Debug.
+let sessionsOpen = true;
+let panelOpen = false;
+let panelTab = "settings"; // settings | context | memories | characters | debug
 let editMode = false;
 let deletedIndices = new Set();
 let fullMode = false;
-let showPortraits = false;
-/// Render <mcp:context> blocks as debug cards instead of stripping them (LLM Debug drawer toggle).
+/// Render <mcp:context> blocks as debug cards instead of stripping them (LLM Debug tab toggle).
 let showMcpContext = false;
-/// The per-chat LLM Debug drawer under the toolbar (opened from the toolbar overflow).
-let debugDrawerOpen = false;
+
+/// Open the conversation panel on a tab, or close it when that tab is already showing.
+function togglePanel(tab) {
+    if (panelOpen && panelTab === tab) panelOpen = false;
+    else { panelOpen = true; panelTab = tab; }
+    m.redraw();
+}
 
 function newChatConfig() {
     return {
@@ -62,6 +81,7 @@ function newChatConfig() {
         chat: null,
         user: null,
         system: null,
+        template: null,
         streamText: ""
     };
 }
@@ -115,6 +135,7 @@ function pickSession(obj) {
     if (obj && obj.objectId) {
         ContextPanel.load(obj.objectId);
         ContextPanel.onContextChange(function(ctxData) {
+            syncSessionConfig(ctxData);
             if (ctxData && ctxData.summarizing) {
                 LLMConnector.setBgActivity("progress_activity", "Creating summary...");
             } else if (LLMConnector.bgActivity && LLMConnector.bgActivity.label === "Creating summary...") {
@@ -127,10 +148,74 @@ function pickSession(obj) {
         if (MemoryPanel && chatCfg.chat) {
             MemoryPanel.loadForSession(chatCfg.chat, inst ? inst.api.objectId() : null);
         }
+        // A quick chat (top menu) sends its text as the first message instead of the system auto-start.
+        if (pendingFirstMessage && inst && pendingFirstMessage.objectId === inst.api.objectId()) {
+            if (pendingFirstMessage.waitForContext) startFirstMessageWait();
+            else sendFirstMessageNow();
+            return;
+        }
         // Auto-start system-start sessions with no history
         doAutoStart();
     }).catch(function(e) {
         console.warn("Failed to peek session", e);
+    });
+}
+
+/// Setting or clearing a character moves the session onto its own copy of its chat config (server side,
+/// ChatUtil.getOrForkSessionChatConfig), so after a context change re-point the session at whatever config
+/// the server now reports and reload the characters when either differs from what is shown.
+function refOid(r) { return r && r.objectId ? r.objectId : null; }
+function syncSessionConfig(ctxData) {
+    if (!inst || !ctxData || !ctxData.chatConfig || !ctxData.chatConfig.objectId) return;
+    /// The first context load races the session's own doPeek; only react once that has settled.
+    if (chatCfg.peek || !chatCfg.chat) return;
+    let cur = inst.entity.chatConfig;
+    let configMoved = refOid(cur) !== ctxData.chatConfig.objectId;
+    let charsMoved = refOid(chatCfg.system) !== refOid(ctxData.systemCharacter)
+        || refOid(chatCfg.user) !== refOid(ctxData.userCharacter);
+    if (!configMoved && !charsMoved) return;
+    if (configMoved) {
+        inst.entity.chatConfig = { schema: "olio.llm.chatConfig", objectId: ctxData.chatConfig.objectId, name: ctxData.chatConfig.name };
+    }
+    chatCfg.system = null;
+    chatCfg.user = null;
+    doPeek().then(function() {
+        if (configMoved && MemoryPanel && chatCfg.chat) {
+            MemoryPanel.loadForSession(chatCfg.chat, inst ? inst.api.objectId() : null);
+        }
+    }).catch(function(e) { console.warn("Failed to reload session config", e); });
+}
+
+/// Whether the session's prompt template can show characters to the model. System-role sections are rebuilt
+/// every turn (Chat.refreshSystemPrompt); the user/assistant intro sections only exist when the config has
+/// `assist` on. Returns null when the template is not loaded.
+const CHARACTER_TOKEN = /\$\{(system|user)\.[A-Za-z]/;
+function templateUsesCharacters() {
+    let t = chatCfg.template;
+    if (!t || !Array.isArray(t.sections)) return null;
+    let assist = !!(chatCfg.chat && chatCfg.chat.assist);
+    return t.sections.some(function(sec) {
+        let role = String(sec.role || "").toLowerCase();
+        if (role !== "system" && !assist) return false;
+        return CHARACTER_TOKEN.test((sec.lines || []).join(" "));
+    });
+}
+
+function sessionConfigTag() {
+    let oid = inst ? inst.api.objectId() : null;
+    return oid ? " (session " + oid.substring(0, 8) + ")" : null;
+}
+
+function pickSessionCharacter(field, label) {
+    ObjectPicker.open({
+        type: "olio.charPerson",
+        title: "Set " + label,
+        onSelect: function(item) {
+            if (item && item.objectId) ContextPanel.attach(field, item.objectId);
+        }
+    }).catch(function(err) {
+        console.error("[characters] Picker open failed:", err);
+        page.toast("error", "Failed to open picker: " + (err.message || err));
     });
 }
 
@@ -169,6 +254,15 @@ async function doPeek() {
             }
         } catch(e) {
             console.warn("Failed to load chatConfig:", e);
+        }
+    }
+
+    // The prompt template decides whether characters reach the prompt at all (Characters tab warning)
+    if (pt && pt.objectId) {
+        try {
+            chatCfg.template = await am7client.getFull("olio.llm.promptTemplate", pt.objectId);
+        } catch (e) {
+            console.warn("Failed to load promptTemplate:", e);
         }
     }
 
@@ -643,7 +737,8 @@ function getFormattedContent(content, msg, idx) {
         return key;
     });
 
-    // 3. Markdown rendering
+    // 3. Emoji tooltips, then markdown rendering
+    processed = emojiTooltips(processed);
     processed = formatContent(processed);
 
     // 4. Restore placeholders
@@ -689,41 +784,56 @@ function renderMessage(msg, idx) {
         ]);
     }
 
-    let bubbleClass = isUser
-        ? "ml-auto bg-blue-600 text-white rounded-lg rounded-br-none"
-        : "mr-auto bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 rounded-lg rounded-bl-none";
-
-    // Character avatar — Ux7 style: 96x96 rounded-full, gender fallback, onclick imageView
-    let avatar = null;
     let char = isUser ? chatCfg.user : chatCfg.system;
-    if (char && char.profile && char.profile.portrait) {
-        let pp = char.profile.portrait;
-        let thumbUrl = applicationPath + "/thumbnail/" + am7client.dotPath(am7client.currentOrganization) + "/data.data" + (pp.groupPath || "") + "/" + (pp.name || "") + "/96x96";
-        avatar = m("img", {
-            src: thumbUrl,
-            class: (isUser ? "ml-2" : "mr-2") + " rounded-full shrink-0 mt-1 cursor-pointer",
-            style: "width:32px;height:32px",
-            onclick: function() { if (page.imageView) page.imageView(pp); },
-            onerror: function(e) { e.target.style.display = "none"; }
-        });
-    } else if (char) {
-        let genderIcon = (char.gender === "female") ? "woman" : "man";
-        avatar = m("span", { class: "material-icons-outlined text-gray-400 shrink-0 mt-1", style: "font-size:28px" }, genderIcon);
-    } else if (!isUser) {
-        avatar = m("span", { class: "material-symbols-outlined text-gray-400 shrink-0 mt-1", style: "font-size:28px" }, "smart_toy");
-    }
+    let name = isUser ? (chatCfg.user ? chatCfg.user.name : "You") : (chatCfg.system ? chatCfg.system.name : "Assistant");
 
     // Use memoized formatted content to avoid re-running regex processing on every redraw
     let formatted = getFormattedContent(content, msg, idx);
 
-    return m("div", { class: "flex mb-3 gap-2 " + (isUser ? "justify-end" : "justify-start"), key: "msg-" + idx }, [
-        !isUser ? avatar : null,
-        m("div", { class: "max-w-[80%] px-4 py-2 text-sm chat-prose " + bubbleClass }, [
-            m("div", { class: "text-xs opacity-60 mb-1" }, isUser ? (chatCfg.user ? chatCfg.user.name : "You") : (chatCfg.system ? chatCfg.system.name : "Assistant")),
-            m.trust(formatted)
-        ]),
-        isUser ? avatar : null
+    /// Chatbox-style rows: the user's turn is a soft right-aligned bubble; the assistant's turn has no
+    /// bubble — avatar + name above full-width prose.
+    if (isUser) {
+        return m("div", { class: "flex mb-3 justify-end", key: "msg-" + idx, "data-chat-role": "user" }, [
+            m("div", { class: "max-w-[85%] flex flex-col items-end" }, [
+                m("div", { class: "flex items-center gap-1.5 mb-1" }, [
+                    m("div", { class: "text-xs opacity-60 mb-1" }, name),
+                    renderAvatar(char, false, 20)
+                ]),
+                m("div", { class: "px-4 py-2 text-sm chat-prose rounded-2xl bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-100" }, m.trust(formatted))
+            ])
+        ]);
+    }
+    return m("div", { class: "flex mb-3 justify-start", key: "msg-" + idx, "data-chat-role": "assistant" }, [
+        m("div", { class: "w-full min-w-0" }, [
+            m("div", { class: "flex items-center gap-1.5 mb-1" }, [
+                renderAvatar(char, true, 24),
+                m("div", { class: "text-xs opacity-60 mb-1 font-medium" }, name)
+            ]),
+            m("div", { class: "text-sm chat-prose text-gray-800 dark:text-gray-200 leading-relaxed" }, m.trust(formatted))
+        ])
     ]);
+}
+
+/// Character avatar: portrait thumbnail (click to view) with gender fallback; a robot for an assistant with no character.
+function renderAvatar(char, isAssistant, size) {
+    if (char && char.profile && char.profile.portrait) {
+        let pp = char.profile.portrait;
+        let thumbUrl = applicationPath + "/thumbnail/" + am7client.dotPath(am7client.currentOrganization) + "/data.data" + (pp.groupPath || "") + "/" + (pp.name || "") + "/96x96";
+        return m("img", {
+            src: thumbUrl,
+            class: "rounded-full shrink-0 cursor-pointer object-cover",
+            style: "width:" + size + "px;height:" + size + "px",
+            onclick: function() { if (page.imageView) page.imageView(pp); },
+            onerror: function(e) { e.target.style.display = "none"; }
+        });
+    }
+    if (char) {
+        return m("span", { class: "material-icons-outlined text-gray-400 shrink-0", style: "font-size:" + size + "px" }, char.gender === "female" ? "woman" : "man");
+    }
+    if (isAssistant) {
+        return m("span", { class: "material-symbols-outlined text-gray-400 shrink-0", style: "font-size:" + size + "px" }, "smart_toy");
+    }
+    return null;
 }
 
 // Configure marked for chat rendering — Ux7 uses marked.parse() for full markdown
@@ -781,64 +891,16 @@ function renderStreamingMessage() {
         _streamCache.formatted = formatContent(content);
     }
     return m("div", { class: "flex mb-3 justify-start" }, [
-        m("div", { class: "max-w-[80%] px-4 py-2 text-sm chat-prose mr-auto bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 rounded-lg rounded-bl-none" }, [
-            m("div", { class: "text-xs opacity-60 mb-1" }, chatCfg.system ? chatCfg.system.name : "Assistant"),
-            m.trust(_streamCache.formatted),
-            m("span", { class: "inline-block w-2 h-4 bg-blue-500 animate-pulse ml-1" })
-        ])
-    ]);
-}
-
-// Portrait header: system character left, user character right — show/hide toggle, default off
-/// Toolbar links: each chat character (opens the charPerson) with its active outfit (opens the apparel).
-function renderCharacterLinks() {
-    let link = "inline-flex items-center gap-0.5 text-xs text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400";
-    function one(role) {
-        let ch = chatCfg[role];
-        if (!ch || !ch.objectId) return null;
-        let nm = ch.firstName || ch.name || role;
-        let ap = activeApparel[role];
-        return m("span", { class: "inline-flex items-center gap-1", "data-testid": "chat-char-links-" + role }, [
-            m("a", { href: objectViewHref("olio.charPerson", ch.objectId), target: "_blank", rel: "noopener", class: link, title: "Open " + (ch.name || nm), "data-testid": "chat-char-link-" + role }, [
-                m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "person"), nm
+        m("div", { class: "w-full min-w-0" }, [
+            m("div", { class: "flex items-center gap-1.5 mb-1" }, [
+                renderAvatar(chatCfg.system, true, 24),
+                m("div", { class: "text-xs opacity-60 mb-1 font-medium" }, chatCfg.system ? chatCfg.system.name : "Assistant")
             ]),
-            ap ? m("a", { href: objectViewHref("olio.apparel", ap.objectId), target: "_blank", rel: "noopener", class: link, title: "Open outfit: " + ap.name, "data-testid": "chat-outfit-link-" + role },
-                m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "checkroom")) : null
-        ]);
-    }
-    return m("div", { class: "hidden sm:flex items-center gap-3 min-w-0" }, [one("system"), one("user")]);
-}
-
-function renderPortraitHeader() {
-    if (!chatCfg.system && !chatCfg.user) return null;
-
-    function charPortrait(char) {
-        if (!char) return null;
-        if (char.profile && char.profile.portrait) {
-            let pp = char.profile.portrait;
-            let thumbUrl = applicationPath + "/thumbnail/" + am7client.dotPath(am7client.currentOrganization) + "/data.data" + pp.groupPath + "/" + pp.name + "/256x256";
-            return m("div", { class: "flex flex-col items-center" }, [
-                m("img", {
-                    src: thumbUrl,
-                    class: "rounded-lg shadow cursor-pointer hover:opacity-90",
-                    style: "width:120px;height:120px;object-fit:cover",
-                    onclick: function() { page.imageView(pp); }
-                }),
-                m("span", { class: "text-xs text-gray-500 dark:text-gray-400 mt-1 truncate max-w-[120px]" }, char.name || "")
-            ]);
-        }
-        let g = (char.gender === "female") ? "woman" : "man";
-        return m("div", { class: "flex flex-col items-center" }, [
-            m("span", { class: "material-icons-outlined text-gray-400", style: "font-size:48px" }, g),
-            m("span", { class: "text-xs text-gray-500 dark:text-gray-400 mt-1" }, char.name || "")
-        ]);
-    }
-
-    if (!showPortraits) return null;
-
-    return m("div", { class: "flex justify-around items-end px-4 py-3 bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700" }, [
-        charPortrait(chatCfg.system),
-        charPortrait(chatCfg.user)
+            m("div", { class: "text-sm chat-prose text-gray-800 dark:text-gray-200 leading-relaxed" }, [
+                m.trust(_streamCache.formatted),
+                m("span", { class: "inline-block w-2 h-4 bg-blue-500 animate-pulse ml-1" })
+            ])
+        ])
     ]);
 }
 
@@ -848,130 +910,69 @@ function renderPendingIndicator() {
     if (!chatCfg.pending) return null;
     if (chatCfg.streaming && chatCfg.streamText) return null;
     return m("div", { class: "flex justify-start mb-3" }, [
-        m("div", { class: "px-4 py-2 text-sm mr-auto bg-gray-100 dark:bg-gray-800 rounded-lg" }, [
-            m("div", { class: "flex items-center gap-2 text-gray-400" }, [
-                m("span", { class: "material-symbols-outlined animate-spin", style: "font-size:16px" }, "progress_activity"),
-                "Thinking..."
-            ])
+        m("div", { class: "flex items-center gap-2 text-sm text-gray-400 py-1" }, [
+            m("span", { class: "material-symbols-outlined animate-spin", style: "font-size:16px" }, "progress_activity"),
+            "Thinking..."
         ])
     ]);
 }
 
-// ── Sidebar ─────────────────────────────────────────────────────────
+// ── Shared bits ─────────────────────────────────────────────────────
 
-function toggleSidebar(panel) {
-    if (sidebarActivePanel === panel && !sidebarCollapsed) {
-        sidebarCollapsed = true;
-        sidebarActivePanel = null;
-    } else {
-        sidebarCollapsed = false;
-        sidebarActivePanel = panel;
-    }
-    m.redraw();
-}
-
-let configAccordionOpen = false;
-
-function renderConfigAccordion() {
-    if (!inst) return null;
-    let chatConfigName = chatCfg && chatCfg.chat ? chatCfg.chat.name : null;
-    let promptConfigName = null;
-    let promptTemplateName = null;
-    if (inst.api.promptConfig) {
-        let pc = inst.api.promptConfig();
-        if (pc && pc.name) promptConfigName = pc.name;
-    }
-    if (inst.api.promptTemplate) {
-        let pt = inst.api.promptTemplate();
-        if (pt && pt.name) promptTemplateName = pt.name;
-    }
-    return m("div", { class: "border-t border-gray-200 dark:border-gray-600" }, [
-        m("button", {
-            class: "w-full text-xs flex items-center gap-1 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700",
-            onclick: function () { configAccordionOpen = !configAccordionOpen; }
-        }, [
-            m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "settings"),
-            " Config",
-            m("span", { class: "material-symbols-outlined ml-auto", style: "font-size:14px" }, configAccordionOpen ? "expand_less" : "expand_more")
-        ]),
-        configAccordionOpen ? m("div", { class: "px-3 py-2 space-y-1" }, [
-            configRow("Chat Config", chatConfigName, "settings", "chatConfig"),
-            configRow("Prompt", promptConfigName || promptTemplateName, "edit_note", "promptTemplate")
-            // Model and rating moved to the LLM Debug drawer (renderDebugDrawer / LLMDebugPanel.SessionView).
-        ]) : null
-    ]);
-}
-
-function configRow(label, name, icon, libraryType) {
-    function openConfigPicker(e) {
-        e.stopPropagation();
-        ObjectPicker.openLibrary({
-            libraryType: libraryType,
-            title: "Select " + label,
-            onSelect: function (obj) {
-                ContextPanel.attach(libraryType, obj.objectId).then(function () {
-                    am7client.clearCache("olio.llm.chatRequest");
-                    doPeek();
-                }).catch(function (e) { console.warn("Config attach failed:", e); });
-                m.redraw();
-            }
-        }).catch(function(err) {
-            console.error("[configRow] Picker open failed:", err);
-            page.toast("error", "Failed to open picker: " + (err.message || err));
-        });
-    }
-    return m("div", {
-        class: "flex items-center gap-1 text-xs cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-1 py-0.5",
-        onclick: openConfigPicker,
-        title: name || "None"
-    }, [
-        m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:14px" }, icon),
-        m("span", { class: "text-gray-500 dark:text-gray-400" }, label + ":"),
-        m("span", { class: "text-blue-600 dark:text-blue-400 truncate max-w-[120px]" }, name || "None")
-    ]);
-}
-
-function renderSidebar() {
-    let iconStrip = m("div", { class: "flex flex-col items-center py-2 gap-1 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 w-12 shrink-0" }, [
-        sidebarIcon("forum", "conversations", "Sessions"),
-        sidebarIcon("attach_file", "context", "Context"),
-        sidebarIcon("psychology", "memories", "Memories")
-    ]);
-
-    if (sidebarCollapsed) return iconStrip;
-
-    let panelContent = null;
-    if (sidebarActivePanel === "conversations") {
-        panelContent = m("div", { class: "flex flex-col h-full" }, [
-            m("div", { class: "flex-1 overflow-y-auto min-h-0" }, [
-                m(ConversationManager.SidebarView)
-            ]),
-            renderConfigAccordion()
-        ]);
-    } else if (sidebarActivePanel === "context") {
-        panelContent = m(ContextPanel.PanelView);
-    } else if (sidebarActivePanel === "memories") {
-        panelContent = m(MemoryPanel.PanelView);
-    }
-
-    return m("div", { class: "flex h-full" }, [
-        iconStrip,
-        m("div", { class: "w-64 border-r border-gray-200 dark:border-gray-700 overflow-y-auto bg-white dark:bg-gray-900", style: "contain: layout style;" }, [
-            panelContent
-        ])
-    ]);
-}
-
-function sidebarIcon(icon, panel, title) {
-    let active = sidebarActivePanel === panel && !sidebarCollapsed;
-    return m("button", {
-        class: "p-2 rounded " + (active ? "bg-blue-100 dark:bg-blue-900 text-blue-600" : "text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-800"),
+function iconButton(icon, title, onclick, opts) {
+    opts = opts || {};
+    return m("button", Object.assign({
+        type: "button",
+        class: "p-1.5 rounded-md inline-flex items-center gap-1 transition-colors disabled:opacity-40 " + (opts.active
+            ? "text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-900/30"
+            : "text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"),
         title: title,
-        onclick: function() { toggleSidebar(panel); }
-    }, m("span", { class: "material-symbols-outlined", style: "font-size:20px" }, icon));
+        "aria-label": title,
+        onclick: onclick
+    }, opts.attrs || {}), [
+        m("span", { class: "material-symbols-outlined", style: "font-size:" + (opts.size || 20) + "px" }, icon),
+        opts.label ? m("span", { class: "text-xs" }, opts.label) : null
+    ]);
 }
 
-// ── Toolbar ─────────────────────────────────────────────────────────
+async function openNewSession() {
+    showNewSession = true;
+    newSessionSelectedChatConfig = null;
+    newSessionSelectedPromptConfig = null;
+    newSessionSelectedPromptTemplate = null;
+    newSessionName = "";
+    m.redraw();
+    await loadNewSessionDefaults();
+    await updateNewSessionDefaultName();
+}
+
+// ── Left: sessions sidebar ──────────────────────────────────────────
+
+function renderSessionsSidebar() {
+    if (fullMode || !sessionsOpen) return null;
+    return m("aside", {
+        class: "w-64 shrink-0 flex flex-col min-h-0 border-r border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-xl",
+        style: "contain: layout style;",
+        "data-testid": "chat-sessions-sidebar"
+    }, [
+        m("div", { class: "p-2 shrink-0" }, [
+            m("button", {
+                class: "w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-500",
+                title: "New chat",
+                "data-testid": "chat-new-session",
+                onclick: openNewSession
+            }, [
+                m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "edit_square"),
+                "New chat"
+            ])
+        ]),
+        m("div", { class: "flex-1 min-h-0 flex flex-col" }, [
+            m(ConversationManager.SidebarView, { hideNew: true })
+        ])
+    ]);
+}
+
+// ── Header ──────────────────────────────────────────────────────────
 
 function renderToolbar() {
     let sessionMeta = inst ? ConversationManager.getSelectedSession() : null;
@@ -986,115 +987,61 @@ function renderToolbar() {
         sessionTitle = "No session";
     }
     let bgActivity = LLMConnector.bgActivity;
+    let subtitle = [chatCfg.system, chatCfg.user].filter(Boolean).map(function(c) { return c.firstName || c.name; }).join(" & ");
 
-    return m("div", { class: "flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0" }, [
-        m("div", { class: "flex items-center gap-3" }, [
-            sessionIcon ? (sessionIcon.match(/^[a-z0-9_]+$/)
-                ? m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px" }, sessionIcon)
-                : m("span", { style: "font-size:16px; line-height:1;" }, sessionIcon)
-            ) : null,
+    return m("div", { class: "flex items-center gap-2 px-3 h-12 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 shrink-0" }, [
+        fullMode ? null : iconButton(sessionsOpen ? "left_panel_close" : "left_panel_open", sessionsOpen ? "Hide sessions" : "Sessions",
+            function() { sessionsOpen = !sessionsOpen; m.redraw(); }, { attrs: { "data-testid": "chat-sessions-toggle" } }),
+        sessionIcon ? (sessionIcon.match(/^[a-z0-9_]+$/)
+            ? m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px" }, sessionIcon)
+            : m("span", { style: "font-size:16px; line-height:1;" }, sessionIcon)
+        ) : null,
+        m("div", { class: "min-w-0 flex items-baseline gap-2" }, [
             m("h2", { class: "text-sm font-semibold text-gray-800 dark:text-white truncate max-w-xs" }, sessionTitle),
-            inst ? renderCharacterLinks() : null,
-            bgActivity && bgActivity.icon ? m("span", {
-                class: "material-symbols-outlined text-blue-500 animate-spin",
-                style: "font-size:16px",
-                title: bgActivity.label || ""
-            }, bgActivity.icon) : null
+            inst && subtitle ? m("span", { class: "hidden sm:inline text-xs text-gray-400 truncate", "data-testid": "chat-header-characters" }, subtitle) : null
         ]),
-        m("div", { class: "flex items-center gap-1", "data-chat-toolbar": "actions" }, [
-            // Edit mode toggle
-            inst ? m("button", {
-                class: "p-1.5 rounded " + (editMode ? "text-blue-600 bg-blue-50 dark:bg-blue-900/30" : "text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"),
-                title: editMode ? "Exit edit mode" : "Edit messages",
-                onclick: toggleEditMode
-            }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "edit_note")) : null,
-            // Save edits button (visible only in edit mode)
-            editMode ? m("button", {
-                class: "p-1.5 rounded text-green-600 hover:bg-green-50 dark:hover:bg-green-900/30",
-                title: "Save edits",
-                onclick: saveEdits
-            }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "check")) : null,
-            // Gossip
-            inst && chatCfg.system ? m("div", { class: "relative" }, [
-                m("button", {
-                    class: "p-1.5 rounded " + (GossipPanel.isVisible() ? "text-purple-600 bg-purple-50 dark:bg-purple-900/30" : "text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"),
-                    title: "Memory Gossip",
-                    onclick: function() {
-                        let personId = chatCfg.system.objectId;
-                        GossipPanel.toggle(personId, {}, function(content) {
-                            let input = document.querySelector("[name='chatmessage']");
-                            if (input) input.value = (input.value ? input.value + " " : "") + content;
-                            GossipPanel.hide();
-                        });
-                    }
-                }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "psychology_alt")),
-                m(GossipPanel.PanelView)
-            ]) : null,
-            // Scene gallery (with Generate button inside; auto-opens generator when empty)
-            inst ? m("div", { class: "relative" }, [
-                m("button", {
-                    class: "p-1.5 rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800",
-                    title: "Scene Gallery",
-                    onclick: function() {
-                        SceneGenerator.openSceneGallery(inst.api.objectId(), chatCfg, function(result) {
-                            // Append scene result to chat
-                            if (result && result.content) {
-                                chatCfg.history.messages.push({ role: "assistant", content: result.content });
-                                m.redraw();
-                            }
-                        });
-                    }
-                }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "landscape")),
-                m(SceneGenerator.PanelView)
-            ]) : null,
-            // Export, portraits, emoji, fullscreen, LLM Debug, clear history and delete session live in the overflow.
-            // The wrapper is the drop-down anchor for the emoji picker panel the overflow's "Emoji" item opens.
-            m("div", { class: "relative" }, [
-                m("button", {
-                    class: "p-1.5 rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800",
-                    title: "More chat actions",
-                    "aria-haspopup": "menu",
-                    "data-testid": "chat-overflow",
-                    onclick: openChatOverflow
-                }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "more_vert")),
-                emojiApi ? emojiApi.panel({ below: true }) : null
-            ])
+        bgActivity && bgActivity.icon ? m("span", {
+            class: "material-symbols-outlined text-blue-500 animate-spin",
+            style: "font-size:16px",
+            title: bgActivity.label || ""
+        }, bgActivity.icon) : null,
+        m("div", { class: "ml-auto flex items-center gap-0.5", "data-chat-toolbar": "actions" }, [
+            inst ? iconButton(panelOpen ? "right_panel_close" : "right_panel_open", "Conversation panel",
+                function() { panelOpen = !panelOpen; m.redraw(); },
+                { active: panelOpen, attrs: { "aria-pressed": panelOpen ? "true" : "false", "data-testid": "chat-panel-toggle" } }) : null,
+            iconButton("more_horiz", "More chat actions", openChatOverflow, { attrs: { "aria-haspopup": "menu", "data-testid": "chat-overflow" } })
         ])
     ]);
 }
 
 /**
- * The chat toolbar's overflow (components/contextMenu.js items, same pattern as the PB2 reader's Tools
- * overflow). Each item keeps the title its old toolbar button had, so existing selectors still find it once
- * the menu is open. Exported for Vitest.
+ * The header's session menu (components/contextMenu.js items). Each item keeps the title its old toolbar
+ * button had, so existing selectors still find it once the menu is open. Exported for Vitest.
  */
 export function chatOverflowItems() {
     let items = [];
-    if (inst && chatCfg.history.messages && chatCfg.history.messages.length > 0) {
+    let hasMessages = !!(inst && chatCfg.history.messages && chatCfg.history.messages.length > 0);
+    if (inst && (hasMessages || editMode)) {
+        items.push({ label: editMode ? "Save edits" : "Edit messages", icon: editMode ? "check" : "edit_note",
+            attrs: { "data-testid": "chat-edit", title: editMode ? "Save edits" : "Edit messages" },
+            action: toggleEditMode });
+    }
+    if (hasMessages) {
         items.push({ label: "Export chat", icon: "download", attrs: { "data-testid": "chat-export", title: "Export chat" }, action: function() {
             let name = inst.api.name ? inst.api.name() : "chat";
             ChatExport.exportChat(chatCfg.history, name, "markdown", chatCfg);
         } });
     }
-    if (chatCfg.system || chatCfg.user) {
-        items.push({ label: showPortraits ? "Hide portraits" : "Show portraits", icon: "portrait",
-            attrs: { "data-testid": "chat-portraits", title: showPortraits ? "Hide portraits" : "Show portraits" },
-            action: function() { showPortraits = !showPortraits; m.redraw(); } });
-    }
-    // Emoji picker (moved here from the top menu 2026-12-23). Ships with the `media` feature, like before.
-    if (isEnabled('media')) {
-        ensureEmoji();
-        items.push({ label: "Emoji", icon: "add_reaction",
-            attrs: { "data-testid": "chat-emoji", title: "Emoji picker (click an emoji to copy it)" },
-            action: function() { ensureEmoji().then(function(api) { if (api) api.open(); }); } });
+    if (inst) {
+        let debugShowing = panelOpen && panelTab === "debug";
+        items.push({ label: debugShowing ? "Hide LLM Debug" : "LLM Debug", icon: "bug_report",
+            attrs: { "data-testid": "chat-llm-debug", title: debugShowing ? "Hide the LLM debug panel" : "Show the LLM debug panel for this chat" },
+            action: function() { togglePanel("debug"); } });
     }
     items.push({ label: fullMode ? "Exit fullscreen" : "Fullscreen", icon: fullMode ? "close_fullscreen" : "open_in_full",
         attrs: { "data-testid": "chat-fullscreen", title: fullMode ? "Exit fullscreen" : "Fullscreen" },
         action: function() { fullMode = !fullMode; m.redraw(); } });
     if (inst) {
-        items.push({ label: debugDrawerOpen ? "Hide LLM Debug" : "LLM Debug", icon: "bug_report",
-            attrs: { "data-testid": "chat-llm-debug", title: debugDrawerOpen ? "Hide the LLM debug drawer" : "Show the LLM debug drawer for this chat" },
-            action: function() { debugDrawerOpen = !debugDrawerOpen; m.redraw(); } });
         items.push({ divider: true });
         items.push({ label: "Clear history", icon: "delete_sweep", attrs: { "data-testid": "chat-clear-history", title: "Clear history" }, action: confirmClearHistory });
         items.push({ label: "Delete session", icon: "delete", attrs: { "data-testid": "chat-delete-session", title: "Delete session" }, action: doDelete });
@@ -1103,8 +1050,8 @@ export function chatOverflowItems() {
 }
 
 /// The emoji picker lives in the media feature's lazily loaded chunk (components/emoji.js). Loaded on first
-/// overflow open rather than read through page.components.emoji, whose lazy getter returns null on first
-/// access and never redraws.
+/// use rather than read through page.components.emoji, whose lazy getter returns null on first access and
+/// never redraws.
 let emojiApi = null;
 let emojiLoad = null;
 function ensureEmoji() {
@@ -1123,7 +1070,28 @@ function ensureEmoji() {
     return emojiLoad;
 }
 
-/** Open the overflow under its button (keyboard activation has no pointer position). */
+/// Hover tooltips on emojis in messages (Ux7 ran emoji.markdownEmojis before marked). Until the emoji
+/// chunk and its dictionary are loaded the text passes through unchanged; once they are, the formatted
+/// cache is dropped so already-rendered messages pick the tooltips up.
+let emojiTipLoad = null;
+function emojiTooltips(text) {
+    if (emojiApi && emojiApi.emojis()) return emojiApi.tooltipEmojis(text);
+    if (!emojiTipLoad) {
+        emojiTipLoad = ensureEmoji().then(function(api) {
+            return api ? api.loadEmojiDict() : null;
+        }).then(function() {
+            if (emojiApi && emojiApi.emojis()) {
+                clearFormattedCache();
+                m.redraw();
+            }
+        }).catch(function(e) {
+            console.warn('chat: emoji tooltips unavailable', e);
+        });
+    }
+    return text;
+}
+
+/** Open the session menu under its button (keyboard activation has no pointer position). */
 function openChatOverflow(e) {
     let r = e && e.currentTarget && e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : null;
     let at = r ? { clientX: Math.max(8, r.right - 180), clientY: r.bottom + 4 } : { clientX: e ? e.clientX : 0, clientY: e ? e.clientY : 0 };
@@ -1134,7 +1102,7 @@ function openChatOverflow(e) {
     }, chatOverflowItems());
 }
 
-// ── LLM Debug drawer ────────────────────────────────────────────────
+// ── Right: conversation panel ───────────────────────────────────────
 
 /// What LLMDebugPanel.SessionView shows for the active chat; the callbacks drive this view's own state.
 function sessionDebugInfo() {
@@ -1169,69 +1137,377 @@ function sessionDebugInfo() {
     };
 }
 
-function renderDebugDrawer(info) {
-    if (!debugDrawerOpen || !info) return null;
-    return m("div", {
-        class: "px-4 py-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/60 max-h-72 overflow-y-auto shrink-0",
-        "data-testid": "chat-llm-debug-drawer"
+const PANEL_TABS = [
+    { id: "settings", icon: "tune", title: "Settings" },
+    { id: "context", icon: "attach_file", title: "Context" },
+    { id: "memories", icon: "psychology", title: "Memories" },
+    { id: "characters", icon: "groups", title: "Characters" },
+    { id: "debug", icon: "bug_report", title: "LLM Debug" }
+];
+
+function configRow(label, name, icon, libraryType) {
+    function openConfigPicker(e) {
+        e.stopPropagation();
+        ObjectPicker.openLibrary({
+            libraryType: libraryType,
+            title: "Select " + label,
+            onSelect: function (obj) {
+                ContextPanel.attach(libraryType, obj.objectId).then(function () {
+                    am7client.clearCache("olio.llm.chatRequest");
+                    doPeek();
+                }).catch(function (e) { console.warn("Config attach failed:", e); });
+                m.redraw();
+            }
+        }).catch(function(err) {
+            console.error("[configRow] Picker open failed:", err);
+            page.toast("error", "Failed to open picker: " + (err.message || err));
+        });
+    }
+    return m("button", {
+        type: "button",
+        class: "w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800 text-left",
+        onclick: openConfigPicker,
+        title: "Change " + label + " (" + (name || "None") + ")",
+        "data-config-row": libraryType
     }, [
-        m("div", { class: "flex items-center gap-2 mb-2" }, [
-            m("span", { class: "material-symbols-outlined text-gray-500", style: "font-size:16px" }, "bug_report"),
-            m("span", { class: "text-xs font-semibold text-gray-700 dark:text-gray-200 flex-1" }, "LLM Debug — this chat"),
-            m("button", {
-                class: "p-0.5 rounded text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700",
-                title: "Close LLM debug drawer",
-                onclick: function() { debugDrawerOpen = false; m.redraw(); }
-            }, m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, "close"))
+        m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px" }, icon),
+        m("span", { class: "min-w-0 flex-1" }, [
+            m("span", { class: "block text-[11px] text-gray-500 dark:text-gray-400" }, label),
+            m("span", { class: "block text-sm text-gray-800 dark:text-gray-100 truncate" }, name || "None")
         ]),
-        m(LLMDebugPanel.SessionView, { info: info })
+        m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:16px" }, "chevron_right")
     ]);
 }
 
-// ── Message input ───────────────────────────────────────────────────
+function infoRow(label, value, field) {
+    return m("div", { class: "flex items-center justify-between px-1 py-1 text-xs" }, [
+        m("span", { class: "text-gray-500 dark:text-gray-400" }, label),
+        m("span", { class: "text-gray-800 dark:text-gray-100 truncate ml-2", "data-settings-field": field }, value || "—")
+    ]);
+}
+
+function panelSection(title, children) {
+    return m("div", { class: "mb-4" }, [
+        m("div", { class: "text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2 px-1" }, title),
+        children
+    ]);
+}
+
+function renderSettingsTab() {
+    let cc = chatCfg.chat;
+    let pc = inst.api.promptConfig ? inst.api.promptConfig() : null;
+    let pt = inst.api.promptTemplate ? inst.api.promptTemplate() : null;
+    return m("div", { class: "p-3", "data-testid": "chat-panel-settings" }, [
+        panelSection("Configuration", m("div", { class: "space-y-2" }, [
+            configRow("Chat Config", cc ? cc.name : null, "settings", "chatConfig"),
+            configRow("Prompt", (pc && pc.name) || (pt && pt.name) || null, "edit_note", "promptTemplate")
+        ])),
+        panelSection("Model", m("div", { class: "rounded-lg bg-gray-50 dark:bg-gray-800/60 px-2 py-1" }, [
+            infoRow("Model", cc ? cc.model : null, "model"),
+            infoRow("Rating", cc && cc.rating ? String(cc.rating).toUpperCase() : null, "rating"),
+            infoRow("Start mode", cc && cc.startMode ? String(cc.startMode).toLowerCase() : null, "startMode")
+        ]))
+    ]);
+}
+
+function renderCharactersTab() {
+    let link = "inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline";
+    let busy = chatCfg.peek;
+    let btn = "px-2 py-0.5 text-xs rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50";
+    function slotActions(role, label, has) {
+        let field = role === "system" ? "systemCharacter" : "userCharacter";
+        return m("div", { class: "flex gap-2 mt-1" }, [
+            m("button", { type: "button", class: btn, disabled: busy, "data-testid": "chat-char-set-" + role,
+                onclick: function() { pickSessionCharacter(field, label); } }, has ? "Change…" : "Set…"),
+            has ? m("button", { type: "button", class: btn, disabled: busy, "data-testid": "chat-char-clear-" + role,
+                onclick: function() { ContextPanel.detach(field); } }, "Clear") : null
+        ]);
+    }
+    function card(role, label) {
+        let ch = chatCfg[role];
+        if (!ch) {
+            return m("div", { class: "flex items-center gap-3 p-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 mb-3", "data-testid": "chat-char-empty-" + role }, [
+                m("div", { class: "min-w-0 flex-1" }, [
+                    m("div", { class: "text-[11px] uppercase tracking-wide text-gray-400" }, label),
+                    m("div", { class: "text-sm text-gray-400" }, "None"),
+                    slotActions(role, label, false)
+                ])
+            ]);
+        }
+        let ap = activeApparel[role];
+        let portrait;
+        if (ch.profile && ch.profile.portrait) {
+            let pp = ch.profile.portrait;
+            let thumbUrl = applicationPath + "/thumbnail/" + am7client.dotPath(am7client.currentOrganization) + "/data.data" + pp.groupPath + "/" + pp.name + "/256x256";
+            portrait = m("img", {
+                src: thumbUrl,
+                class: "rounded-lg shadow cursor-pointer hover:opacity-90 shrink-0",
+                style: "width:96px;height:96px;object-fit:cover",
+                title: "View portrait",
+                onclick: function() { page.imageView(pp); }
+            });
+        } else {
+            portrait = m("div", { class: "rounded-lg bg-gray-100 dark:bg-gray-800 flex items-center justify-center shrink-0", style: "width:96px;height:96px" },
+                m("span", { class: "material-icons-outlined text-gray-400", style: "font-size:48px" }, ch.gender === "female" ? "woman" : "man"));
+        }
+        return m("div", { class: "flex gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-700 mb-3", "data-testid": "chat-char-links-" + role }, [
+            portrait,
+            m("div", { class: "min-w-0 flex-1 flex flex-col gap-1" }, [
+                m("div", { class: "text-[11px] uppercase tracking-wide text-gray-400" }, label),
+                m("div", { class: "text-sm font-medium text-gray-800 dark:text-gray-100 truncate" }, ch.name || ch.firstName || role),
+                ch.objectId ? m("a", { href: objectViewHref("olio.charPerson", ch.objectId), target: "_blank", rel: "noopener", class: link, title: "Open " + (ch.name || ch.firstName || role), "data-testid": "chat-char-link-" + role }, [
+                    m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "person"), "Open character"
+                ]) : null,
+                ap ? m("a", { href: objectViewHref("olio.apparel", ap.objectId), target: "_blank", rel: "noopener", class: link, title: "Open outfit: " + ap.name, "data-testid": "chat-outfit-link-" + role }, [
+                    m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "checkroom"), ap.name
+                ]) : m("span", { class: "text-xs text-gray-400" }, "No active outfit"),
+                slotActions(role, label, true)
+            ])
+        ]);
+    }
+    let notes = [];
+    if (!chatCfg.system && !chatCfg.user) {
+        notes.push(m("div", { class: "text-xs text-gray-400 mb-3" }, "This chat's config has no characters."));
+    } else if (!chatCfg.system || !chatCfg.user) {
+        notes.push(m("div", { class: "text-xs rounded-md px-2 py-1.5 mb-3 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200", "data-testid": "chat-char-pair-warning" },
+            "Characters are only used when both are set — the " + (chatCfg.system ? "assistant" : "user") + " character is skipped until the " + (chatCfg.system ? "user" : "assistant") + " character is set too."));
+    }
+    if (templateUsesCharacters() === false) {
+        notes.push(m("div", { class: "text-xs rounded-md px-2 py-1.5 mb-3 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200", "data-testid": "chat-char-template-warning" },
+            "This chat's prompt template" + (chatCfg.template.name ? " (\u201C" + chatCfg.template.name + "\u201D)" : "") + " doesn't use character fields, so characters have no effect on replies. Pick a template that does (e.g. memoryChat or rpg) in Settings."));
+    }
+    let tag = sessionConfigTag();
+    let cfgName = chatCfg.chat ? chatCfg.chat.name : null;
+    let ownCopy = tag && cfgName && cfgName.endsWith(tag);
+    let hint = ownCopy
+        ? "This chat has its own copy of its config. Changes apply from the next message, where the prompt template uses character fields."
+        : "Changing a character gives this chat its own copy of " + (cfgName ? "\u201C" + cfgName + "\u201D" : "its config") + ", so other chats using it are unaffected. Changes apply from the next message, where the prompt template uses character fields.";
+    return m("div", { class: "p-3", "data-testid": "chat-panel-characters" }, [
+        notes,
+        card("system", "Assistant character"),
+        card("user", "User character"),
+        m("div", { class: "text-[11px] text-gray-400 px-1", "data-testid": "chat-char-hint" }, hint)
+    ]);
+}
+
+function renderPanelTab(info) {
+    switch (panelTab) {
+        case "context": return m(ContextPanel.PanelView);
+        case "memories": return m(MemoryPanel.PanelView);
+        case "characters": return renderCharactersTab();
+        case "debug": return m("div", { class: "p-3", "data-testid": "chat-llm-debug-drawer" }, info ? m(LLMDebugPanel.SessionView, { info: info }) : null);
+        default: return renderSettingsTab();
+    }
+}
+
+function renderSidePanel(info) {
+    if (!panelOpen || !inst) return null;
+    /// The memory list is an accordion meant for the old narrow sidebar; in its own tab it starts open.
+    if (panelTab === "memories" && !MemoryPanel.isExpanded()) MemoryPanel.toggle();
+    return m("aside", {
+        class: "w-80 shrink-0 flex flex-col min-h-0 border-l border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-xl",
+        style: "contain: layout style;",
+        "aria-label": "Conversation panel",
+        "data-testid": "chat-side-panel"
+    }, [
+        m("div", { class: "flex items-center gap-0.5 px-2 h-12 border-b border-gray-200 dark:border-gray-800 shrink-0", role: "tablist" },
+            PANEL_TABS.map(function(t) {
+                let active = panelTab === t.id;
+                return m("button", {
+                    type: "button",
+                    role: "tab",
+                    "aria-selected": active ? "true" : "false",
+                    class: "inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs " + (active
+                        ? "bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-white font-medium"
+                        : "text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"),
+                    title: t.title,
+                    "data-testid": "chat-panel-tab-" + t.id,
+                    onclick: function() { panelTab = t.id; m.redraw(); }
+                }, [
+                    m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, t.icon),
+                    active ? m("span", t.title) : null
+                ]);
+            }).concat([
+                m("div", { class: "ml-auto" }, iconButton("close", "Close panel", function() { panelOpen = false; m.redraw(); }, { size: 18 }))
+            ])
+        ),
+        m("div", { class: "flex-1 min-h-0 overflow-y-auto", role: "tabpanel" }, renderPanelTab(info))
+    ]);
+}
+
+// ── Composer ────────────────────────────────────────────────────────
+
+function autoGrow(el) {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4)) + "px";
+}
+
+function cancelEdits() {
+    editMode = false;
+    deletedIndices.clear();
+    clearFormattedCache();
+    m.redraw();
+}
+
+function renderEditBar() {
+    if (!editMode) return null;
+    let n = deletedIndices.size;
+    return m("div", {
+        class: "flex items-center gap-2 px-3 py-2 mb-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-800 dark:text-amber-200",
+        "data-testid": "chat-edit-bar"
+    }, [
+        m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, "edit_note"),
+        m("span", "Editing messages" + (n ? " · " + n + " marked for deletion" : "")),
+        m("button", {
+            type: "button",
+            class: "ml-auto px-2.5 py-1 rounded-md hover:bg-amber-100 dark:hover:bg-amber-900/40",
+            title: "Cancel edits",
+            onclick: cancelEdits
+        }, "Cancel"),
+        m("button", {
+            type: "button",
+            class: "px-2.5 py-1 rounded-md bg-blue-600 text-white hover:bg-blue-500",
+            title: "Save edits",
+            onclick: saveEdits
+        }, "Save")
+    ]);
+}
+
+function renderComposerTools() {
+    if (!inst) return [];
+    let tools = [];
+    if (chatCfg.system) {
+        tools.push(m("div", { class: "relative" }, [
+            iconButton("psychology_alt", "Memory Gossip", function() {
+                let personId = chatCfg.system.objectId;
+                GossipPanel.toggle(personId, {}, function(content) {
+                    let input = document.querySelector("[name='chatmessage']");
+                    if (input) {
+                        input.value = (input.value ? input.value + " " : "") + content;
+                        autoGrow(input);
+                        input.focus();
+                    }
+                    GossipPanel.hide();
+                });
+            }, { active: GossipPanel.isVisible(), size: 18 }),
+            m(GossipPanel.PanelView, { above: true })
+        ]));
+    }
+    // Scene gallery (with Generate button inside; auto-opens generator when empty)
+    tools.push(m("div", { class: "relative" }, [
+        iconButton("landscape", "Scene Gallery", function() {
+            SceneGenerator.openSceneGallery(inst.api.objectId(), chatCfg, function(result) {
+                // Append scene result to chat
+                if (result && result.content) {
+                    chatCfg.history.messages.push({ role: "assistant", content: result.content });
+                    m.redraw();
+                }
+            });
+        }, { size: 18 }),
+        m(SceneGenerator.PanelView)
+    ]));
+    // Emoji picker (copies the clicked emoji). Ships with the `media` feature.
+    if (isEnabled('media')) {
+        tools.push(m("div", { class: "relative" }, [
+            iconButton("add_reaction", "Emoji picker (click an emoji to copy it)", function() {
+                ensureEmoji().then(function(api) { if (api) api.open(); });
+            }, { size: 18, attrs: { "data-testid": "chat-emoji" } }),
+            emojiApi ? emojiApi.panel({ alignLeft: true }) : null
+        ]));
+    }
+    return tools;
+}
 
 function renderInput() {
     // Allow typing while streaming (will interrupt), disable only when pending non-stream
-    let disabled = !inst || (chatCfg.pending && !chatCfg.streaming);
+    let waiting = isFirstMessageWaiting();
+    let disabled = !inst || (chatCfg.pending && !chatCfg.streaming) || waiting;
+    let model = chatCfg.chat && chatCfg.chat.model ? chatCfg.chat.model : null;
+    let sendKey = /Mac|iPhone|iPad/.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "Cmd" : "Ctrl";
 
-    return m("div", { class: "border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 shrink-0" }, [
-        m("form", {
-            class: "flex gap-2",
-            onsubmit: function(e) {
-                e.preventDefault();
-                let input = e.target.querySelector("[name='chatmessage']");
-                if (input && input.value.trim()) {
-                    doSend(input.value.trim());
-                    input.value = "";
-                }
-            }
-        }, [
-            m("input", {
-                type: "text",
-                name: "chatmessage",
-                class: "flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50",
-                placeholder: disabled ? "Select or create a session..." : "Type a message...",
-                disabled: disabled,
-                onkeydown: function(e) {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        e.target.form.requestSubmit();
+    return m("div", { class: "shrink-0 px-4 pt-2 pb-3 bg-white dark:bg-gray-950" }, [
+        m("div", { class: "w-full px-2 md:px-6", "data-testid": "chat-composer-column" }, [
+            m(ChainManager.ProgressView),
+            renderEditBar(),
+            renderFirstMessageBar(),
+            m("form", {
+                class: "rounded-2xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm px-3 pt-2 pb-1.5 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500" + (disabled ? " opacity-70" : ""),
+                onsubmit: function(e) {
+                    e.preventDefault();
+                    let input = e.target.querySelector("[name='chatmessage']");
+                    if (input && input.value.trim()) {
+                        doSend(input.value.trim());
+                        input.value = "";
+                        autoGrow(input);
                     }
                 }
-            }),
-            chatCfg.streaming
-                ? m("button", {
-                    type: "button",
-                    class: "px-4 py-2 rounded-lg bg-red-600 text-white text-sm hover:bg-red-500",
-                    onclick: function() {
-                        if (inst) LLMConnector.cancelStream(inst.entity);
-                    }
-                }, "Stop")
-                : m("button", {
-                    type: "submit",
-                    class: "px-4 py-2 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-500 disabled:opacity-50",
-                    disabled: disabled
-                }, "Send")
+            }, [
+                m("div", { class: "flex items-end gap-2" }, [
+                    m("textarea", {
+                        name: "chatmessage",
+                        rows: 1,
+                        class: "flex-1 resize-none bg-transparent border-0 outline-none focus:ring-0 text-sm text-gray-800 dark:text-white placeholder-gray-400 py-1.5 overflow-y-auto disabled:cursor-not-allowed",
+                        style: "max-height:40vh",
+                        placeholder: waiting ? "Waiting for attachments to finish…" : (disabled ? "Select or create a session..." : "Type a message..."),
+                        disabled: disabled,
+                        oninput: function(e) { autoGrow(e.target); },
+                        onkeydown: function(e) {
+                            if (e.key !== "Enter" || e.isComposing) return;
+                            /// Enter-sends mode: Enter sends, Shift+Enter is a new line. New-line mode: Enter is a
+                            /// new line (textarea default), Ctrl/Cmd+Enter sends.
+                            let send = enterSends ? !e.shiftKey : (e.ctrlKey || e.metaKey);
+                            if (send) {
+                                e.preventDefault();
+                                e.target.form.requestSubmit();
+                            }
+                        }
+                    }),
+                    chatCfg.streaming
+                        ? m("button", {
+                            type: "button",
+                            class: "shrink-0 mb-0.5 w-8 h-8 rounded-full bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-900 inline-flex items-center justify-center hover:opacity-80",
+                            title: "Stop",
+                            onclick: function() {
+                                if (inst) LLMConnector.cancelStream(inst.entity);
+                            }
+                        }, [m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "stop"), m("span", { class: "sr-only" }, "Stop")])
+                        : m("button", {
+                            type: "submit",
+                            class: "shrink-0 mb-0.5 w-8 h-8 rounded-full bg-blue-600 text-white inline-flex items-center justify-center hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed",
+                            title: "Send",
+                            disabled: disabled
+                        }, [m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "arrow_upward"), m("span", { class: "sr-only" }, "Send")])
+                ]),
+                m("div", { class: "flex items-center gap-0.5 mt-1 -ml-1" }, [
+                    renderComposerTools(),
+                    m("button", {
+                        type: "button",
+                        class: "ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs hover:bg-gray-100 dark:hover:bg-gray-800 " + (enterSends ? "text-gray-500 dark:text-gray-400" : "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30"),
+                        title: enterSends ? "Enter sends — click to make Enter add a new line (" + sendKey + "+Enter sends)" : "Enter adds a new line (" + sendKey + "+Enter sends) — click to make Enter send",
+                        "aria-pressed": enterSends ? "false" : "true",
+                        "data-testid": "chat-enter-mode",
+                        onclick: function() { setEnterSends(!enterSends); }
+                    }, [
+                        m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, enterSends ? "keyboard_return" : "wrap_text"),
+                        m("span", { class: "hidden sm:inline" }, enterSends ? "Enter sends" : "Multi-line")
+                    ]),
+                    model ? m("button", {
+                        type: "button",
+                        class: "inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 max-w-[220px]",
+                        title: "Conversation settings",
+                        "data-testid": "chat-model-chip",
+                        onclick: function() { togglePanel("settings"); }
+                    }, [
+                        m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "neurology"),
+                        m("span", { class: "truncate" }, model),
+                        m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "expand_more")
+                    ]) : null
+                ])
+            ]),
+            m("div", { class: "text-center text-[11px] text-gray-400 mt-1.5", "data-testid": "chat-enter-hint" }, enterSends
+                ? "Enter to send · Shift+Enter for a new line"
+                : "Enter for a new line · " + sendKey + "+Enter to send")
         ])
     ]);
 }
@@ -1461,22 +1737,15 @@ function renderNewSessionDialog() {
 
 function renderEmptyState() {
     return m("div", { class: "flex-1 flex items-center justify-center" }, [
-        m("div", { class: "text-center p-8" }, [
-            m("span", { class: "material-symbols-outlined text-gray-300 dark:text-gray-600", style: "font-size:64px" }, "chat"),
-            m("p", { class: "mt-4 text-gray-500 dark:text-gray-400" }, "Select a conversation or create a new one"),
+        m("div", { class: "text-center p-8 max-w-md" }, [
+            m("div", { class: "mx-auto w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center" },
+                m("span", { class: "material-symbols-outlined text-blue-600 dark:text-blue-400", style: "font-size:32px" }, "forum")),
+            m("h3", { class: "mt-4 text-lg font-semibold text-gray-800 dark:text-gray-100" }, "Start a conversation"),
+            m("p", { class: "mt-1 text-sm text-gray-500 dark:text-gray-400" }, "Select a conversation or create a new one"),
             m("button", {
-                class: "mt-4 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-500",
-                onclick: async function() {
-                    showNewSession = true;
-                    newSessionSelectedChatConfig = null;
-                    newSessionSelectedPromptConfig = null;
-                    newSessionSelectedPromptTemplate = null;
-                    newSessionName = "";
-                    m.redraw();
-                    await loadNewSessionDefaults();
-                    await updateNewSessionDefaultName();
-                }
-            }, "New Session")
+                class: "mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-500",
+                onclick: openNewSession
+            }, [m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "edit_square"), "New Session"])
         ])
     ]);
 }
@@ -1511,29 +1780,26 @@ const chatView = {
     view: function() {
         let debugInfo = sessionDebugInfo();
         if (debugInfo) LLMDebugPanel.setLastChatSession(debugInfo);
-        return m("div", { class: "flex flex-1 w-full bg-white dark:bg-gray-950 min-h-0" }, [
-            // Sidebar (hidden in fullscreen)
-            fullMode ? null : renderSidebar(),
-            // Main chat area
+        return m("div", { class: "relative flex flex-1 w-full bg-white dark:bg-gray-950 min-h-0" }, [
+            // Left: sessions (hidden in fullscreen)
+            renderSessionsSidebar(),
+            // Center: header, messages, composer
             m("div", { class: "flex-1 flex flex-col min-w-0" }, [
                 renderToolbar(),
-                renderDebugDrawer(debugInfo),
-                m(ChainManager.ProgressView),
-                // Portrait header (Ux7 style)
-                inst ? renderPortraitHeader() : null,
-                // Messages area
                 inst ? m("div", {
-                    class: "flex-1 overflow-y-auto p-4",
+                    class: "flex-1 overflow-y-auto",
                     style: "contain: layout style;",
                     oncreate: function(vnode) { scrollToBottom(vnode.dom, true); },
                     onupdate: function(vnode) { scrollToBottom(vnode.dom); }
-                }, [
+                }, m("div", { class: "w-full px-4 md:px-10 py-6", "data-testid": "chat-message-column" }, [
                     renderMessages(),
                     renderStreamingMessage(),
                     renderPendingIndicator()
-                ]) : renderEmptyState(),
+                ])) : renderEmptyState(),
                 renderInput()
             ]),
+            // Right: conversation panel (settings / context / memories / characters / LLM debug)
+            renderSidePanel(debugInfo),
             // Overlays
             m(ChatSetupWizard.WizardView),
             m(ObjectPicker.PickerView),
@@ -1596,16 +1862,7 @@ async function initChatView() {
     });
 
     // Wire new session button in ConversationManager
-    ConversationManager.onNewSession(async function() {
-        showNewSession = true;
-        newSessionSelectedChatConfig = null;
-        newSessionSelectedPromptConfig = null;
-        newSessionSelectedPromptTemplate = null;
-        newSessionName = "";
-        m.redraw();
-        await loadNewSessionDefaults();
-        await updateNewSessionDefaultName();
-    });
+    ConversationManager.onNewSession(openNewSession);
 
     // Register policy event display
     LLMConnector.onPolicyEvent(function(evt) {
@@ -1622,8 +1879,10 @@ async function initChatView() {
     // Load conversation list
     await ConversationManager.load();
 
-    // Execute pending analysis if any
-    if (AnalysisManager.getActiveAnalysis()) {
+    // Execute a pending quick chat (top menu) or analysis, if any
+    if (quickChat.peek()) {
+        await executeQuickChat(quickChat.take());
+    } else if (AnalysisManager.getActiveAnalysis()) {
         await AnalysisManager.executePending();
     } else {
         ConversationManager.autoSelectFirst();
@@ -1632,9 +1891,186 @@ async function initChatView() {
     m.redraw();
 }
 
-/// Exported for Vitest (src/test/chatToolbarOverflow.test.js): select a session and render the toolbar /
-/// debug drawer without mounting the whole route (whose oninit needs the chat library on the server).
-export { pickSession, renderToolbar, renderDebugDrawer, sessionDebugInfo, confirmClearHistory };
+// ── Quick chat (top menu box, chat/quickChat.js) ────────────────────
+
+/// { objectId, text, waitForContext }: the quick chat's first message, sent once pickSession has peeked the new
+/// session. With attachments it is HELD until the session's context reports no summarization in flight, so the
+/// model answers with the document's summary/embeddings available (a message sent while they were still being
+/// built got "I can't provide information on that", 2026-12-23). "Send now" skips the wait.
+let pendingFirstMessage = null;
+/// What the hold bar shows: { label, current, total } from the context endpoint, or null.
+let firstMessageStatus = null;
+let _firstMessageTimer = 0;
+let _firstMessagePollMs = 3000;
+/// Vitest: shorten the poll.
+function _setFirstMessagePollMs(ms) { _firstMessagePollMs = ms; }
+
+function isFirstMessageWaiting() {
+    return !!(pendingFirstMessage && pendingFirstMessage.waitForContext && inst && pendingFirstMessage.objectId === inst.api.objectId());
+}
+
+function stopFirstMessageWait() {
+    if (_firstMessageTimer) { clearTimeout(_firstMessageTimer); _firstMessageTimer = 0; }
+}
+
+function sendFirstMessageNow() {
+    let p = pendingFirstMessage;
+    stopFirstMessageWait();
+    if (!p || !inst || inst.api.objectId() !== p.objectId) return;
+    pendingFirstMessage = null;
+    firstMessageStatus = null;
+    doSend(p.text);
+    m.redraw();
+}
+
+/// Summarization progress of the refs still in flight, for the hold bar.
+function contextProgress(ctx) {
+    let refs = ctx && ctx.contextRefs ? ctx.contextRefs.filter(function(r) { return r.summarizing; }) : [];
+    if (!refs.length) return { label: "Preparing attachments", current: 0, total: 0 };
+    let r = refs[0];
+    return {
+        label: "Summarizing " + (r.name || "attachment") + (refs.length > 1 ? " (+" + (refs.length - 1) + " more)" : ""),
+        current: r.summaryCurrent || 0,
+        total: r.summaryTotal || 0
+    };
+}
+
+/// Poll GET /rest/chat/context/{id} until nothing is summarizing, then send. Pauses (no reschedule) while another
+/// session is selected; pickSession resumes it when this one is selected again.
+/// "Stop summarizing" on the hold bar: cancels every summarization running for the held session (the whole
+/// job — remaining chunks and reduce — not just the in-flight LLM call). The poll keeps running and sends the
+/// held message once the server reports summarizing=false. Separate from firstMessageStatus, which each poll replaces.
+let _firstMessageStopping = false;
+async function stopFirstMessageSummaries() {
+    let p = pendingFirstMessage;
+    if (!p || _firstMessageStopping) return;
+    _firstMessageStopping = true;
+    m.redraw();
+    try {
+        await m.request({ method: 'POST', url: applicationPath + "/rest/chat/summarize/cancel", withCredentials: true, body: { sessionId: p.objectId } });
+    } catch (e) {
+        console.warn("[quickChat] stop summarize failed", e);
+        _firstMessageStopping = false;
+        page.toast("error", "Could not stop summarizing: " + (e && e.message ? e.message : e));
+        m.redraw();
+    }
+}
+
+function startFirstMessageWait() {
+    stopFirstMessageWait();
+    _firstMessageStopping = false;
+    let p = pendingFirstMessage;
+    if (!p) return;
+    firstMessageStatus = firstMessageStatus || { label: "Preparing attachments", current: 0, total: 0 };
+    m.redraw();
+    let tick = async function() {
+        _firstMessageTimer = 0;
+        if (pendingFirstMessage !== p || !inst || inst.api.objectId() !== p.objectId) return;
+        let ctx = null;
+        try {
+            ctx = await m.request({ method: 'GET', url: applicationPath + "/rest/chat/context/" + p.objectId, withCredentials: true });
+        } catch (e) {
+            console.warn("[quickChat] context poll failed", e);
+        }
+        if (pendingFirstMessage !== p) return; // sent ("Send now") or replaced meanwhile
+        if (ctx && !ctx.summarizing) { sendFirstMessageNow(); return; }
+        firstMessageStatus = contextProgress(ctx);
+        m.redraw();
+        if (!inst || inst.api.objectId() !== p.objectId) return;
+        _firstMessageTimer = setTimeout(tick, _firstMessagePollMs);
+    };
+    tick();
+}
+
+function renderFirstMessageBar() {
+    if (!isFirstMessageWaiting()) return null;
+    let st = firstMessageStatus || { label: "Preparing attachments", current: 0, total: 0 };
+    let text = pendingFirstMessage.text;
+    return m("div", {
+        class: "flex items-start gap-2 px-3 py-2 mb-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 text-xs text-blue-900 dark:text-blue-100",
+        "data-testid": "chat-first-message-bar"
+    }, [
+        m("span", { class: "material-symbols-outlined animate-spin mt-0.5", style: "font-size:16px" }, "progress_activity"),
+        m("div", { class: "min-w-0 flex-1" }, [
+            m("div", { "data-testid": "chat-first-message-status" }, st.label + (st.total ? " " + st.current + "/" + st.total : "") + "… your message is sent when it finishes."),
+            m("div", { class: "mt-0.5 opacity-70 truncate", title: text }, "“" + text + "”")
+        ]),
+        m("button", {
+            type: "button",
+            class: "shrink-0 px-2.5 py-1 rounded-md border border-red-300 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-900/30 disabled:opacity-50",
+            title: "Stop summarizing the attachments (the whole job, not just the current LLM call). Your message is sent once it has stopped.",
+            "data-testid": "chat-first-message-stop",
+            disabled: _firstMessageStopping,
+            onclick: stopFirstMessageSummaries
+        }, _firstMessageStopping ? "Stopping…" : "Stop summarizing"),
+        m("button", {
+            type: "button",
+            class: "shrink-0 px-2.5 py-1 rounded-md bg-blue-600 text-white hover:bg-blue-500",
+            title: "Send now without waiting for the attachments",
+            "data-testid": "chat-first-message-send-now",
+            onclick: sendFirstMessageNow
+        }, "Send now")
+    ]);
+}
+
+/// Session name for a quick chat: the start of the text (the server retitles after the first exchange) plus a
+/// time suffix so two quick chats with the same opening never collide on name.
+function quickChatName(text) {
+    let t = text.replace(/\s+/g, " ").trim();
+    if (t.length > 40) t = t.substring(0, 40).trim() + "…";
+    let d = new Date();
+    let pad = function(n) { return (n < 10 ? "0" : "") + n; };
+    return t + " " + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+/**
+ * Create an Open Chat session (library "Open Chat" config + "openChat" template), attach the captured
+ * objects, select it and send the text as the first message. Exported for Vitest.
+ */
+async function executeQuickChat(qc) {
+    if (!qc || !qc.text) return null;
+    let cc = await LLMConnector.resolveConfig("Open Chat");
+    if (!cc) cc = await LLMConnector.resolveConfig("generalChat");
+    let pt = await LLMConnector.resolveTemplate("openChat");
+    if (!cc) {
+        page.toast("error", "Quick chat: the \"Open Chat\" config was not found in the chat library.");
+        ConversationManager.autoSelectFirst();
+        return null;
+    }
+    let req = await ConversationManager.createSession(quickChatName(qc.text), cc, null, pt);
+    if (!req || !req.objectId) {
+        page.toast("error", "Quick chat: failed to create the session.");
+        ConversationManager.autoSelectFirst();
+        return null;
+    }
+    /// Attach with the NEW session's id explicitly. ContextPanel.attach posts to its module-level session, and
+    /// ContextPanel.load skips (without switching) while another load is in flight — through it, a quick chat
+    /// could attach to whichever session was loaded before.
+    let attachments = qc.attachments || [];
+    let failed = 0;
+    for (let a of attachments) {
+        let body = { sessionId: req.objectId, attachType: a.attachType === "tag" ? "tag" : "context", objectId: a.objectId };
+        if (body.attachType === "context") body.objectType = a.schema;
+        try {
+            await m.request({ method: 'POST', url: applicationPath + "/rest/chat/context/attach", withCredentials: true, body: body });
+        } catch (e) {
+            failed++;
+            console.error("[quickChat] attach failed for " + a.schema + " " + a.objectId, e);
+        }
+    }
+    if (failed) page.toast("warn", "Quick chat: " + failed + " of " + attachments.length + " attachment(s) could not be attached.");
+    firstMessageStatus = null;
+    pendingFirstMessage = { objectId: req.objectId, text: qc.text, waitForContext: attachments.length > 0 };
+    await ConversationManager.refresh();
+    ConversationManager.selectSession(req);
+    m.redraw();
+    return req;
+}
+
+/// Exported for Vitest (src/test/chatToolbarOverflow.test.js): select a session and render the header /
+/// conversation panel / composer without mounting the whole route (whose oninit needs the chat library on
+/// the server).
+export { pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, confirmClearHistory, executeQuickChat, quickChatName, _setFirstMessagePollMs };
 
 // ── Route export ────────────────────────────────────────────────────
 

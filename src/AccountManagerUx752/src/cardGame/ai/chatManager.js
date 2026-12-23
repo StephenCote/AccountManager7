@@ -63,7 +63,8 @@ class CardGameChatManager extends CardGameLLM {
             chatName,
             "CardGame NPC Chat Prompt",
             systemPrompt,
-            0.8  // Higher temperature for varied dialogue
+            0.8,  // Higher temperature for varied dialogue (applied when the config is first created)
+            "cardGame.npc.chat"
         );
         if (ok) console.log("[CardGameChatManager] Initialized for NPC:", this.npcName, "vs Player:", this.playerName);
         return ok;

@@ -67,10 +67,13 @@ const GossipPanel = {
     isVisible: function() { return _visible; },
 
     PanelView: {
-        view: function() {
+        /// attrs.above: open upward from a left-side anchor (the chat composer's tool row) instead of
+        /// dropping down from a right-side toolbar button.
+        view: function(vnode) {
             if (!_visible) return null;
+            let place = vnode.attrs && vnode.attrs.above ? "left-0 bottom-full mb-1" : "right-0 top-full mt-1";
 
-            return m("div", { class: "absolute right-0 top-full mt-1 w-80 max-h-96 overflow-y-auto bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-40" }, [
+            return m("div", { class: "absolute " + place + " w-80 max-h-96 overflow-y-auto bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-40" }, [
                 // Header
                 m("div", { class: "flex items-center justify-between px-3 py-2 border-b border-gray-200 dark:border-gray-700" }, [
                     m("span", { class: "text-sm font-semibold text-gray-700 dark:text-gray-200" }, "Memory Gossip"),

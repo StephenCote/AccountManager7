@@ -579,12 +579,15 @@ public class ChatService {
 				}
 				case "systemCharacter":
 				case "userCharacter": {
-					BaseRecord chatConfig = OlioUtil.getFullRecord(chatReq.get("chatConfig"));
-					if (chatConfig == null) return Response.status(404).entity("{\"error\":\"Session has no chatConfig\"}").build();
+					if (chatReq.get("chatConfig") == null) return Response.status(404).entity("{\"error\":\"Session has no chatConfig\"}").build();
 					BaseRecord character = findByObjectId(user, OlioModelNames.MODEL_CHAR_PERSON, objectId);
 					if (character == null) return Response.status(404).entity("{\"error\":\"Character not found\"}").build();
-					chatConfig.set(attachType, character);
-					IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig);
+					/// The persona lives on the chat config: change it on this session's own copy, never a shared config
+					BaseRecord chatConfig = ChatUtil.getOrForkSessionChatConfig(user, chatReq);
+					if (chatConfig == null) return Response.status(403).entity("{\"error\":\"Could not create this session's chat config\"}").build();
+					if (!ChatUtil.setConfigCharacter(user, chatConfig, attachType, character)) {
+						return Response.status(403).entity("{\"error\":\"Could not update this session's chat config\"}").build();
+					}
 					break;
 				}
 				case "context": {
@@ -607,6 +610,11 @@ public class ChatService {
 
 					BaseRecord updateResult = IOSystem.getActiveContext().getAccessPoint().update(user, chatReq);
 					logger.info("Update result: " + (updateResult != null ? "success" : "FAILED"));
+
+					/// A character is described live on each turn (ChatUtil.getCharacterCitation): no embedding, no summary
+					if (ChatUtil.isDescribedContext(objectType)) {
+						return contextResult(true, attachType, null, false);
+					}
 
 					/// Auto-vectorize if no vectors exist for this object
 					autoVectorize(user, contextObj, objectType);
@@ -673,10 +681,12 @@ public class ChatService {
 			switch (detachType) {
 				case "systemCharacter":
 				case "userCharacter": {
-					BaseRecord chatConfig = OlioUtil.getFullRecord(chatReq.get("chatConfig"));
-					if (chatConfig == null) return Response.status(404).entity("{\"error\":\"Session has no chatConfig\"}").build();
-					chatConfig.set(detachType, null);
-					IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig);
+					if (chatReq.get("chatConfig") == null) return Response.status(404).entity("{\"error\":\"Session has no chatConfig\"}").build();
+					BaseRecord chatConfig = ChatUtil.getOrForkSessionChatConfig(user, chatReq);
+					if (chatConfig == null) return Response.status(403).entity("{\"error\":\"Could not create this session's chat config\"}").build();
+					if (!ChatUtil.setConfigCharacter(user, chatConfig, detachType, null)) {
+						return Response.status(403).entity("{\"error\":\"Could not update this session's chat config\"}").build();
+					}
 					break;
 				}
 				case "context":
@@ -832,11 +842,16 @@ public class ChatService {
 			BaseRecord user = ServiceUtil.getPrincipalUser(request);
 			if (user == null) return Response.status(401).entity("{\"error\":\"Not authenticated\"}").build();
 
-			BaseRecord body = RecordFactory.importRecord(ModelNames.MODEL_SELF, json);
-			String sessionId = body.get("sessionId");
-			String objectId = body.get("objectId");
+			JsonNode body = parseBody(json);
+			if (body == null) return Response.status(400).entity("{\"error\":\"Invalid request body\"}").build();
+			String sessionId = bodyText(body, "sessionId");
+			String objectId = bodyText(body, "objectId");
 
 			if (sessionId == null) return Response.status(400).entity("{\"error\":\"sessionId required\"}").build();
+			/// Only a caller who can read the session may stop its summarizations (PBAC, as retrySummarize does).
+			if (findByObjectId(user, OlioModelNames.MODEL_CHAT_REQUEST, sessionId) == null) {
+				return Response.status(404).entity("{\"error\":\"Session not found\"}").build();
+			}
 
 			Map<String, SummarizeProgress> inFlight = summarizingRefs.get(sessionId);
 			if (inFlight == null || inFlight.isEmpty()) {
@@ -876,9 +891,10 @@ public class ChatService {
 			BaseRecord user = ServiceUtil.getPrincipalUser(request);
 			if (user == null) return Response.status(401).entity("{\"error\":\"Not authenticated\"}").build();
 
-			BaseRecord body = RecordFactory.importRecord(ModelNames.MODEL_SELF, json);
-			String sessionId = body.get("sessionId");
-			String objectId = body.get("objectId");
+			JsonNode body = parseBody(json);
+			if (body == null) return Response.status(400).entity("{\"error\":\"Invalid request body\"}").build();
+			String sessionId = bodyText(body, "sessionId");
+			String objectId = bodyText(body, "objectId");
 
 			if (sessionId == null || objectId == null) {
 				return Response.status(400).entity("{\"error\":\"sessionId and objectId required\"}").build();
@@ -1025,6 +1041,28 @@ public class ChatService {
 			logger.error("Failed to create contextRef instance", e);
 			return null;
 		}
+	}
+
+	/// Plain JSON request bodies ({sessionId, objectId}) for the summarize cancel/retry endpoints. These used to go
+	/// through RecordFactory.importRecord(ModelNames.MODEL_SELF, json): "$self" is a foreign-field marker, not a
+	/// model, and its '$' broke importRecord's replaceFirst ("Illegal group reference"), so both endpoints always
+	/// failed with 500 and no summarization could be stopped or re-run (found 2026-12-23).
+	private static JsonNode parseBody(String json) {
+		if (json == null || json.isBlank()) return null;
+		try {
+			JsonNode n = new ObjectMapper().readTree(json);
+			return (n != null && n.isObject()) ? n : null;
+		} catch (Exception e) {
+			logger.warn("Invalid JSON request body: " + e.getMessage());
+			return null;
+		}
+	}
+
+	private static String bodyText(JsonNode body, String field) {
+		JsonNode n = body.get(field);
+		if (n == null || n.isNull()) return null;
+		String s = n.asText();
+		return (s == null || s.isBlank()) ? null : s;
 	}
 
 	private BaseRecord findByObjectId(BaseRecord user, String modelName, String objectId) {

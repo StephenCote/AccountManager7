@@ -3,7 +3,7 @@
  * NOT an API test. Exercises the real saveEdits() code path in chat.js.
  */
 import { test as base, expect } from '@playwright/test';
-import { openChat } from './helpers/nav.js';
+import { openChat, ensureChatSessionsSidebar, chatSessionRows, chatMessageArea, clickChatMenuItem } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
 import { ensureSharedTestUser } from './helpers/api.js';
@@ -33,12 +33,8 @@ test.describe('Chat edit UI flow', () => {
             await expect(wizardTitle).not.toBeVisible({ timeout: 5000 });
         }
 
-        // Open sessions sidebar and find one with messages
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        if (await sessionsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-            await sessionsBtn.click();
-            await page.waitForTimeout(1000);
-        }
+        // Sessions sidebar (open by default); find a session with messages
+        await ensureChatSessionsSidebar(page);
 
         // Wait for chat to auto-select a session, or click one
         await page.waitForTimeout(3000);
@@ -54,18 +50,13 @@ test.describe('Chat edit UI flow', () => {
         }
 
         // Check if we have messages
-        let messages = page.locator('.overflow-y-auto .mb-3');
+        let messages = chatMessageArea(page).locator('div.flex.mb-3');
         let msgCount = await messages.count();
 
         if (msgCount === 0) {
-            // Try clicking sidebar sessions (not "New" buttons)
-            let sessionsBtn = page.locator('button[title="Sessions"]');
-            if (await sessionsBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-                await sessionsBtn.click();
-                await page.waitForTimeout(1000);
-            }
-            // Click session items that have text content (not icon-only buttons)
-            let sessionItems = page.locator('.overflow-y-auto .truncate');
+            // Try clicking sidebar session rows
+            await ensureChatSessionsSidebar(page);
+            let sessionItems = chatSessionRows(page).locator('span.text-sm.truncate');
             let count = await sessionItems.count();
             for (let i = 0; i < Math.min(count, 5); i++) {
                 await sessionItems.nth(i).click();
@@ -83,10 +74,10 @@ test.describe('Chat edit UI flow', () => {
             return;
         }
 
-        // Click edit mode
-        let editBtn = page.locator('button[title="Edit messages"]');
-        await expect(editBtn).toBeVisible({ timeout: 5000 });
-        await editBtn.click();
+        // Enter edit mode (session menu > Edit messages); the edit bar appears above the composer
+        await clickChatMenuItem(page, 'Edit messages');
+        let editBar = page.locator('[data-testid="chat-edit-bar"]');
+        await expect(editBar).toBeVisible({ timeout: 5000 });
         await page.waitForTimeout(1000);
 
         // Find textareas
@@ -97,7 +88,7 @@ test.describe('Chat edit UI flow', () => {
         if (taCount === 0) {
             console.log('FAIL: No textareas in edit mode');
             // Log what's in the DOM
-            let html = await page.locator('.overflow-y-auto').first().innerHTML().catch(() => 'N/A');
+            let html = await chatMessageArea(page).innerHTML().catch(() => 'N/A');
             console.log('Messages area HTML (first 500): ' + html.substring(0, 500));
             await screenshot(page, 'chat-edit-ui-no-textareas');
             expect(taCount).toBeGreaterThan(0);
@@ -132,8 +123,8 @@ test.describe('Chat edit UI flow', () => {
             }
         });
 
-        // Click save
-        let saveBtn = page.locator('button[title="Save edits"]');
+        // Click save (edit bar)
+        let saveBtn = editBar.locator('button[title="Save edits"]');
         await expect(saveBtn).toBeVisible({ timeout: 3000 });
         await saveBtn.click();
 
@@ -170,10 +161,11 @@ test.describe('Chat edit UI flow', () => {
             errors.forEach(e => console.log('  ' + e.text));
         }
 
-        // Now verify: click edit mode again
-        editBtn = page.locator('button[title="Edit messages"]');
-        if (await editBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-            await editBtn.click();
+        // Now verify: enter edit mode again (save leaves edit mode)
+        await expect(editBar).toHaveCount(0, { timeout: 10000 });
+        {
+            await clickChatMenuItem(page, 'Edit messages');
+            await expect(editBar).toBeVisible({ timeout: 5000 });
             await page.waitForTimeout(1000);
 
             textareas = page.locator('textarea[id^="editMessage-"]');
@@ -187,7 +179,7 @@ test.describe('Chat edit UI flow', () => {
                 // Restore original
                 if (persisted) {
                     await textareas.first().fill(original);
-                    saveBtn = page.locator('button[title="Save edits"]');
+                    saveBtn = editBar.locator('button[title="Save edits"]');
                     if (await saveBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
                         await saveBtn.click();
                         await page.waitForTimeout(5000);

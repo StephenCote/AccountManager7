@@ -1,10 +1,11 @@
 /**
  * @vitest-environment jsdom
  *
- * Chat UX cleanup: the chat toolbar keeps session icon / bg-activity / Edit / Gossip / Scenes and moves
- * Export, Portraits, Fullscreen, LLM Debug, Clear history and Delete session into a more_vert overflow
- * (components/contextMenu.js). Clear history now asks first (components/dialogCore.js Dialog.confirm).
- * Debug-only info moved into LLMDebugPanel.SessionView, rendered in the chat's LLM Debug drawer.
+ * Chat layout (chatbox-style, 2026-12-23): the header keeps title / bg-activity / the Conversation panel
+ * toggle / a session menu (components/contextMenu.js) holding Edit messages, Export, LLM Debug, Fullscreen,
+ * Clear history and Delete session. Gossip / Scenes / Emoji moved to the composer's tool row. Settings,
+ * Context, Memories, Characters (portraits + character/outfit links) and LLM Debug are tabs of the right-hand
+ * conversation panel. Clear history asks first (components/dialogCore.js Dialog.confirm).
  *
  * Real Mithril renders into jsdom; only the network (m.request, am7client.getFull) is stubbed.
  */
@@ -16,7 +17,8 @@ import { contextMenu, contextMenuComponent } from '../components/contextMenu.js'
 import { ContextPanel } from '../chat/ContextPanel.js';
 import { MemoryPanel } from '../chat/MemoryPanel.js';
 import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
-import { pickSession, renderToolbar, renderDebugDrawer, sessionDebugInfo, chatOverflowItems } from '../features/chat.js';
+import { isEnabled } from '../features.js';
+import { pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, chatOverflowItems } from '../features/chat.js';
 
 const HISTORY = { messages: [{ role: 'user', content: 'hello' }, { role: 'assistant', content: 'hi there' }] };
 const CONTEXT = {
@@ -88,11 +90,18 @@ async function selectTestSession() {
     await waitFor(function () { return chatOverflowItems().some(function (i) { return i.label === 'Export chat'; }); }, 'history + chatConfig to load');
 }
 
-/** Toolbar + the global context menu + the dialog stack, as the app layout renders them. */
+/** Header + conversation panel + composer + the global context menu + the dialog stack, as the app layout renders them. */
 function mountToolbar() {
     root = document.createElement('div');
     document.body.appendChild(root);
-    m.mount(root, { view: function () { return [renderToolbar(), renderDebugDrawer(sessionDebugInfo()), m(contextMenuComponent), Dialog.loadDialogs()]; } });
+    m.mount(root, { view: function () { return [renderToolbar(), renderSidePanel(sessionDebugInfo()), renderInput(), m(contextMenuComponent), Dialog.loadDialogs()]; } });
+}
+
+function panel() { return root.querySelector('[data-testid="chat-side-panel"]'); }
+
+async function closePanelIfOpen() {
+    let close = root && root.querySelector('[data-testid="chat-side-panel"] button[title="Close panel"]');
+    if (close) { close.click(); m.redraw.sync(); }
 }
 
 function titles(sel) {
@@ -114,6 +123,7 @@ describe('chat toolbar overflow', () => {
 
     afterEach(async () => {
         if (contextMenu.items().length) contextMenu.dismiss();
+        await closePanelIfOpen();
         if (root) { m.mount(root, null); root = null; }
         await settle();
         ContextPanel.clear();
@@ -124,23 +134,89 @@ describe('chat toolbar overflow', () => {
         document.body.innerHTML = '';
     });
 
-    it('keeps Edit / Gossip / Scenes visible and moves the rest into the overflow', async () => {
+    it('header has the panel toggle + session menu; Gossip / Scenes / Emoji sit in the composer tool row', async () => {
         await selectTestSession();
         mountToolbar();
-        let visible = titles('[data-chat-toolbar="actions"] button');
-        expect(visible).toContain('Edit messages');
-        expect(visible).toContain('Memory Gossip');
-        expect(visible).toContain('Scene Gallery');
-        expect(visible).toContain('More chat actions');
-        for (let moved of ['Export chat', 'Show portraits', 'Hide portraits', 'Fullscreen', 'Exit fullscreen', 'Clear history', 'Delete session', 'Show thoughts', 'Hide thoughts']) {
-            expect(visible, moved + ' must not be on the visible toolbar').not.toContain(moved);
-        }
+        let header = titles('[data-chat-toolbar="actions"] button');
+        expect(header).toEqual(['Conversation panel', 'More chat actions']);
+
+        let composer = titles('form button');
+        expect(composer).toContain('Memory Gossip');
+        expect(composer).toContain('Scene Gallery');
+        // Emoji ships with the optional media feature (off in this environment unless enabled).
+        expect(composer.includes('Emoji picker (click an emoji to copy it)')).toBe(isEnabled('media'));
+        expect(composer).toContain('Send');
+        expect(composer).toContain('Conversation settings');
+        expect(root.querySelector('[data-testid="chat-model-chip"]').textContent).toContain('qwen3:8b');
+        expect(root.querySelector('form textarea[name="chatmessage"]')).not.toBeNull();
 
         await openOverflow();
         let menuTitles = titles('.context-menu [role="menuitem"]');
-        expect(menuTitles).toEqual(expect.arrayContaining(['Export chat', 'Show portraits', 'Fullscreen', 'Show the LLM debug drawer for this chat', 'Clear history', 'Delete session']));
+        expect(menuTitles).toEqual(['Edit messages', 'Export chat', 'Show the LLM debug panel for this chat', 'Fullscreen', 'Clear history', 'Delete session']);
         let labels = Array.from(root.querySelectorAll('.context-menu [role="menuitem"]')).map(function (b) { return b.querySelector('span:not([aria-hidden])').textContent.trim(); });
-        expect(labels).toEqual(expect.arrayContaining(['Export chat', 'Show portraits', 'Fullscreen', 'LLM Debug', 'Clear history', 'Delete session']));
+        expect(labels).toEqual(['Edit messages', 'Export chat', 'LLM Debug', 'Fullscreen', 'Clear history', 'Delete session']);
+        contextMenu.dismiss();
+    });
+
+    it('Edit messages shows the edit bar above the composer; Cancel leaves edit mode without saving', async () => {
+        await selectTestSession();
+        mountToolbar();
+        expect(root.querySelector('[data-testid="chat-edit-bar"]')).toBeNull();
+        await openOverflow();
+        root.querySelector('.context-menu [title="Edit messages"]').click();
+        m.redraw.sync();
+        let bar = root.querySelector('[data-testid="chat-edit-bar"]');
+        expect(bar).not.toBeNull();
+        expect(bar.querySelector('button[title="Save edits"]')).not.toBeNull();
+        // the session menu now offers Save in place of Edit
+        expect(chatOverflowItems()[0].label).toBe('Save edits');
+        let before = requests.length;
+        bar.querySelector('button[title="Cancel edits"]').click();
+        m.redraw.sync();
+        expect(root.querySelector('[data-testid="chat-edit-bar"]')).toBeNull();
+        expect(chatOverflowItems()[0].label).toBe('Edit messages');
+        expect(requests.length, 'Cancel must not touch the server').toBe(before);
+    });
+
+    it('conversation panel: toggle opens Settings; Characters tab carries the character links; model chip opens Settings', async () => {
+        await selectTestSession();
+        mountToolbar();
+        expect(panel()).toBeNull();
+        root.querySelector('button[title="Conversation panel"]').click();
+        m.redraw.sync();
+        expect(panel()).not.toBeNull();
+        let settings = panel().querySelector('[data-testid="chat-panel-settings"]');
+        expect(settings).not.toBeNull();
+        expect(settings.querySelector('[data-config-row="chatConfig"]').textContent).toContain('Test CC');
+        expect(settings.querySelector('[data-config-row="promptTemplate"]').textContent).toContain('Test PT');
+        expect(settings.querySelector('[data-settings-field="model"]').textContent).toContain('qwen3:8b');
+        expect(settings.querySelector('[data-settings-field="rating"]').textContent).toContain('E');
+        expect(titles('[data-testid="chat-side-panel"] [role="tab"]')).toEqual(['Settings', 'Context', 'Memories', 'Characters', 'LLM Debug']);
+
+        panel().querySelector('[data-testid="chat-panel-tab-characters"]').click();
+        m.redraw.sync();
+        let sysLink = panel().querySelector('[data-testid="chat-char-link-system"]');
+        expect(sysLink.getAttribute('href')).toContain('#!/view/olio.charPerson/sys-1');
+        expect(panel().querySelector('[data-testid="chat-char-link-user"]').getAttribute('href')).toContain('#!/view/olio.charPerson/usr-1');
+
+        panel().querySelector('[data-testid="chat-panel-tab-memories"]').click();
+        m.redraw.sync();
+        expect(MemoryPanel.isExpanded(), 'memories tab opens the memory list expanded').toBe(true);
+
+        panel().querySelector('[data-testid="chat-panel-tab-context"]').click();
+        m.redraw.sync();
+        expect(panel().textContent).toContain('Context');
+
+        panel().querySelector('button[title="Close panel"]').click();
+        m.redraw.sync();
+        expect(panel()).toBeNull();
+
+        root.querySelector('[data-testid="chat-model-chip"]').click();
+        m.redraw.sync();
+        expect(panel().querySelector('[data-testid="chat-panel-settings"]')).not.toBeNull();
+        root.querySelector('[data-testid="chat-model-chip"]').click();
+        m.redraw.sync();
+        expect(panel(), 'chip toggles the Settings tab closed again').toBeNull();
     });
 
     it('Clear history does not clear when the confirm is declined, and clears when accepted', async () => {
@@ -168,7 +244,7 @@ describe('chat toolbar overflow', () => {
         expect(chatOverflowItems().some(function (i) { return i.label === 'Export chat'; }), 'history cleared after accept').toBe(false);
     });
 
-    it('the LLM Debug item opens the drawer with this chat\'s model, configs and session-filtered server rows', async () => {
+    it('the LLM Debug item opens the panel\'s debug tab with this chat\'s model, configs and session-filtered server rows', async () => {
         await selectTestSession();
         mountToolbar();
         expect(root.querySelector('[data-testid="chat-llm-debug-drawer"]')).toBeNull();
@@ -218,8 +294,8 @@ describe('chat toolbar overflow', () => {
         expect(sessionDebugInfo().showMcp).toBe(true);
         root.querySelector('button[title="Hide MCP context in chat"]').click();
 
-        // close the drawer again
-        root.querySelector('button[title="Close LLM debug drawer"]').click();
+        // close the panel again
+        root.querySelector('button[title="Close panel"]').click();
         m.redraw.sync();
         expect(root.querySelector('[data-testid="chat-llm-debug-drawer"]')).toBeNull();
     });

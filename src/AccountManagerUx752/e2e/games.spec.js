@@ -89,6 +89,114 @@ test.describe('Games features', () => {
         await screenshot(page, 'wordgame-board');
     });
 
+    // Word Battle's AI used to read `page.components.chat` / `page.components.llmConnector`, slots nothing in Ux752
+    // registers, so every game toasted "AI features unavailable — playing without AI" without ever calling the server.
+    // Config rule (LLMConnector.ensureDedicatedConfig): use the dedicated "wordBattle.chat" config as-is if it exists,
+    // else clone Open Chat into ~/Chat under that name. This test removes the shared user's copy, starts a game and
+    // checks the config was cloned from Open Chat; behind E2E_LLM_LIVE it sends the game's session a phrase through the
+    // live LLM; then it edits the config's model and starts again to check the edit is kept (no template re-sync).
+    test('word game wires its AI session on start (no "playing without AI")', async ({ page }) => {
+        test.setTimeout(240000);
+        const api = (method, path, body) => page.evaluate(async ({ method, path, body }) => {
+            let r = await fetch('/AccountManagerService7/rest' + path, {
+                method, credentials: 'include', headers: { 'Content-Type': 'application/json' },
+                body: body ? JSON.stringify(body) : undefined
+            });
+            let t = await r.text();
+            let j = null; try { j = JSON.parse(t); } catch (e) { /* not json */ }
+            return { status: r.status, json: j };
+        }, { method, path, body });
+        const startGame = async () => {
+            await page.goto('/#!/game/wordGame');
+            await page.waitForURL(/.*#!\/game\/wordGame/, { timeout: 10000 });
+            // Word Battle keeps its game state in module scope, so returning to the route in the same page RESUMES the
+            // paused game (no Start button). Reload for a genuinely new game, which is what this test needs.
+            await page.reload();
+            await page.locator('button:has-text("Start Game")').click({ timeout: 30000 });
+            await expect(page.locator('h3:has-text("Player 1")')).toBeVisible({ timeout: 60000 });
+            await expect(page.locator('text=playing without AI')).toHaveCount(0);
+        };
+        // Leaving the game route runs wordGame.onremove, which deletes its sessions.
+        const leaveGame = async () => { await page.goto('/#!/main'); await page.waitForTimeout(1500); };
+
+        await page.goto('/#!/main');
+        let prior = await api('GET', '/chat/library/chat/wordBattle.chat');
+        if (prior.status === 200 && prior.json?.objectId) {
+            expect(prior.json.groupPath || '', 'a library-level wordBattle.chat would be used instead of a clone').toMatch(/\/home\/.*\/Chat$/);
+            expect((await api('DELETE', '/model/olio.llm.chatConfig/' + prior.json.objectId)).status).toBe(200);
+            console.log('[wordgame] removed the existing ~/Chat/wordBattle.chat to exercise the clone path');
+        }
+        let openChat = await api('GET', '/chat/library/chat/' + encodeURIComponent('Open Chat'));
+        expect(openChat.status, 'Open Chat template must resolve').toBe(200);
+
+        let session = null;
+        page.on('response', async (resp) => {
+            let u = resp.url();
+            let body = resp.request().postData() || '';
+            if (resp.request().method() !== 'POST' || !resp.ok() || !body.includes('"WordBattle Chat"')) return;
+            try {
+                let j = await resp.json();
+                // New session: /rest/chat/new returns it. Existing session: getChatRequest's search finds it by name,
+                // but its projection (session, sessionType, chatConfig, promptConfig, objectId) has no `name`.
+                if (u.includes('/rest/chat/new')) session = j;
+                else if (u.includes('/rest/model/search') && body.includes('olio.llm.chatRequest') && j?.results?.length) session = j.results[0];
+            } catch (e) { /* not json */ }
+        });
+        await startGame();
+        await expect.poll(() => session && session.objectId, { timeout: 15000 }).toBeTruthy();
+
+        // Read the session back from the server: dedicated config + the game's prompt.
+        let full = (await api('GET', '/model/olio.llm.chatRequest/' + session.objectId + '/full')).json;
+        console.log('[wordgame] session ' + session.objectId + ' chatConfig=' + full?.chatConfig?.name + ' promptConfig=' + full?.promptConfig?.name);
+        expect(full?.chatConfig?.name).toBe('wordBattle.chat');
+        expect(full?.promptConfig?.name).toBe('WordBattlePhraseCoherence.prompt');
+
+        // The config was created in ~/Chat by cloning Open Chat (no hard-coded model).
+        let cfg = (await api('GET', '/model/olio.llm.chatConfig/' + full.chatConfig.objectId + '/full')).json;
+        console.log('[wordgame] wordBattle.chat groupPath=' + cfg?.groupPath + ' model=' + cfg?.model + ' (Open Chat model=' + openChat.json?.model + ')');
+        expect(cfg?.groupPath || '').toMatch(/\/Chat$/);
+        expect(cfg?.model).toBe(openChat.json?.model);
+        expect(cfg?.model).not.toBe('herm-local');
+
+        try {
+            if (process.env.E2E_LLM_LIVE) {
+                let reply = await page.evaluate(async (s) => {
+            // uid: ChatService rejects a chat without one (LLMConnector.chat sets session.uid = page.uid()).
+            let body = Object.assign({}, s, { message: 'blessed whistle', uid: crypto.randomUUID() });
+            let r = await fetch('/AccountManagerService7/rest/chat/text', {
+                method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+            });
+            if (!r.ok) return { status: r.status };
+            let j = await r.json();
+            let msgs = (j && j.messages) || [];
+            return { content: msgs.length ? msgs[msgs.length - 1].content : null };
+        }, full);
+                console.log('[wordgame] LLM reply: ' + JSON.stringify(reply).substring(0, 200));
+                expect(reply.status).toBeUndefined();
+                expect((reply.content || '').trim().length).toBeGreaterThan(0);
+            } else {
+                console.log('[wordgame] E2E_LLM_LIVE not set — I DID NOT send a phrase through the LLM');
+            }
+
+            // A user edit to the dedicated config must survive the next game (the old ensureConfig path re-synced
+            // model/serviceType/connection from Open Chat on every start).
+            await leaveGame();
+            let patched = await api('PATCH', '/model', { schema: 'olio.llm.chatConfig', id: cfg.id, objectId: cfg.objectId, model: 'user-picked-model' });
+            expect(patched.status).toBe(200);
+            session = null;
+            await startGame();
+            await expect.poll(() => session && session.objectId, { timeout: 15000 }).toBeTruthy();
+            let full2 = (await api('GET', '/model/olio.llm.chatRequest/' + session.objectId + '/full')).json;
+            let cfg2 = (await api('GET', '/model/olio.llm.chatConfig/' + cfg.objectId + '/full')).json;
+            console.log('[wordgame] after edit: session chatConfig=' + full2?.chatConfig?.objectId + ' model=' + cfg2?.model);
+            expect(full2?.chatConfig?.objectId, 'same dedicated config reused, not a new clone').toBe(cfg.objectId);
+            expect(cfg2?.model, 'the user-edited model was kept').toBe('user-picked-model');
+        } finally {
+            await leaveGame();
+            await api('DELETE', '/model/olio.llm.chatConfig/' + cfg.objectId);
+        }
+    });
+
     // --- Card Game ---
 
     test('card game loads and shows deck list', async ({ page }) => {

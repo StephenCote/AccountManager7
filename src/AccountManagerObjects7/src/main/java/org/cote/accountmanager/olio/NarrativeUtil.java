@@ -1117,10 +1117,73 @@ public class NarrativeUtil {
 		return buff.toString();
 	}
 	
+	/// ── Chat prompt defaults ─────────────────────────────────────────────────────────────────────
+	/// A character used in a chat prompt may be only partly filled in (created by hand, never rolled), and
+	/// the prompt tokens used to print "null eyes and null null hair" or "a 0 year old". In PROMPT text an
+	/// unset value is replaced: age by DEFAULT_PROMPT_AGE, everything else by a generic value picked
+	/// stably per character (the system prompt is rebuilt every turn, so a per-call random pick would
+	/// change the character's eyes between turns). The Olio simulation keeps the raw values — there a
+	/// 0-year-old is a real newborn (see isAgeUnstated) — so describe(...) itself is unchanged and the chat
+	/// paths call describeForPrompt(...).
+	public static final int DEFAULT_PROMPT_AGE = 25;
+	private static final String[] DEFAULT_EYE_COLORS = {"brown", "hazel", "blue", "green", "gray"};
+	private static final String[] DEFAULT_HAIR_COLORS = {"brown", "black", "auburn", "blond", "chestnut"};
+	private static final String[] DEFAULT_HAIR_STYLES = {"shoulder-length", "short", "wavy", "straight", "long"};
+	private static final String[] DEFAULT_GENDERS = {"female", "male"};
+
+	public static int promptAge(int age) {
+		return isAgeUnstated(age) ? DEFAULT_PROMPT_AGE : age;
+	}
+
+	/// Deterministic per character and per field: the same character always gets the same default.
+	static String stablePick(BaseRecord person, String salt, String[] options) {
+		Object key = null;
+		if(person != null) {
+			key = person.hasField(FieldNames.FIELD_OBJECT_ID) ? person.get(FieldNames.FIELD_OBJECT_ID) : null;
+			if(key == null && person.hasField(FieldNames.FIELD_NAME)) key = person.get(FieldNames.FIELD_NAME);
+		}
+		String k = (key != null ? key.toString() : "") + "/" + salt;
+		return options[Math.floorMod(k.hashCode(), options.length)];
+	}
+
+	static String promptValue(String value, BaseRecord person, String salt, String[] options) {
+		return isMeaningful(value) ? value.trim() : stablePick(person, salt, options);
+	}
+
+	public static String promptGender(BaseRecord person) {
+		String g = (person != null && person.hasField(FieldNames.FIELD_GENDER)) ? person.get(FieldNames.FIELD_GENDER) : null;
+		if(g != null && (g.equalsIgnoreCase("male") || g.equalsIgnoreCase("female"))) return g.toLowerCase();
+		return stablePick(person, FieldNames.FIELD_GENDER, DEFAULT_GENDERS);
+	}
+
+	/// First name for prompt text: the first name, else the full name, else a generic label.
+	public static String promptFirstName(BaseRecord person) {
+		if(person == null) return "Someone";
+		String f = person.hasField(FieldNames.FIELD_FIRST_NAME) ? person.get(FieldNames.FIELD_FIRST_NAME) : null;
+		if(isMeaningful(f)) return f.trim();
+		String n = person.hasField(FieldNames.FIELD_NAME) ? person.get(FieldNames.FIELD_NAME) : null;
+		return isMeaningful(n) ? n.trim() : "Someone";
+	}
+
+	public static String promptFullName(BaseRecord person) {
+		String n = (person != null && person.hasField(FieldNames.FIELD_NAME)) ? person.get(FieldNames.FIELD_NAME) : null;
+		return isMeaningful(n) ? n.trim() : promptFirstName(person);
+	}
+
+	public static String describeForPrompt(BaseRecord person) {
+		return describe(null, person, true, true, false, true);
+	}
+	public static String describeForPrompt(OlioContext ctx, BaseRecord person, boolean includeApparel, boolean includePersonality, boolean includeOuterArms) {
+		return describe(ctx, person, includeApparel, includePersonality, includeOuterArms, true);
+	}
+
 	public static String describe(OlioContext ctx, BaseRecord person) {
 		return describe(ctx, person, true, true, false);
 	}
 	public static String describe(OlioContext ctx, BaseRecord person, boolean includeApparel, boolean includePersonality, boolean includeOuterArms) {
+		return describe(ctx, person, includeApparel, includePersonality, includeOuterArms, false);
+	}
+	private static String describe(OlioContext ctx, BaseRecord person, boolean includeApparel, boolean includePersonality, boolean includeOuterArms, boolean promptDefaults) {
 		StringBuilder buff = new StringBuilder();
 		PersonalityProfile pp = ProfileUtil.getProfile(ctx, person);
 
@@ -1131,8 +1194,16 @@ public class NarrativeUtil {
 		String hairColor = getColor(person, OlioFieldNames.FIELD_HAIR_COLOR);
 		String hairStyle = person.get(OlioFieldNames.FIELD_HAIR_STYLE);
 		String eyeColor =  getColor(person, OlioFieldNames.FIELD_EYE_COLOR);
-		
+
 		String gender = person.get(FieldNames.FIELD_GENDER);
+		if(promptDefaults) {
+			fname = promptFirstName(person);
+			age = promptAge(age);
+			hairColor = promptValue(hairColor, person, OlioFieldNames.FIELD_HAIR_COLOR, DEFAULT_HAIR_COLORS);
+			hairStyle = promptValue(hairStyle, person, OlioFieldNames.FIELD_HAIR_STYLE, DEFAULT_HAIR_STYLES);
+			eyeColor = promptValue(eyeColor, person, OlioFieldNames.FIELD_EYE_COLOR, DEFAULT_EYE_COLORS);
+			gender = promptGender(person);
+		}
 		String pro = ("male".equals(gender) ? "he" : "she");
 		String cpro = pro.substring(0,1).toUpperCase() + pro.substring(1);
 		String pos = ("male".equals(gender) ? "his" : "her");
@@ -1147,7 +1218,10 @@ public class NarrativeUtil {
 		buff.append(fname + " is " + getIsPrettySmart(pp) + ", physically is " + getIsPrettyAthletic(pp) + bodyInfo + magicStr + ", and is a " + getLooksPrettyUgly(pp) + " looking " + age + " year old " + raceDesc + " " + getGenderLabel(gender, age) + ".");
 		if(includePersonality) {
 			buff.append(" " + cpro + " is " + pp.getMbti().getDescription() + ".");
-			buff.append(" Morally, " + pro + " " + getActsLikeSatan(pp) + ".");
+			String morals = getActsLikeSatan(pp);
+			/// "indescribable" is the unset-alignment fallback and has no verb ("Morally, she indescribable.")
+			if(promptDefaults && "indescribable".equals(morals)) morals = "keeps " + pos + " moral compass to " + ("male".equals(gender) ? "himself" : "herself");
+			buff.append(" Morally, " + pro + " " + morals + ".");
 			buff.append(" " + getDarkTetradDescription(pp));
 		}
 		

@@ -74,7 +74,8 @@ class CardGameDirector extends CardGameLLM {
             chatName,
             "CardGame AI Prompt",
             systemPrompt,
-            0.4  // Low temperature for consistent decisions
+            0.4,  // Low temperature for consistent decisions (applied when the config is first created)
+            "cardGame.director.chat"
         );
         if (ok) console.log("[CardGameDirector] Initialized successfully");
         return ok;

@@ -313,10 +313,10 @@ public class PromptUtil {
 		ctx.replace(TemplatePatternEnumType.PROFILE_RACE_COMPATIBILITY, "We are racially " + raceCompat + ".");
 		
 		String romCompat = null;
-		int sage = ctx.systemChar.get(FieldNames.FIELD_AGE);
-		int uage = ctx.userChar.get(FieldNames.FIELD_AGE);
-		String sgen = ctx.systemChar.get(FieldNames.FIELD_GENDER);
-		String ugen = ctx.userChar.get(FieldNames.FIELD_GENDER);
+		int sage = NarrativeUtil.promptAge(ctx.systemChar.get(FieldNames.FIELD_AGE));
+		int uage = NarrativeUtil.promptAge(ctx.userChar.get(FieldNames.FIELD_AGE));
+		String sgen = NarrativeUtil.promptGender(ctx.systemChar);
+		String ugen = NarrativeUtil.promptGender(ctx.userChar);
 
 		if(uage >= Rules.MINIMUM_ADULT_AGE && sage >= Rules.MINIMUM_ADULT_AGE && (ctx.rating == ESRBEnumType.AO || ctx.rating == ESRBEnumType.RC || !sgen.equals(ugen))) {
 			romCompat = "we'd be doomed to fail";
@@ -347,7 +347,7 @@ public class PromptUtil {
 
 		/// Phase 13g: ${profileComparison} — relative measurements from system character's POV
 		/// Includes stat diffs, racial/romance/age compatibility as statistical guidelines
-		String uname = ctx.userChar.get(FieldNames.FIELD_FIRST_NAME);
+		String uname = NarrativeUtil.promptFirstName(ctx.userChar);
 		StringBuilder comp = new StringBuilder();
 		int strDiff = ctx.profComp.getPhysicalStrengthDiff();
 		int intDiff = ctx.profComp.getIntelligenceDiff();
@@ -642,8 +642,8 @@ public class PromptUtil {
 			return;
 		}
 		
-		String ugen = ctx.userChar.get(FieldNames.FIELD_GENDER);
-		String sgen = ctx.systemChar.get(FieldNames.FIELD_GENDER);
+		String ugen = NarrativeUtil.promptGender(ctx.userChar);
+		String sgen = NarrativeUtil.promptGender(ctx.systemChar);
 		String ucppro = "His";
 		String uppro = "his";
 		String ucpro = "He";
@@ -679,8 +679,8 @@ public class PromptUtil {
 		if(strades.size() > 0) {
 			sjobDesc =" " + strades.get(0).toLowerCase();
 		}		
-		int sage = ctx.systemChar.get(FieldNames.FIELD_AGE);
-		int uage = ctx.userChar.get(FieldNames.FIELD_AGE);
+		int sage = NarrativeUtil.promptAge(ctx.systemChar.get(FieldNames.FIELD_AGE));
+		int uage = NarrativeUtil.promptAge(ctx.userChar.get(FieldNames.FIELD_AGE));
 
 		String sper = "";
 		if((sgen.equals("male") || sgen.equals("female")) && ctx.promptConfig != null) {
@@ -700,7 +700,7 @@ public class PromptUtil {
 		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_POSSESSIVE, ctx.firstPerson ? "my" : "your");
 		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_WHO, whoStart);
 		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_TO_BE, ctx.firstPerson ? "I am" : "You are");
-		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_NAME, (String)(ctx.firstPerson ? ctx.systemChar.get(FieldNames.FIELD_FIRST_NAME) : ctx.userChar.get(FieldNames.FIELD_FIRST_NAME)));
+		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_NAME, NarrativeUtil.promptFirstName(ctx.firstPerson ? ctx.systemChar : ctx.userChar));
 		ctx.replace(TemplatePatternEnumType.USER_GENDER, ugen);
 		ctx.replace(TemplatePatternEnumType.SYSTEM_GENDER, sgen);
 
@@ -722,7 +722,7 @@ public class PromptUtil {
 		ctx.replace(TemplatePatternEnumType.USER_TRADE, (ujobDesc.length() > 0 ? ujobDesc : "unemployed"));
 
 		/// Phase 13g: ${ageGuidance} — explicit age-appropriate behavior guidance for system character
-		String sname = ctx.systemChar.get(FieldNames.FIELD_FIRST_NAME);
+		String sname = NarrativeUtil.promptFirstName(ctx.systemChar);
 		ctx.replace(TemplatePatternEnumType.AGE_GUIDANCE, buildAgeGuidance(sage, sname, sgen));
 	}
 
@@ -766,18 +766,18 @@ public class PromptUtil {
 	
 	private static void buildCharacterDescriptionReplacements(PromptBuilderContext ctx) {
 		if(ctx.userChar != null) {
-			ctx.replace(TemplatePatternEnumType.USER_FIRST_NAME, (String)ctx.userChar.get(FieldNames.FIELD_FIRST_NAME));
-			ctx.replace(TemplatePatternEnumType.USER_FULL_NAME, (String)ctx.userChar.get(FieldNames.FIELD_NAME));
-			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION, NarrativeUtil.describe(null, ctx.userChar));
-			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_PUBLIC, NarrativeUtil.describe(null, ctx.userChar, true, false, false));
-			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_LIGHT, NarrativeUtil.describe(null, ctx.userChar, false, true, false));			
+			ctx.replace(TemplatePatternEnumType.USER_FIRST_NAME, NarrativeUtil.promptFirstName(ctx.userChar));
+			ctx.replace(TemplatePatternEnumType.USER_FULL_NAME, NarrativeUtil.promptFullName(ctx.userChar));
+			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION, NarrativeUtil.describeForPrompt(ctx.userChar));
+			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_PUBLIC, NarrativeUtil.describeForPrompt(null, ctx.userChar, true, false, false));
+			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_LIGHT, NarrativeUtil.describeForPrompt(null, ctx.userChar, false, true, false));			
 		}
 		if(ctx.systemChar != null) {
-			ctx.replace(TemplatePatternEnumType.SYSTEM_FIRST_NAME, (String)ctx.systemChar.get(FieldNames.FIELD_FIRST_NAME));
-			ctx.replace(TemplatePatternEnumType.SYSTEM_FULL_NAME, (String)ctx.systemChar.get(FieldNames.FIELD_NAME));
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION, NarrativeUtil.describe(null, ctx.systemChar));
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_PUBLIC, NarrativeUtil.describe(null, ctx.systemChar, true, false, false));
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_LIGHT, NarrativeUtil.describe(null, ctx.systemChar, false, true, false));
+			ctx.replace(TemplatePatternEnumType.SYSTEM_FIRST_NAME, NarrativeUtil.promptFirstName(ctx.systemChar));
+			ctx.replace(TemplatePatternEnumType.SYSTEM_FULL_NAME, NarrativeUtil.promptFullName(ctx.systemChar));
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION, NarrativeUtil.describeForPrompt(ctx.systemChar));
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_PUBLIC, NarrativeUtil.describeForPrompt(null, ctx.systemChar, true, false, false));
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_LIGHT, NarrativeUtil.describeForPrompt(null, ctx.systemChar, false, true, false));
 		}
 	}
 	

@@ -1,23 +1,16 @@
 import { test, expect } from './helpers/fixtures.js';
-import { openChat } from './helpers/nav.js';
+import { openChat, chatNewSessionButton, ensureChatSessionsSidebar, chatSessionRows, chatMessageArea } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { ensureSharedTestUser } from './helpers/api.js';
 
 /**
- * The chat sidebar starts collapsed to its icon strip (chat.js `sidebarCollapsed = true`) and
+ * The chat page opens with the left sessions sidebar showing (chat.js `renderSessionsSidebar`) and
  * `initChatView` auto-selects the first session, so the empty-state "New Session" button only
- * renders for a user with zero sessions. The current affordance is: click the "Sessions" icon
- * to open the conversations panel, which renders the "add New" button above the session list.
- * Returns the "New" button locator (scoped to the sessions panel).
+ * renders for a user with zero sessions. The current affordance is the sidebar's "New chat"
+ * button above the session list. Returns that button (scoped to the sessions sidebar).
  */
 async function openSessionsPanel(page) {
-    let sessionsBtn = page.locator('button[title="Sessions"]');
-    await expect(sessionsBtn).toBeVisible({ timeout: 15000 });
-    await sessionsBtn.click();
-    // The sessions panel is the w-64 column beside the icon strip; the New button is its first control
-    let newBtn = page.locator('div.w-64 button').filter({ hasText: /^\s*add\s*New\s*$/ });
-    await expect(newBtn).toBeVisible({ timeout: 15000 });
-    return newBtn;
+    return chatNewSessionButton(page);
 }
 
 /**
@@ -73,13 +66,14 @@ test.describe('Chat feature', () => {
         await expect(page.locator('[name="chatmessage"]')).toBeVisible({ timeout: 15000 });
         // Either the empty state (zero sessions) or the auto-selected session's message area
         let emptyState = page.locator('text=Select a conversation');
-        let messageArea = page.locator('div.flex-1.overflow-y-auto.p-4');
+        let messageArea = chatMessageArea(page);
         await expect(emptyState.or(messageArea).first()).toBeVisible({ timeout: 15000 });
-        // The sessions panel opens from the icon strip and exposes the New control plus the list
+        // The sessions sidebar (open by default) exposes the New chat control plus the list
         await openSessionsPanel(page);
         // Session rows are `div.group.cursor-pointer` items; a user with none sees "No sessions"
-        let sessionRow = page.locator('div.w-64 div.group.cursor-pointer');
-        let noSessions = page.locator('div.w-64 div:text-is("No sessions")');
+        let sidebar = await ensureChatSessionsSidebar(page);
+        let sessionRow = chatSessionRows(page);
+        let noSessions = sidebar.locator('div:text-is("No sessions")');
         await expect(sessionRow.or(noSessions).first()).toBeVisible({ timeout: 15000 });
         await screenshot(page, 'chat-state');
     });
@@ -134,9 +128,8 @@ test.describe('Chat session creation', () => {
         // Dialog closes immediately; the session is created, the list refreshed and the new one picked
         await expect(dialog).not.toBeVisible({ timeout: 10000 });
 
-        // The sessions panel is still open from openNewSessionDialogViaPanel; after
-        // ConversationManager.refresh() the new session is in the list
-        let sessionItem = page.locator('div.w-64 div.group.cursor-pointer').filter({ hasText: testSessionName });
+        // The sessions sidebar stays open; after ConversationManager.refresh() the new session is in the list
+        let sessionItem = chatSessionRows(page).filter({ hasText: testSessionName });
         await expect(sessionItem.first()).toBeVisible({ timeout: 30000 });
 
         await screenshot(page, 'chat-session-created');
@@ -176,15 +169,9 @@ test.describe('Chat config picker selection', () => {
             await expect(wizardTitle).not.toBeVisible({ timeout: 5000 });
         }
 
-        // Open sidebar sessions panel, then click New
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        await expect(sessionsBtn).toBeVisible({ timeout: 5000 });
-        await sessionsBtn.click();
-        await page.waitForTimeout(500);
-
-        let newBtn = page.locator('button:has-text("New Session")').or(page.locator('button:has-text("New")'));
-        await expect(newBtn.first()).toBeVisible({ timeout: 10000 });
-        await newBtn.first().click();
+        // Sessions sidebar (open by default) -> New chat
+        let newBtn = await chatNewSessionButton(page);
+        await newBtn.click();
 
         let dialog = page.locator('text=New Chat Session');
         await expect(dialog).toBeVisible({ timeout: 10000 });

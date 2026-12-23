@@ -91,9 +91,16 @@ function llmDebugCard() {
     ]);
 }
 
+/// Tiles fill each section's width: as many 16rem-minimum columns as fit, stretched to share the row
+/// (they used to stop at two columns inside a max-w-4xl page).
+const TILE_GRID = "grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))]";
+
 const appPanelView = {
     view: function () {
-        return m("div", { class: "p-4 max-w-4xl w-full" }, [
+        // The scroll container ([role=main], router.js pageLayout) is a flex ROW, which stretched this box to the
+        // viewport height: the content overflowed it and the bottom padding sat at the fold, so Diagnostics ended
+        // flush with the window edge. self-start lets the box grow with its content; pb-16 then lands at the end.
+        return m("div", { class: "p-4 pb-16 w-full self-start", "data-app-panel": "1" }, [
             m("div", { class: "mb-4" }, [
                 m("h2", { class: "text-xl font-semibold" }, [
                     m("span", { class: "material-symbols-outlined text-xl align-middle mr-2" }, "apps"),
@@ -104,11 +111,11 @@ const appPanelView = {
             toolGroups().map(function (g) {
                 return [
                     sectionHeading(g[0]),
-                    m("div", { class: "grid gap-3 sm:grid-cols-2", "data-group": g[0] }, g[1].map(toolCard))
+                    m("div", { class: TILE_GRID, "data-group": g[0] }, g[1].map(toolCard))
                 ];
             }),
             sectionHeading("Display"),
-            breadcrumbCard(),
+            m("div", { class: TILE_GRID, "data-group": "Display" }, [breadcrumbCard()]),
             sectionHeading("Diagnostics"),
             llmDebugCard()
         ]);
