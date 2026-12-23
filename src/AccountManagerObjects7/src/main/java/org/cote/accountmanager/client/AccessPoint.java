@@ -783,6 +783,13 @@ public class AccessPoint {
 	}
 
 	public boolean pageIndex(BaseRecord user, String model, String objectId) {
+		return pageIndex(user, model, objectId, null);
+	}
+
+	/// Cancellable form: {@code progress} (nullable) is the async job's token — see
+	/// PageIndexUtil.createPageIndex(user, model, progress). A cancelled build returns false with the audit
+	/// closed INVALID "Page index build cancelled"; the previous index is left intact.
+	public boolean pageIndex(BaseRecord user, String model, String objectId, org.cote.accountmanager.olio.llm.SummarizeProgress progress) {
 
 		logger.info("Request to page index " + model + " " + objectId);
 		Query q = QueryUtil.createQuery(model, FieldNames.FIELD_OBJECT_ID, objectId);
@@ -811,7 +818,7 @@ public class AccessPoint {
 			logger.info("Creating page index for " + objectId);
 			/// Unlike flat vectors, PageIndexUtil.createPageIndex persists the tree itself (level-order, so
 			/// child parentId can reference the generated parent id); it returns the persisted node list.
-			List<BaseRecord> nodes = PageIndexUtil.createPageIndex(user, rec);
+			List<BaseRecord> nodes = PageIndexUtil.createPageIndex(user, rec, progress);
 			if(nodes.size() > 0) {
 				AuditUtil.closeAudit(audit, ResponseEnumType.PERMIT, "Created page index");
 				outBool = true;
@@ -819,6 +826,9 @@ public class AccessPoint {
 			else {
 				AuditUtil.closeAudit(audit, ResponseEnumType.INVALID, "Failed to create page index");
 			}
+		} catch (PageIndexUtil.PageIndexCancelledException e) {
+			logger.info(e.getMessage());
+			AuditUtil.closeAudit(audit, ResponseEnumType.INVALID, "Page index build cancelled");
 		} catch (FieldException e) {
 			logger.error(e);
 			AuditUtil.closeAudit(audit, ResponseEnumType.INVALID, e.getMessage());

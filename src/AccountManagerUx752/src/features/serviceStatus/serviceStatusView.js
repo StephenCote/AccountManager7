@@ -171,7 +171,10 @@ function freshState() {
         error: null,
         deep: false,
         busy: {},       // key ('svc:<name>' | 'conn:<objectId>') -> 'test' | 'deep'
-        rowError: {}    // same keys -> message
+        rowError: {},   // same keys -> message
+        pageIndex: null,        // last page index dry-run result
+        pageIndexBusy: false,
+        pageIndexError: null
     };
 }
 
@@ -260,6 +263,21 @@ export async function testServer(name, deep) {
         state.rowError[key] = errorText(e, 'Test failed.');
     }
     delete state.busy[key];
+    m.redraw();
+}
+
+/** Optional page index dry run — opt-in only, never part of Run (each run makes real LLM calls). */
+export async function testPageIndex() {
+    if (state.pageIndexBusy) return;
+    state.pageIndexBusy = true;
+    state.pageIndexError = null;
+    m.redraw();
+    try {
+        state.pageIndex = await serviceStatusClient.testPageIndex();
+    } catch (e) {
+        state.pageIndexError = errorText(e, 'The page index test failed.');
+    }
+    state.pageIndexBusy = false;
     m.redraw();
 }
 
@@ -413,6 +431,35 @@ function connectionTable() {
     ]);
 }
 
+function pageIndexPanel() {
+    let r = state.pageIndex;
+    let steps = (r && Array.isArray(r.steps)) ? r.steps : [];
+    return m('div', { id: 'serviceStatusPageIndex', class: 'p-4 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-2' }, [
+        m('div', { class: 'flex flex-wrap items-center gap-3' }, [
+            m('h2', { class: 'text-lg font-semibold text-gray-800 dark:text-white' }, 'Page index (optional test)'),
+            r ? m('span', { 'data-testid': 'pi-status' }, chip(r.status)) : null,
+            rowButton('Run test', 'account_tree', testPageIndex, { busy: state.pageIndexBusy, testid: 'pi-run' })
+        ]),
+        m('p', { class: 'text-xs text-gray-500 dark:text-gray-400' },
+            'Dry run of the page index pipeline: resolves the shared contentAnalysis chat config, then makes one table-of-contents call, one summary call and one embedding over a built-in sample. Nothing is saved. Takes up to a few minutes on a local model.'),
+        r && r.model ? m('div', { class: 'text-xs text-gray-700 dark:text-gray-300', 'data-testid': 'pi-config' },
+            'Config: ' + (r.chatConfig || 'contentAnalysis') + ' · model ' + r.model + (r.elapsedMs != null ? ' · ' + latencyText(r.elapsedMs) : '')) : null,
+        (r && r.detail) ? m('div', { class: 'text-xs text-gray-700 dark:text-gray-300', 'data-testid': 'pi-detail' }, String(r.detail)) : null,
+        steps.length ? m('table', { class: 'w-full text-xs', 'data-testid': 'pi-steps' }, [
+            m('thead', m('tr', { class: 'text-left text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700' }, [
+                m('th', { class: TH }, 'Step'), m('th', { class: TH }, 'Status'), m('th', { class: TH }, 'Detail'), m('th', { class: TH }, 'Time')
+            ])),
+            m('tbody', steps.map(s => m('tr', { key: s.step, 'data-testid': 'pi-step-' + s.step, class: 'border-b border-gray-100 dark:border-gray-800' }, [
+                m('td', { class: TD + ' font-mono' }, s.step),
+                m('td', { class: TD }, chip(s.status)),
+                m('td', { class: TD + ' break-words' }, s.detail || ''),
+                m('td', { class: TD + ' whitespace-nowrap' }, latencyText(s.ms))
+            ])))
+        ]) : null,
+        errorBox(state.pageIndexError, 'pi-error')
+    ]);
+}
+
 /** The panel body (exported so tests can render it without the route/layout). */
 export function renderPanel() {
     if (!isAdmin()) {
@@ -426,7 +473,8 @@ export function renderPanel() {
     return m('div', { id: 'serviceStatusPanel', class: 'max-w-6xl mx-auto p-6 space-y-6' }, [
         header(),
         deploymentTable(),
-        connectionTable()
+        connectionTable(),
+        pageIndexPanel()
     ]);
 }
 

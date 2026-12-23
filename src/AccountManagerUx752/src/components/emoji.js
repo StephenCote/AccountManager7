@@ -217,6 +217,35 @@ function renderEmojiButton(opts) {
     ]);
 }
 
+// The picker panel WITHOUT its own trigger button, for hosts that open it from elsewhere (the chat
+// overflow menu, 2026-12-23 — the picker moved there from the top menu). Renders nothing while closed;
+// the host wraps it in a `relative` element where it should drop down. opts.below as above.
+function renderEmojiPanel(opts) {
+    opts = opts || {};
+    if (!emojiOpen) return null;
+    let place = opts.below ? "top-full mt-1" : "bottom-full mb-1";
+    return m("div", {
+        class: "absolute " + place + " right-0 w-72 max-h-80 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 p-2",
+        "data-testid": "emoji-panel",
+        onclick: e => e.stopPropagation()
+    }, [
+        m("input", {
+            type: "text", class: "w-full px-2 py-1 text-sm border rounded mb-2 dark:bg-gray-900 dark:border-gray-600",
+            placeholder: "Search emojis (click one to copy it)", oninput: searchEmojis,
+            oncreate: v => v.dom.focus()
+        }),
+        m("div", { class: "space-y-0.5" },
+            emojiResults.length > 0 ? emojiResults.map(o => emojiMenuButton(o)) : emojiCategories()
+        )
+    ]);
+}
+
+/// Open the picker programmatically. Deferred one tick so the click that triggered it (a menu item)
+/// finishes bubbling to the document-level outside-click closer below before the panel is open.
+function openEmojiPanel() {
+    setTimeout(() => { emojiOpen = true; redraw(); }, 0);
+}
+
 // Close on outside click
 if (typeof document !== 'undefined') {
     document.addEventListener('click', () => { if (emojiOpen) { emojiOpen = false; redraw(); } });
@@ -226,6 +255,9 @@ if (typeof document !== 'undefined') {
 
 const emoji = {
     menuButton: renderEmojiButton,
+    panel: renderEmojiPanel,
+    open: openEmojiPanel,
+    isOpen: () => emojiOpen,
     markdownEmojis,
     findEmojis,
     findEmojiDesc,

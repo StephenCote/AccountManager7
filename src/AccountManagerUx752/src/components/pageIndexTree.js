@@ -21,7 +21,7 @@
 import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
-import { pageIndex as pageIndexWorkflow, buildPageIndex, deletePageIndex } from '../workflows/pageIndex.js';
+import { pageIndex as pageIndexWorkflow, resumePageIndex, stopPageIndex, activeBuild, describeProgress, runWithToast } from '../workflows/pageIndex.js';
 
 /**
  * Reconstruct a nested ROOT -> SECTION -> CHUNK outline from the server's flat node list.
@@ -114,6 +114,7 @@ function PageIndexTree() {
         queryResults = [];
         queryError = null;
         loadTree();
+        reattach();
     }
 
     async function doBuild() {
@@ -127,19 +128,44 @@ function PageIndexTree() {
         }
     }
 
+    // No client-side delete before rebuilding (it was here until 2026-12-23): the server replaces the
+    // index only once the new one is complete, so a stopped or failed rebuild keeps the old index.
     async function doRebuild() {
         building = true;
         m.redraw();
         try {
-            await deletePageIndex(type, objectId);
-            let ok = await buildPageIndex(type, objectId);
-            page.toast(ok ? 'success' : 'error', ok ? 'PageIndex rebuilt' : 'Rebuild failed — no content extracted');
-        } catch (e) {
-            page.toast('error', 'Rebuild failed: ' + (e.message || e));
+            await runWithToast(type, objectId, 'PageIndex rebuilt');
         } finally {
             building = false;
             loadTree();
         }
+    }
+
+    // A build started earlier (another view, or before a reload) that is still running server-side:
+    // reattach so this tab shows its progress and Stop, then reload the tree when it ends.
+    async function reattach() {
+        let t = type, o = objectId;
+        try {
+            let r = await resumePageIndex(t, o);
+            if (r && t === type && o === objectId) loadTree();
+        } catch (e) {
+            console.warn('[pageIndexTree] reattach failed:', e);
+        }
+    }
+
+    function buildStatusView() {
+        let a = activeBuild(type, objectId);
+        if (!a) return null;
+        return m('div', { class: 'flex items-center gap-2 p-2 rounded bg-blue-50 dark:bg-blue-900/30 text-xs text-blue-700 dark:text-blue-200', 'data-testid': 'pageindex-progress' }, [
+            m('span', { class: 'material-symbols-outlined animate-spin', style: 'font-size: 14px;' }, 'progress_activity'),
+            m('span', { class: 'flex-1' }, describeProgress(a.job)),
+            m('button', {
+                class: 'px-2 py-0.5 rounded border border-blue-300 dark:border-blue-600 hover:bg-blue-100 dark:hover:bg-blue-800 disabled:opacity-50',
+                'data-testid': 'pageindex-stop-inline',
+                disabled: !!(a.job && a.job.cancelled),
+                onclick: function () { stopPageIndex(type, objectId); }
+            }, (a.job && a.job.cancelled) ? 'Stopping…' : 'Stop')
+        ]);
     }
 
     async function runQuery() {
@@ -211,7 +237,7 @@ function PageIndexTree() {
             m('div', { class: 'text-sm text-gray-500 dark:text-gray-400' }, 'No PageIndex has been built for this document yet.'),
             m('button', {
                 class: 'flex items-center gap-1 px-3 py-1.5 rounded text-sm bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50',
-                disabled: building,
+                disabled: building || !!activeBuild(type, objectId),
                 onclick: doBuild
             }, [
                 m('span', { class: 'material-symbols-outlined', style: 'font-size: 16px;' }, 'account_tree'),
@@ -267,13 +293,14 @@ function PageIndexTree() {
         view: function () {
             if (loading) return m('div', { class: 'p-4 text-sm text-gray-500' }, 'Loading PageIndex…');
             if (loadError) return m('div', { class: 'p-4 text-sm text-red-500' }, 'Failed to load PageIndex: ' + loadError);
-            if (!tree.length) return emptyStateView();
+            if (!tree.length) return m('div', [buildStatusView(), emptyStateView()]);
 
             return m('div', { class: 'p-2 space-y-2' }, [
+                buildStatusView(),
                 m('div', { class: 'flex items-center gap-2' }, [
                     m('button', {
                         class: 'flex items-center gap-1 px-2 py-1 rounded text-xs border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50',
-                        disabled: building, onclick: doRebuild
+                        disabled: building || !!activeBuild(type, objectId), onclick: doRebuild
                     }, [
                         m('span', { class: 'material-symbols-outlined', style: 'font-size: 14px;' }, 'refresh'),
                         building ? 'Rebuilding…' : 'Rebuild Index'

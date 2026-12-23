@@ -35,7 +35,10 @@ export const serviceStatusClient = {
     // Test one connection (admin). 404 when it is not readable by the caller.
     testConnection: (objectId, deep) => req('POST', CHECK + '/connection/' + encodeURIComponent(objectId) + deepQs(deep)),
     // Test one deployment check (admin). 400 for a name outside the server whitelist.
-    testServer: (name, deep) => req('POST', CHECK + '/server/' + encodeURIComponent(name) + deepQs(deep))
+    testServer: (name, deep) => req('POST', CHECK + '/server/' + encodeURIComponent(name) + deepQs(deep)),
+    // Optional page index dry run (admin): contentAnalysis config + one TOC, one summary, one embedding over a
+    // fixed sample; writes nothing. 409 while a deep chat test is running.
+    testPageIndex: () => req('POST', CHECK + '/pageIndex')
 };
 
 export default serviceStatusClient;

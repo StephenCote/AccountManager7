@@ -654,6 +654,15 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
                 icon: 'fact_check',
                 function: 'makeFact',
                 requiredAttribute: "objectId"
+            },
+            // Manual embedding refresh (2026-12-23). Chat attach vectorizes only once, so an edited file keeps
+            // answering from stale vectors until this is run. data.note needs no button: ModelService
+            // re-vectorizes `vectorize: true` models on every save.
+            embeddings: {
+                label: 'Rebuild Embeddings',
+                icon: 'hub',
+                function: 'vectorize',
+                requiredAttribute: "objectId"
             }
         },
         query: ["stream", "compressionType", "vaulted", "enciphered"],

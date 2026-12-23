@@ -26,6 +26,7 @@ import { am7imageTokens } from '../chat/imageTokens.js';
 import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
 import { contextMenu } from '../components/contextMenu.js';
 import { Dialog } from '../components/dialogCore.js';
+import { isEnabled } from '../features.js';
 import { marked } from 'marked';
 
 // Ensure am7model._sd is loaded for image token generation (fetchTemplate)
@@ -1046,14 +1047,18 @@ function renderToolbar() {
                 }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "landscape")),
                 m(SceneGenerator.PanelView)
             ]) : null,
-            // Export, portraits, fullscreen, LLM Debug, clear history and delete session live in the overflow
-            m("button", {
-                class: "p-1.5 rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800",
-                title: "More chat actions",
-                "aria-haspopup": "menu",
-                "data-testid": "chat-overflow",
-                onclick: openChatOverflow
-            }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "more_vert"))
+            // Export, portraits, emoji, fullscreen, LLM Debug, clear history and delete session live in the overflow.
+            // The wrapper is the drop-down anchor for the emoji picker panel the overflow's "Emoji" item opens.
+            m("div", { class: "relative" }, [
+                m("button", {
+                    class: "p-1.5 rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800",
+                    title: "More chat actions",
+                    "aria-haspopup": "menu",
+                    "data-testid": "chat-overflow",
+                    onclick: openChatOverflow
+                }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "more_vert")),
+                emojiApi ? emojiApi.panel({ below: true }) : null
+            ])
         ])
     ]);
 }
@@ -1076,6 +1081,13 @@ export function chatOverflowItems() {
             attrs: { "data-testid": "chat-portraits", title: showPortraits ? "Hide portraits" : "Show portraits" },
             action: function() { showPortraits = !showPortraits; m.redraw(); } });
     }
+    // Emoji picker (moved here from the top menu 2026-12-23). Ships with the `media` feature, like before.
+    if (isEnabled('media')) {
+        ensureEmoji();
+        items.push({ label: "Emoji", icon: "add_reaction",
+            attrs: { "data-testid": "chat-emoji", title: "Emoji picker (click an emoji to copy it)" },
+            action: function() { ensureEmoji().then(function(api) { if (api) api.open(); }); } });
+    }
     items.push({ label: fullMode ? "Exit fullscreen" : "Fullscreen", icon: fullMode ? "close_fullscreen" : "open_in_full",
         attrs: { "data-testid": "chat-fullscreen", title: fullMode ? "Exit fullscreen" : "Fullscreen" },
         action: function() { fullMode = !fullMode; m.redraw(); } });
@@ -1088,6 +1100,27 @@ export function chatOverflowItems() {
         items.push({ label: "Delete session", icon: "delete", attrs: { "data-testid": "chat-delete-session", title: "Delete session" }, action: doDelete });
     }
     return items;
+}
+
+/// The emoji picker lives in the media feature's lazily loaded chunk (components/emoji.js). Loaded on first
+/// overflow open rather than read through page.components.emoji, whose lazy getter returns null on first
+/// access and never redraws.
+let emojiApi = null;
+let emojiLoad = null;
+function ensureEmoji() {
+    if (emojiApi) return Promise.resolve(emojiApi);
+    if (!emojiLoad) {
+        emojiLoad = import('../components/emoji.js').then(function(mod) {
+            emojiApi = mod.emoji;
+            m.redraw();
+            return emojiApi;
+        }).catch(function(e) {
+            emojiLoad = null;
+            console.error('chat: emoji picker failed to load', e);
+            return null;
+        });
+    }
+    return emojiLoad;
 }
 
 /** Open the overflow under its button (keyboard activation has no pointer position). */
@@ -1238,7 +1271,11 @@ async function loadNewSessionDefaults() {
             if (dir && dir.objectId) {
                 let tpls = await page.listObjects("olio.llm.promptTemplate", dir.objectId, "name,objectId", 0, 50);
                 if (tpls && tpls.length) {
-                    newSessionSelectedPromptTemplate = tpls[0];
+                    // Default to the Open Chat template (seeded as "openChat" by ChatLibraryUtil). Until
+                    // 2026-12-23 this took tpls[0], i.e. whichever came first alphabetically
+                    // ("chapBook.landscape-prompt" on a seeded library).
+                    let openChat = tpls.find(function(t) { return t.name === "openChat" || t.name === "Open Chat"; });
+                    newSessionSelectedPromptTemplate = openChat || tpls[0];
                 }
             }
         } catch(e) { /* ignore */ }
@@ -1305,8 +1342,16 @@ async function updateNewSessionDefaultName() {
     m.redraw();
 }
 
+/// Library picker type -> model, for the open-in-new-tab link beside each New Session selector.
+const PICKER_MODELS = {
+    chatConfig: "olio.llm.chatConfig",
+    promptConfig: "olio.llm.promptConfig",
+    promptTemplate: "olio.llm.promptTemplate"
+};
+
 function pickerField(label, selected, libraryType, onSelect) {
     let displayName = selected ? (selected.name || selected.objectId) : "(none)";
+    let model = PICKER_MODELS[libraryType];
     function openPicker() {
         ObjectPicker.openLibrary({
             libraryType: libraryType,
@@ -1329,6 +1374,15 @@ function pickerField(label, selected, libraryType, onSelect) {
                 title: "Find",
                 onclick: openPicker
             }, m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px" }, "search")),
+            // Open the selected object in a new tab (the generic object view) to inspect or edit it.
+            (selected && selected.objectId && model) ? m("a", {
+                class: "p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex",
+                href: objectViewHref(model, selected.objectId),
+                target: "_blank",
+                rel: "noopener",
+                title: "Open " + label + " in a new tab",
+                "data-testid": "newsession-open-" + libraryType
+            }, m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px" }, "open_in_new")) : null,
             selected ? m("button", {
                 class: "p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700",
                 title: "Clear",

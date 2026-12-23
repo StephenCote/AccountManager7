@@ -10,8 +10,10 @@ import { applicationPath } from '../core/config.js';
 import { ObjectPicker } from '../components/picker.js';
 import { FileUpload } from '../components/fileUpload.js';
 import { am7client } from '../core/am7client.js';
+import { rebuildEmbeddings } from '../workflows/vectorize.js';
 
 let _contextData = null;
+let _reembedBusy = {};   // objectId -> true while a Rebuild Embeddings call is in flight
 let _sessionId = null;
 let _loading = false;
 let _expanded = false;
@@ -237,6 +239,27 @@ function contextRefRowView(ref) {
             label + ": " + displayName
         ]),
         m("span", { class: "flex items-center flex-shrink-0" }, [
+            // Rebuild this attachment's embeddings (WORD/500, the same shape attach uses). Attach only
+            // vectorizes an object with NO vectors, so an edited document needs this to stop answering
+            // from its old content. Tags carry no text content, so they get no button.
+            (detachType === "context" && rSchema && ref.objectId) ? m("button", {
+                class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-600 ml-1 disabled:opacity-50",
+                title: "Rebuild embeddings from the current content",
+                "data-testid": "ctx-reembed-" + ref.objectId,
+                disabled: !!_reembedBusy[ref.objectId],
+                onclick: async e => {
+                    e.stopPropagation();
+                    _reembedBusy[ref.objectId] = true;
+                    m.redraw();
+                    try {
+                        await rebuildEmbeddings(rSchema, ref.objectId, "WORD", 500);
+                    } finally {
+                        delete _reembedBusy[ref.objectId];
+                        m.redraw();
+                    }
+                }
+            }, m("span", { class: "material-symbols-outlined" + (_reembedBusy[ref.objectId] ? " animate-spin" : ""), style: "font-size: 16px;" },
+                _reembedBusy[ref.objectId] ? "progress_activity" : "hub")) : "",
             m("button", {
                 class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-600 ml-1",
                 title: "Detach " + label,

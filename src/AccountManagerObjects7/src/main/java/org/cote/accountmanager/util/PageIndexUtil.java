@@ -20,11 +20,13 @@ import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ChatRequest;
+import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.IChatHandler;
 import org.cote.accountmanager.olio.llm.IChatListener;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.llm.OpenAIResponse;
+import org.cote.accountmanager.olio.llm.SummarizeProgress;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.provider.IProvider;
 import org.cote.accountmanager.provider.ProviderUtil;
@@ -121,11 +123,66 @@ public class PageIndexUtil {
 		return BUILD_LOCKS.computeIfAbsent(key, k -> new Object());
 	}
 
+	/// Thrown when a build observes its progress token's cancel flag. A FieldException so existing callers
+	/// that catch FieldException still compile and still close their audit; callers that care (the async
+	/// job, AccessPoint) catch this subtype first to report "cancelled" rather than "failed".
+	public static class PageIndexCancelledException extends FieldException {
+		private static final long serialVersionUID = 1L;
+		public PageIndexCancelledException(String msg) {
+			super(msg);
+		}
+	}
+
+	/// The progress/cancel token of the build running on this thread, or null for an uncancellable
+	/// (synchronous) build. Thread-bound for the same reason LLMConnectionManager binds its cancel scope:
+	/// the checkpoints sit several private calls deep (TOC groups, per-node summaries, per-node embeddings)
+	/// and the build is single-threaded, so binding once at the entry point beats threading a parameter
+	/// through every helper. Always cleared in createPageIndex's finally.
+	private static final ThreadLocal<SummarizeProgress> BUILD_PROGRESS = new ThreadLocal<>();
+
+	private static void checkCancelled(String where) throws PageIndexCancelledException {
+		SummarizeProgress p = BUILD_PROGRESS.get();
+		if(p != null && p.isCancelled()) {
+			throw new PageIndexCancelledException("Page index build cancelled during " + where);
+		}
+	}
+
+	private static void setPhase(String phase, int current, int total) {
+		SummarizeProgress p = BUILD_PROGRESS.get();
+		if(p != null) {
+			p.setPhase(phase);
+			p.setCurrent(current);
+			p.setTotal(total);
+		}
+	}
+
+	private static void advance() {
+		SummarizeProgress p = BUILD_PROGRESS.get();
+		if(p != null) {
+			p.incrementCurrent();
+		}
+	}
+
 	/**
 	 * Build and persist a PageIndex tree for the given source model. Replaces any existing index. Returns the
 	 * full list of persisted nodes (root first), each carrying its generated id.
 	 */
 	public static List<BaseRecord> createPageIndex(BaseRecord user, BaseRecord model) throws FieldException {
+		return createPageIndex(user, model, null);
+	}
+
+	/**
+	 * Cancellable build. {@code progress} (nullable) receives phase/current/total and is polled for its cancel
+	 * flag before every LLM call and every embedding; an observed cancel throws {@link PageIndexCancelledException}.
+	 *
+	 * <p><b>The existing index survives a cancel.</b> The whole tree (TOC, summaries, embeddings) is built in
+	 * memory first; the old index is deleted only immediately before the new one is persisted, and no cancel is
+	 * honoured from that point on, so a stopped rebuild leaves the previous index exactly as it was. (Until
+	 * 2026-12-23 the old index was deleted first, so any failure mid-build — and a cancel would have been one —
+	 * left the document with no index.) An LLM call already in flight is aborted by the AsyncJobRegistry cancel
+	 * scope bound on the worker thread; the stream wait below also polls the flag so it returns promptly.
+	 */
+	public static List<BaseRecord> createPageIndex(BaseRecord user, BaseRecord model, SummarizeProgress progress) throws FieldException {
 		if(model == null) {
 			throw new FieldException("Model is null");
 		}
@@ -133,20 +190,17 @@ public class PageIndexUtil {
 			throw new FieldException("Model is missing identity");
 		}
 
+		BUILD_PROGRESS.set(progress);
 		/// See buildLockFor's javadoc: serializes concurrent rebuilds of the SAME source so their
 		/// count-check/delete/insert sequences can't interleave and collide.
+		try {
 		synchronized(buildLockFor(model)) {
-			if(countPageIndex(model) > 0) {
-				logger.info("Replacing page index for " + model.getSchema());
-				if(deletePageIndex(model) == 0) {
-					throw new FieldException("Page index already exists and was not deleted.");
-				}
-			}
-
+			setPhase("extract", 0, 0);
 			String content = extractContent(model);
 			if(content == null || content.length() == 0) {
 				throw new FieldException("Content is null or empty");
 			}
+			checkCancelled("extract");
 
 			/// Resolve a connection-configured chatConfig once (same library "contentAnalysis" config ChatUtil
 			/// uses for summarization); the Chat client resolves the connection (OpenAI or local) from it. Resolved
@@ -156,14 +210,28 @@ public class PageIndexUtil {
 			BaseRecord chatConfig = resolveChatConfig(user);
 
 			PINode root = buildTree(model, content, user, chatConfig);
+			checkCancelled("structure");
 
 			/// Bottom-up summarization of interior nodes (leaf -> section -> root) via the Chat client.
+			setPhase("summarize", 0, countInterior(root));
 			summarize(root, user, chatConfig);
 
 			/// Optionally embed each node's title+summary/content for the cosine shortlist.
 			EmbeddingUtil eu = getEmbedUtil();
 			if(eu != null) {
+				setPhase("embed", 0, countNodes(root));
 				embed(root, eu);
+			}
+
+			/// Last cancel point. Past here the old index is replaced and the new one committed; stopping
+			/// between the delete and the persist is exactly the "no index at all" state this ordering avoids.
+			checkCancelled("embed");
+			setPhase("persist", 0, 0);
+			if(countPageIndex(model) > 0) {
+				logger.info("Replacing page index for " + model.getSchema());
+				if(deletePageIndex(model) == 0) {
+					throw new FieldException("Page index already exists and was not deleted.");
+				}
 			}
 
 			List<BaseRecord> persisted = persist(root);
@@ -178,6 +246,29 @@ public class PageIndexUtil {
 
 			return persisted;
 		}
+		}
+		finally {
+			BUILD_PROGRESS.remove();
+		}
+	}
+
+	private static int countNodes(PINode node) {
+		int n = 1;
+		for(PINode c : node.children) {
+			n += countNodes(c);
+		}
+		return n;
+	}
+
+	private static int countInterior(PINode node) {
+		if(node.nodeType == PageIndexNodeEnumType.CHUNK) {
+			return 0;
+		}
+		int n = 1;
+		for(PINode c : node.children) {
+			n += countInterior(c);
+		}
+		return n;
 	}
 
 	/// Extract the content to index. If the model opts in with a (possibly custom-subclassed) pageIndex
@@ -569,10 +660,13 @@ public class PageIndexUtil {
 	/// Split prose into ordered char-length groups (with overlap) and call the Chat client per group for a
 	/// TOC. Entries are concatenated in document order (multi-group option (a)). Returns null/empty if no
 	/// group produced usable structure so the caller falls back.
-	private static List<TocEntry> generateToc(String content, BaseRecord user, BaseRecord chatConfig) {
+	private static List<TocEntry> generateToc(String content, BaseRecord user, BaseRecord chatConfig) throws PageIndexCancelledException {
 		List<String> groups = splitIntoGroups(content);
 		List<TocEntry> all = new ArrayList<>();
+		setPhase("toc", 0, groups.size());
 		for(String group : groups) {
+			checkCancelled("table of contents");
+			advance();
 			String raw = callChat(user, chatConfig, TOC_SYSTEM_PROMPT, TOC_USER_PROMPT + group + TOC_USER_SUFFIX);
 			if(raw == null || raw.trim().length() == 0) {
 				logger.warn("LLM-TOC: chat returned no text for a group; skipping it");
@@ -825,7 +919,7 @@ public class PageIndexUtil {
 
 	/// Bottom-up: leaves keep their content; interior nodes (SECTION/ROOT) get a Chat-generated summary,
 	/// degrading to a deterministic truncated leading excerpt if the Chat call errors or returns empty.
-	private static String summarize(PINode node, BaseRecord user, BaseRecord chatConfig) {
+	private static String summarize(PINode node, BaseRecord user, BaseRecord chatConfig) throws PageIndexCancelledException {
 		if(node.nodeType == PageIndexNodeEnumType.CHUNK) {
 			return node.text != null ? node.text : "";
 		}
@@ -842,6 +936,8 @@ public class PageIndexUtil {
 		}
 		String aggregated = agg.toString().trim();
 		String summary = aggregated;
+		checkCancelled("summarize");
+		advance();
 		if(aggregated.length() >= SUMMARY_CHAR_THRESHOLD) {
 			/// Summarize via the connection-configured Chat / LLMConnectionManager client (NOT the local-only
 			/// EmbeddingUtil.getSummary()); fall back to a truncated leading excerpt so a summary is never null.
@@ -1013,9 +1109,22 @@ public class PageIndexUtil {
 		String await(int timeoutSeconds) {
 			try {
 				int wait = timeoutSeconds > 0 ? timeoutSeconds + 5 : 300;
-				if(!latch.await(wait, java.util.concurrent.TimeUnit.SECONDS)) {
-					logger.warn("Summary stream timed out after " + wait + "s");
-					return sb.length() > 0 ? sb.toString() : null;
+				/// Wait in one-second slices so a cancel is seen within a second even if the aborted stream
+				/// never reaches oncomplete/onerror (the abort closes the socket; whether the reader reports it
+				/// is the Chat client's business). Runs on the build thread, so BUILD_PROGRESS is the build's.
+				SummarizeProgress p = BUILD_PROGRESS.get();
+				long deadline = System.currentTimeMillis() + wait * 1000L;
+				boolean done = false;
+				while(!done) {
+					done = latch.await(1, java.util.concurrent.TimeUnit.SECONDS);
+					if(!done && p != null && p.isCancelled()) {
+						logger.info("Summary stream wait abandoned: build cancelled");
+						return null;
+					}
+					if(!done && System.currentTimeMillis() >= deadline) {
+						logger.warn("Summary stream timed out after " + wait + "s");
+						return sb.length() > 0 ? sb.toString() : null;
+					}
 				}
 			}
 			catch(InterruptedException e) {
@@ -1032,7 +1141,9 @@ public class PageIndexUtil {
 		}
 	}
 
-	private static void embed(PINode node, EmbeddingUtil eu) {
+	private static void embed(PINode node, EmbeddingUtil eu) throws PageIndexCancelledException {
+		checkCancelled("embed");
+		advance();
 		StringBuilder sb = new StringBuilder();
 		String title = node.record.get(FieldNames.FIELD_TITLE);
 		String summary = node.record.get(FieldNames.FIELD_SUMMARY);
@@ -1116,6 +1227,131 @@ public class PageIndexUtil {
 			container.setValue(FieldNames.FIELD_GENERATION_MODEL, eu.getServiceType().toString());
 		}
 		IOSystem.getActiveContext().getWriter().write(container);
+	}
+
+	/* -------------------------------------------------------------------- dry run -------------------------------------------------------------------- */
+
+	/// Fixed prose sample for dryRun: no markdown headers (so it exercises the LLM-TOC path real documents take),
+	/// three clearly separated topics, and longer than SUMMARY_CHAR_THRESHOLD so the summary call is the real one.
+	static final String DRY_RUN_SAMPLE =
+		"The harbor town of Westmere grew up around a single deep-water pier built in the early years of the "
+		+ "trading company. Fishing families settled along the northern shore, and within a generation the town "
+		+ "had a chandlery, two inns and a small customs house that recorded every cargo landed at the pier.\n\n"
+		+ "Trade changed the town quickly. Grain arrived from the inland farms each autumn and was shipped south, "
+		+ "while timber, salt and dyed cloth came back in return. The customs house ledgers show the number of "
+		+ "ships calling each year tripling over two decades, and the company added a second pier to keep up.\n\n"
+		+ "The great storm of the thirty-first winter ended that growth. It destroyed both piers, flooded the "
+		+ "lower streets and sank most of the fishing fleet at anchor. Rebuilding took nearly ten years, and when "
+		+ "the new stone breakwater was finally finished the trading company had already moved its business to a "
+		+ "larger port further down the coast, leaving Westmere a quiet fishing town once more.";
+
+	/**
+	 * Dry run of the page index pipeline for Service Status: resolves the org's shared {@code contentAnalysis}
+	 * chatConfig exactly as a build does, then runs ONE table-of-contents call and ONE summary call over
+	 * {@link #DRY_RUN_SAMPLE} and ONE embedding call. <b>Persists nothing</b> — no nodes, no container, no
+	 * vectors — and touches no document. Never throws; every failure becomes a step with status {@code fail}.
+	 *
+	 * <p>Shape: {@code {status: ok|warn|fail, chatConfig, model, elapsedMs, steps:[{step, status, ms, detail}]}}.
+	 * {@code fail} when the config is missing or the TOC and summary calls both fail (no build could produce
+	 * structure or summaries); {@code warn} when only one of them fails or no embedding server is configured
+	 * (a build would still complete, degraded). No server URLs are reported.
+	 */
+	public static java.util.Map<String, Object> dryRun(BaseRecord user) {
+		long t0 = System.currentTimeMillis();
+		java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+		List<java.util.Map<String, Object>> steps = new ArrayList<>();
+		out.put("steps", steps);
+
+		long s = System.currentTimeMillis();
+		BaseRecord chatConfig = resolveChatConfig(user);
+		if(chatConfig == null) {
+			steps.add(dryStep("chatConfig", "fail", s, "No shared contentAnalysis chat config is readable (" + ChatLibraryUtil.LIBRARY_CHAT_CONFIGS + "/contentAnalysis)"));
+			out.put("status", "fail");
+			out.put("elapsedMs", System.currentTimeMillis() - t0);
+			return out;
+		}
+		String model = chatConfig.get("model");
+		out.put("chatConfig", chatConfig.get(FieldNames.FIELD_NAME));
+		out.put("model", model);
+		steps.add(dryStep("chatConfig", "ok", s, "contentAnalysis resolved (model " + model + ")"));
+
+		s = System.currentTimeMillis();
+		boolean tocOk = false;
+		try {
+			List<TocEntry> entries = generateToc(DRY_RUN_SAMPLE, user, chatConfig);
+			int located = 0;
+			int from = 0;
+			if(entries != null) {
+				for(TocEntry e : entries) {
+					int[] hit = locateMarker(DRY_RUN_SAMPLE, e.startMarker, from);
+					if(hit != null) {
+						located++;
+						from = hit[0] + hit[1];
+					}
+				}
+			}
+			int n = (entries == null ? 0 : entries.size());
+			tocOk = located > 0;
+			steps.add(dryStep("toc", tocOk ? "ok" : "fail", s, n == 0
+				? "No table of contents parsed from the model's reply (empty, timed out, or not JSON) — documents without markdown headers fall back to flat chunks"
+				: n + " entries parsed, " + located + " located in the text"));
+		}
+		catch(Exception e) {
+			steps.add(dryStep("toc", "fail", s, "TOC call failed: " + e.getMessage()));
+		}
+
+		s = System.currentTimeMillis();
+		String summary = null;
+		try {
+			summary = summarizeViaChat(user, chatConfig, DRY_RUN_SAMPLE);
+		}
+		catch(Exception e) {
+			logger.warn("Dry-run summary failed: " + e.getMessage());
+		}
+		boolean sumOk = summary != null && summary.trim().length() > 0;
+		steps.add(dryStep("summarize", sumOk ? "ok" : "fail", s, sumOk
+			? summary.trim().length() + " chars"
+			: "No summary returned — builds fall back to truncated excerpts"));
+
+		s = System.currentTimeMillis();
+		boolean embedOk = false;
+		EmbeddingUtil eu = getEmbedUtil();
+		if(eu == null) {
+			steps.add(dryStep("embedding", "warn", s, "No embedding service configured — nodes are stored without embeddings and retrieval cannot rank them"));
+		}
+		else {
+			try {
+				float[] emb = eu.getEmbedding(DRY_RUN_SAMPLE.substring(0, 200));
+				embedOk = emb != null && emb.length > 0;
+				steps.add(dryStep("embedding", embedOk ? "ok" : "fail", s, embedOk ? "width " + emb.length : "Empty embedding returned"));
+			}
+			catch(Exception e) {
+				steps.add(dryStep("embedding", "fail", s, "Embedding call failed: " + e.getMessage()));
+			}
+		}
+
+		String status;
+		if(!tocOk && !sumOk) {
+			status = "fail";
+		}
+		else if(!tocOk || !sumOk || !embedOk) {
+			status = "warn";
+		}
+		else {
+			status = "ok";
+		}
+		out.put("status", status);
+		out.put("elapsedMs", System.currentTimeMillis() - t0);
+		return out;
+	}
+
+	private static java.util.Map<String, Object> dryStep(String step, String status, long start, String detail) {
+		java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+		m.put("step", step);
+		m.put("status", status);
+		m.put("ms", System.currentTimeMillis() - start);
+		m.put("detail", detail);
+		return m;
 	}
 
 	/* -------------------------------------------------------------------- retrieve -------------------------------------------------------------------- */

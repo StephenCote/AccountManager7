@@ -595,6 +595,131 @@ public class TestPageIndex extends BaseTest {
 		assertTrue("[GATE] index should be empty after owner delete", PageIndexUtil.countPageIndex(doc) == 0);
 	}
 
+	/* ------------------------------------------------------------- cancel + dry run (2026-12-23) ------------------------------------------------------------- */
+
+	/// Stop a page index rebuild mid-flight through the SAME path ?async=true uses (AsyncJobRegistry ->
+	/// AccessPoint.pageIndex(user, type, objectId, progress)), with an LLM call in flight, and prove:
+	/// (1) the job ends CANCELLED, (2) it ends promptly — the in-flight call is aborted / the stream wait polls the
+	/// flag, rather than every remaining TOC/summary call running to completion — and (3) the PREVIOUS index is
+	/// intact, node for node (the build deletes the old index only right before persisting the new one).
+	@Test
+	public void TestPageIndexCancelKeepsExistingIndex() throws Exception {
+		assumeTrue("PAGEINDEX_LLM not set — skipping live LLM PageIndex test", llmEnabled());
+		logger.info("=== TestPageIndexCancelKeepsExistingIndex ===");
+
+		OrganizationContext octx = getTestOrganization("/Development/PageIndex");
+		BaseRecord testUser = pageIndexTestUser();
+		assertNotNull("contentAnalysis not resolved", ensureOllamaContentAnalysis(octx, testUser));
+
+		String prose = buildProseDoc();
+		BaseRecord doc = getCreateData(testUser, "Cancel-Rebuild-Prose.txt", "text/plain", prose.getBytes(), "~/PageIndex", octx.getOrganizationId());
+		assertNotNull("[CANCEL] source doc is null", doc);
+		String objectId = doc.get(FieldNames.FIELD_OBJECT_ID);
+
+		assertTrue("[CANCEL] initial build failed", IOSystem.getActiveContext().getAccessPoint().pageIndex(testUser, "data.data", objectId));
+		Set<Long> before = nodeIds(doc);
+		assertTrue("[CANCEL] initial build persisted no nodes", !before.isEmpty());
+		logger.info("[CANCEL] initial index: " + before.size() + " nodes");
+
+		org.cote.accountmanager.thread.AsyncJob job = org.cote.accountmanager.thread.AsyncJobRegistry.submit(testUser, "pageIndex.build", objectId,
+			j -> "{\"built\":" + IOSystem.getActiveContext().getAccessPoint().pageIndex(testUser, "data.data", objectId, j.getProgress()) + "}");
+		assertNotNull("[CANCEL] job not submitted", job);
+
+		/// Wait until the rebuild is inside an LLM phase, so the cancel has a live call to abort.
+		long waitUntil = System.currentTimeMillis() + 120000L;
+		String phase = null;
+		while(System.currentTimeMillis() < waitUntil && !job.isTerminal()) {
+			phase = job.getProgress().getPhase();
+			if("toc".equals(phase) || "summarize".equals(phase)) {
+				break;
+			}
+			Thread.sleep(100);
+		}
+		assertTrue("[CANCEL] rebuild never reached an LLM phase before finishing (phase=" + phase + ", status=" + job.getStatus()
+			+ ") — the document is too small to cancel mid-flight, so this run proves nothing", !job.isTerminal()
+			&& ("toc".equals(phase) || "summarize".equals(phase)));
+		Thread.sleep(1500); /// let the first chat request actually leave
+		logger.info("[CANCEL] cancelling in phase " + job.getProgress().getPhase() + " (" + job.getProgress().getCurrent() + "/" + job.getProgress().getTotal() + ")");
+
+		long t0 = System.currentTimeMillis();
+		assertTrue("[CANCEL] cancel() returned false for a running job", org.cote.accountmanager.thread.AsyncJobRegistry.cancel(testUser, job.getJobId()));
+		while(!job.isTerminal() && System.currentTimeMillis() - t0 < 60000L) {
+			Thread.sleep(100);
+		}
+		long stopMs = System.currentTimeMillis() - t0;
+		logger.info("[CANCEL] job " + job.getStatus() + " " + stopMs + "ms after cancel; result=" + job.getResult());
+		assertTrue("[CANCEL] job did not reach a terminal state within 60s of cancel", job.isTerminal());
+		assertTrue("[CANCEL] expected CANCELLED, got " + job.getStatus() + " (error=" + job.getError() + ")",
+			job.getStatus() == org.cote.accountmanager.thread.AsyncJob.Status.CANCELLED);
+		assertTrue("[CANCEL] took " + stopMs + "ms to stop — the in-flight LLM call was not aborted promptly", stopMs < 15000L);
+
+		Set<Long> after = nodeIds(doc);
+		assertTrue("[CANCEL] previous index was not preserved: before=" + before.size() + " nodes, after=" + after.size()
+			+ " (ids equal=" + before.equals(after) + ")", before.equals(after));
+		logger.info("[CANCEL] previous index intact: " + after.size() + " nodes, identical ids");
+	}
+
+	/// Service Status dry run: reports each step and persists NOTHING (no page index node or container rows).
+	@Test
+	public void TestPageIndexDryRunPersistsNothing() {
+		assumeTrue("PAGEINDEX_LLM not set — skipping live LLM PageIndex test", llmEnabled());
+		logger.info("=== TestPageIndexDryRunPersistsNothing ===");
+
+		OrganizationContext octx = getTestOrganization("/Development/PageIndex");
+		BaseRecord testUser = pageIndexTestUser();
+		assertNotNull("contentAnalysis not resolved", ensureOllamaContentAnalysis(octx, testUser));
+
+		long orgId = octx.getOrganizationId();
+		int nodesBefore = countInOrg(ModelNames.MODEL_PAGE_INDEX_NODE, orgId);
+		int containersBefore = countInOrg(ModelNames.MODEL_PAGE_INDEX, orgId);
+
+		Map<String, Object> r = PageIndexUtil.dryRun(testUser);
+		logger.info("[DRYRUN] " + r);
+
+		assertTrue("[DRYRUN] page index nodes were written", countInOrg(ModelNames.MODEL_PAGE_INDEX_NODE, orgId) == nodesBefore);
+		assertTrue("[DRYRUN] a page index container was written", countInOrg(ModelNames.MODEL_PAGE_INDEX, orgId) == containersBefore);
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> steps = (List<Map<String, Object>>) r.get("steps");
+		Map<String, String> byStep = new HashMap<>();
+		for(Map<String, Object> s : steps) {
+			byStep.put((String) s.get("step"), (String) s.get("status"));
+		}
+		assertTrue("[DRYRUN] expected chatConfig/toc/summarize/embedding steps, got " + byStep.keySet(),
+			byStep.keySet().containsAll(java.util.Arrays.asList("chatConfig", "toc", "summarize", "embedding")));
+		assertTrue("[DRYRUN] chatConfig step should be ok against the fixture config", "ok".equals(byStep.get("chatConfig")));
+		assertTrue("[DRYRUN] summarize step failed against the live LLM: " + r, "ok".equals(byStep.get("summarize")));
+		assertTrue("[DRYRUN] overall status fail: " + r, !"fail".equals(r.get("status")));
+	}
+
+	private Set<Long> nodeIds(BaseRecord doc) {
+		Query q = QueryUtil.createQuery(ModelNames.MODEL_PAGE_INDEX_NODE, FieldNames.FIELD_SOURCE_REFERENCE, doc.copyRecord(new String[] {FieldNames.FIELD_ID}));
+		q.field(FieldNames.FIELD_SOURCE_REFERENCE_TYPE, doc.getSchema());
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, doc.get(FieldNames.FIELD_ORGANIZATION_ID));
+		q.setRequest(new String[] {FieldNames.FIELD_ID});
+		q.setRequestRange(0L, 10000);
+		q.setCache(false);
+		Set<Long> ids = new HashSet<>();
+		try {
+			QueryResult qr = IOSystem.getActiveContext().getSearch().find(q);
+			if(qr != null) {
+				for(BaseRecord n : qr.getResults()) {
+					ids.add((long) n.get(FieldNames.FIELD_ID));
+				}
+			}
+		}
+		catch(Exception e) {
+			throw new IllegalStateException("[CANCEL] could not list page index nodes: " + e.getMessage(), e);
+		}
+		return ids;
+	}
+
+	private int countInOrg(String model, long orgId) {
+		Query q = QueryUtil.createQuery(model, FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		q.setCache(false);
+		return IOSystem.getActiveContext().getSearch().count(q);
+	}
+
 	/* ---------------------------------------------------------- media build + retrieval helpers ---------------------------------------------------------- */
 
 	private boolean heavyEnabled() {

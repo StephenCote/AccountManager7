@@ -508,6 +508,47 @@ public final class SystemCheckUtil {
 		return shape(check, systemAdmin);
 	}
 
+	/// Wall-clock cap for the optional page index dry run: two real LLM calls (TOC + summary) plus one embedding,
+	/// which on a local 8B model is tens of seconds, not the DEEP_TIMEOUT_SECONDS a one-word deep chat gets.
+	public static final int PAGE_INDEX_TIMEOUT_SECONDS = 300;
+
+	/**
+	 * Optional page index test (POST /system/check/pageIndex): {@link PageIndexUtil#dryRun} — the org's shared
+	 * contentAnalysis config plus one TOC call, one summary call and one embedding over a fixed sample, persisting
+	 * nothing. Opt-in only: it is NOT part of {@link #report}/{@link #summary} or their cache, because each run costs
+	 * real LLM calls. Admin-gated like every other route here, and it shares the deep-chat executor and busy flag, so
+	 * it answers 409 while a deep chat test (or another dry run) is in flight.
+	 */
+	public static Map<String, Object> testPageIndex(BaseRecord user) {
+		AdminMaintenanceUtil.requireAdministrator(user);
+		acquire(DEEP_CHAT_BUSY);
+		Future<Map<String, Object>> f = submitAcquired(DEEP_CHAT_BUSY, deepChatExec(), () -> PageIndexUtil.dryRun(user));
+		try {
+			return f.get(PAGE_INDEX_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+		}
+		catch(TimeoutException e) {
+			f.cancel(true);
+		}
+		catch(InterruptedException e) {
+			Thread.currentThread().interrupt();
+			f.cancel(true);
+		}
+		catch(Exception e) {
+			logger.warn("System check: page index dry run failed (" + e.getClass().getSimpleName() + ")");
+			Map<String, Object> r = new LinkedHashMap<>();
+			r.put("status", STATUS_FAIL);
+			r.put("detail", "Page index dry run failed: " + e.getClass().getSimpleName());
+			r.put("steps", new ArrayList<>());
+			return r;
+		}
+		Map<String, Object> r = new LinkedHashMap<>();
+		r.put("status", STATUS_FAIL);
+		r.put("reason", REASON_TIMEOUT);
+		r.put("detail", "Page index dry run did not finish within " + PAGE_INDEX_TIMEOUT_SECONDS + "s");
+		r.put("steps", new ArrayList<>());
+		return r;
+	}
+
 	// ───────────────────────────────── deployment ─────────────────────────────────
 
 	private static DeploymentReport deployment(Map<String, String> defaults) {

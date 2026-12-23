@@ -158,4 +158,14 @@ public class SystemCheckService {
 	public Response testServer(@PathParam("name") String name, @QueryParam("deep") @DefaultValue("false") boolean deep, @Context HttpServletRequest request, @Context ServletContext context) {
 		return run(request, user -> SystemCheckUtil.testServer(user, defaults(context), name, deep));
 	}
+
+	/// Optional page index dry run (SystemCheckUtil.testPageIndex): contentAnalysis config + one TOC call, one
+	/// summary call and one embedding over a fixed sample; persists nothing. 409 while a deep chat test runs.
+	@RolesAllowed({"admin"})
+	@POST
+	@Path("/pageIndex")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response testPageIndex(@Context HttpServletRequest request) {
+		return run(request, user -> SystemCheckUtil.testPageIndex(user));
+	}
 }
