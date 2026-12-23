@@ -257,13 +257,13 @@ services:
 
       TASK_SERVER: ${TASK_SERVER:-https://localhost:9443/AccountManagerService7}
       SD_SERVER: ${SD_SERVER:-http://192.168.1.39:7801}
-      FACE_SERVER: ${FACE_SERVER:-http://192.168.1.42:8003}
-      TAG_SERVER: ${TAG_SERVER:-http://192.168.1.42:8000}
-      VOICE_TTS_SERVER: ${VOICE_TTS_SERVER:-http://192.168.1.42:8001}
+      FACE_SERVER: ${FACE_SERVER:-http://face:8003}
+      TAG_SERVER: ${TAG_SERVER:-http://tag:8000}
+      VOICE_TTS_SERVER: ${VOICE_TTS_SERVER:-http://tts:8001}
       VOICE_STT_SERVER: ${VOICE_STT_SERVER:-http://192.168.1.42:8002}
-      EMBEDDING_SERVER: ${EMBEDDING_SERVER:-http://192.168.1.42:8123}
+      EMBEDDING_SERVER: ${EMBEDDING_SERVER:-http://embed:8123}
       # wordScore.py (profile `wordscore`). Boot-pinned web.xml init-param word.server.
-      WORD_SERVER: ${WORD_SERVER:-http://192.168.1.42:8004}
+      WORD_SERVER: ${WORD_SERVER:-http://wordscore:8004}
       # Embedding protocol: 'local' (bundled embedApiMini.py, default), 'openai' (Azure/OpenAI,
       # full URL answering a bare POST) or 'openai_compat' (an OpenAI-shaped /v1/embeddings that
       # needs a `model` in the body -- the containerized Ollama). am7-docker-up --ollama exports
@@ -759,14 +759,14 @@ services:
   # The scripts run unchanged; only ttsApi.py gained env overrides for its two
   # relative paths.
   #
-  # PORTS ARE THE SAME AS THE OLD SYSTEMD SERVICES, published on 0.0.0.0 like
-  # those were. That is what makes this a drop-in: the app's FACE/TAG/VOICE/
-  # EMBEDDING URLs are DB-backed system.connection rows (seeded on a volume's
-  # first boot) that already say http://192.168.1.42:<port>, and LAN clients use
-  # the same URLs. A container reaching its own host by LAN IP works on native
-  # Linux, so nothing has to be repointed. These are UNAUTHENTICATED APIs: set
-  # PYSVC_BIND_HOST=127.0.0.1 on an untrusted network (then repoint the app at
-  # http://<service>:<port>, reachable inside am7-test-net).
+  # The am7 service's defaults reach these by SERVICE NAME inside am7-test-net
+  # (http://embed:8123, tag:8000, face:8003, tts:8001, wordscore:8004), so they
+  # work on any host and with PYSVC_BIND_HOST=127.0.0.1. Those are boot defaults
+  # only: FACE/TAG/VOICE/EMBEDDING are DB-backed system.connection rows seeded on
+  # a volume's first boot, so an older volume keeps http://192.168.1.42:<port>
+  # until its rows are repointed. Host ports match the old systemd services, so
+  # LAN clients keep their URLs. These are UNAUTHENTICATED APIs: set
+  # PYSVC_BIND_HOST=127.0.0.1 on an untrusted network.
   #
   # GPU: embed/tag/tts get the NVIDIA reservation from
   # docker-compose.pysvc-gpu.yml, which the wrapper layers when the nvidia

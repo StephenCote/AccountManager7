@@ -18,14 +18,14 @@ set -euo pipefail
 # No default value: if the feature is ever enabled, set TASK_API_KEY explicitly via env var.
 : "${TASK_API_KEY:=}"
 : "${SD_SERVER:=http://192.168.1.39:7801}"
-: "${FACE_SERVER:=http://192.168.1.42:8003}"
-: "${TAG_SERVER:=http://192.168.1.42:8000}"
-: "${VOICE_TTS_SERVER:=http://192.168.1.42:8001}"
+: "${FACE_SERVER:=http://face:8003}"
+: "${TAG_SERVER:=http://tag:8000}"
+: "${VOICE_TTS_SERVER:=http://tts:8001}"
 : "${VOICE_STT_SERVER:=http://192.168.1.42:8002}"
-: "${EMBEDDING_SERVER:=http://192.168.1.42:8123}"
+: "${EMBEDDING_SERVER:=http://embed:8123}"
 # wordScore.py (src/Tools, compose profile `wordscore`). Before 2026-11-28 WordService hardcoded
 # http://localhost:8004, which inside this container is the container itself.
-: "${WORD_SERVER:=http://192.168.1.42:8004}"
+: "${WORD_SERVER:=http://wordscore:8004}"
 # Embedding protocol/type: 'local' (the bundled embedApiMini.py custom service, default) or 'openai'
 # (Azure/OpenAI embeddings endpoint). Selects the branch in EmbeddingUtil.getEmbedding: 'local' POSTs
 # <server>/generate_embedding with {"text":...}; 'openai' POSTs <server> verbatim with an OpenAI body.

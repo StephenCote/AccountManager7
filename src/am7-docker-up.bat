@@ -347,7 +347,7 @@ REM  set value, else the compose default. Same "server type model" format as the
 REM  .sh writes, so the two scripts share one marker file. src\.env EMBEDDING_*
 REM  values were imported above, so this matches what compose will pass. Still a
 REM  WARN, not a gate.
-if defined EMBEDDING_SERVER (set "E_SERVER=%EMBEDDING_SERVER%") else (set "E_SERVER=http://192.168.1.42:8123")
+if defined EMBEDDING_SERVER (set "E_SERVER=%EMBEDDING_SERVER%") else (set "E_SERVER=http://embed:8123")
 if defined EMBEDDING_TYPE (set "E_TYPE=%EMBEDDING_TYPE%") else (set "E_TYPE=local")
 if defined EMBEDDING_MODEL (set "E_MODEL=%EMBEDDING_MODEL%") else (set "E_MODEL=-")
 set "EMBED_EFFECTIVE=%E_SERVER% %E_TYPE% %E_MODEL%"

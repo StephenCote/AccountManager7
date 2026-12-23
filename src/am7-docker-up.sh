@@ -32,9 +32,10 @@
 #                                       the same name; any combination). --pysvc = all
 #                                       five. They replace the DGX Spark's old systemd
 #                                       user units and publish the SAME host ports
-#                                       (8123 / 8000 / 8003 / 8001 / 8004), so the
-#                                       app's existing 192.168.1.42:<port> URLs keep
-#                                       working. GPU (embed/tag/tts) is
+#                                       (8123 / 8000 / 8003 / 8001 / 8004) for LAN
+#                                       clients; the app defaults to the service
+#                                       names (http://embed:8123, tag:8000, face:8003,
+#                                       tts:8001, wordscore:8004). GPU (embed/tag/tts) is
 #                                       layered automatically when docker reports the
 #                                       nvidia runtime; AM7_PYSVC_GPU=nvidia|cpu forces
 #                                       it. TTS voices: AM7_TTS_VOICES=<dir holding
@@ -92,12 +93,11 @@
 #  docker-data/pg) that was initialised by an x86 Postgres: the data directory
 #  is not portable across architectures and Postgres will refuse to start on it.
 #
-#  ON THE DGX SPARK SPECIFICALLY: the compose defaults point the LLM/media
-#  sidecar URLs (OLLAMA_API_BASE, EMBEDDING_SERVER, FACE/TAG/VOICE_*) at
-#  192.168.1.42 - which IS the Spark. A container reaching its own host by LAN
-#  IP works on native Linux, so those defaults are usually fine as-is; override
-#  them in src/.env if the address moves. SD_SERVER still points at the
-#  192.168.1.39 Windows box.
+#  ON THE DGX SPARK SPECIFICALLY: EMBEDDING/FACE/TAG/VOICE_TTS/WORD default to
+#  the pysvc sidecar service names (http://embed:8123 etc.), so they need those
+#  profiles up. OLLAMA_API_BASE and VOICE_STT_SERVER (no sidecar) still point at
+#  192.168.1.42 - which IS the Spark; a container reaching its own host by LAN
+#  IP works on native Linux. SD_SERVER still points at the 192.168.1.39 box.
 # ============================================================================
 #
 # ---------------------------------------------------------------------------
@@ -406,7 +406,7 @@ fi
 # ('-' for no model) - the .bat writes the same marker and a '|' would be parsed
 # as a pipe by cmd's echo. src/.env EMBEDDING_* values were imported above, so
 # this matches what compose will pass. Still a WARN, not a gate.)
-EMBED_EFFECTIVE="${EMBEDDING_SERVER:-http://192.168.1.42:8123} ${EMBEDDING_TYPE:-local} ${EMBEDDING_MODEL:--}"
+EMBED_EFFECTIVE="${EMBEDDING_SERVER:-http://embed:8123} ${EMBEDDING_TYPE:-local} ${EMBEDDING_MODEL:--}"
 
 case "$LIFECYCLE" in
   stop|start)

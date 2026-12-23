@@ -1675,17 +1675,26 @@ it by hand (`~/ai/SwarmUI/launch-linux.sh --launch_mode none --host 0.0.0.0`).
 | `tts` | `ttsApi.py` (XTTS v2 + Piper) | 8001 | yes | ~1.9 GB |
 | `wordscore` | `wordScore.py` (distilgpt2) | 8004 | no — the script never moves the model to CUDA | ~350 MB |
 
-**Same ports as the old units, on purpose.** The app's face/tag/voice/embedding URLs are DB-backed
-`system.connection` rows that already say `http://192.168.1.42:<port>`, and LAN clients use the same
-URLs, so publishing the old ports makes this a drop-in — nothing is repointed. (A container reaching its
-own host by LAN IP works on native Linux.) They publish on `0.0.0.0` like the units did; these APIs are
+**The app reaches the sidecars by compose service name (2026-12-22).** The compose / entrypoint / `.env`
+defaults are `http://face:8003`, `http://tag:8000`, `http://tts:8001`, `http://embed:8123` and
+`http://wordscore:8004`. They resolve inside `am7-test-net` on any host, and they bypass the published
+port, so they also work when `PYSVC_BIND_HOST=127.0.0.1`. `VOICE_STT_SERVER` stays `http://192.168.1.42:8002`
+because no STT sidecar exists, and `SD_SERVER` stays on `.39`. The default only resolves when that
+sidecar's profile is running (e.g. `--tts`). Otherwise override it in `src/.env`. **These are boot
+defaults only:** face/tag/voice/embedding are DB-backed `system.connection` rows seeded on a volume's
+first boot, so an existing stack keeps whatever its rows say (older volumes say
+`http://192.168.1.42:<port>`) until you repoint the rows (initial-setup server config, or §13.3's
+`UPDATE`). `word.server` is boot-pinned and follows the default on the next boot.
+
+**Same host ports as the old units, on purpose.** LAN clients keep using `http://192.168.1.42:<port>`.
+They publish on `0.0.0.0` like the units did; these APIs are
 unauthenticated, so set `PYSVC_BIND_HOST=127.0.0.1` on an untrusted network. **Docker-published ports
 bypass UFW / iptables INPUT rules on Linux**, so any firewall rule that protected these ports under
 systemd no longer applies. `am7-docker-up.bat` (the Windows dev box) defaults to `127.0.0.1`.
 
 **wordScore needed one app change.** `WordService` hardcoded `http://localhost:8004`, which inside the
 `am7` container is the container itself. It now reads the boot-pinned init-param `word.server`
-(`WORD_SERVER`, compose default `http://192.168.1.42:8004`; host-Tomcat `web.xml` keeps
+(`WORD_SERVER`, compose default `http://wordscore:8004`; host-Tomcat `web.xml` keeps
 `http://localhost:8004`). It is not a DB-backed connection.
 
 ### 14.1 Moving the Spark over
@@ -1733,7 +1742,7 @@ instead of the `am7-pymodels` volume (layout inside: `hf/`, `tts/`, `deepface/`,
 | `AM7_PYSVC_MODELS` | `am7-pymodels` volume | model cache; a path makes it a bind mount |
 | `AM7_TTS_VOICES` | `${AM7_DATA_DIR}/am7/datagen` (the staged Olio seed) | mounted at `/voices`: `piper_models/<voice>.onnx(.json)` + `female_speaker_0.mp3` (XTTS default speaker). Since 2026-12-22 the default is the seed staging pattern: keep voices in `SEED_STAGING/piper_models` (speaker sample at `SEED_STAGING/female_speaker_0.mp3`); `assemble-seed` copies them into the datagen dir on every `am7-docker-up`, so the next `up` restores them after an `am7-docker-down --reset`. After adding a voice, run `assemble-seed.bat` by hand. No `tts` restart is needed, because Piper loads each voice on first request. |
 | `PYSVC_BIND_HOST` | `0.0.0.0` (`.sh`), `127.0.0.1` (`.bat`) | publish address for all five |
-| `WORD_SERVER` | `http://192.168.1.42:8004` | app → wordScore URL (`word.server`). Right on the Spark (host-published port). On any other host set `http://wordscore:8004` (service name). |
+| `WORD_SERVER` | `http://wordscore:8004` | app → wordScore URL (`word.server`), by service name. Needs the `wordscore` profile up. |
 | `EMBED_/TAG_/FACE_/TTS_/WORDSCORE_HOST_PORT` | 8123/8000/8003/8001/8004 | host ports |
 
 Images: `docker/pysvc/Dockerfile`, one target per service, build context `docker/pysvc` with the scripts
