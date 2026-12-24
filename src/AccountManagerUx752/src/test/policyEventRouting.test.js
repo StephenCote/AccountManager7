@@ -45,6 +45,15 @@ describe('routeMessage chirp dispatch', () => {
         expect(spies.evalProgress).not.toHaveBeenCalled();
     });
 
+    it('routes memoryEvent with the outcome AND its payload (chirps[1], chirps[2])', async () => {
+        const mem = vi.spyOn(LLMConnector, 'handleMemoryEvent').mockImplementation(() => {});
+        const payload = JSON.stringify({ requestId: 'r1', data: 'SLOT_BUSY|will retry' });
+        routeMessage({ chirps: ['memoryEvent', 'skipped', payload] });
+        await flush();
+        expect(mem).toHaveBeenCalledWith({ type: 'skipped', data: payload });
+        expect(spies.policy).not.toHaveBeenCalled();
+    });
+
     it('routes autotuneEvent to handleAutotuneEvent with type + detail', async () => {
         routeMessage({ chirps: ['autotuneEvent', 'promptSuggestion', 'revise'] });
         await flush();
@@ -86,17 +95,44 @@ describe('LLMConnector.handleEvalProgress behavior', () => {
         expect(toastCalls.some(t => t.level === 'warn')).toBe(false);
     });
 
-    it('memoryExtractDone with a result clears bgActivity and shows an info toast (not a warning)', async () => {
+    /// Since 2026-12-24 memoryExtractDone only clears the indicator: the server sends a memoryEvent beside it
+    /// carrying the outcome and the reason (Chat.reportMemoryOutcome), and that is what toasts — once.
+    it('memoryExtractDone clears bgActivity and does not toast (the memoryEvent beside it does)', async () => {
         LLMConnector.handleEvalProgress('memoryExtractDone', '3 memories extracted');
         expect(LLMConnector.bgActivity).toBeNull();
-        expect(toastCalls).toContainEqual({ level: 'info', msg: '3 memories extracted', dur: 3000 });
-        expect(toastCalls.some(t => t.level === 'warn')).toBe(false);
+        LLMConnector.handleEvalProgress('memoryExtractDone', 'error');
+        expect(toastCalls).toHaveLength(0);
         await flush(); // let the MemoryPanel dynamic-import refresh settle without throwing
     });
 
-    it('memoryExtractDone with error shows a warn toast', () => {
-        LLMConnector.handleEvalProgress('memoryExtractDone', 'error');
-        expect(toastCalls).toContainEqual({ level: 'warn', msg: 'Memory extraction failed', dur: 3000 });
+    it('an extracted memoryEvent with memories shows an info toast (not a warning)', async () => {
+        LLMConnector.handleMemoryEvent({ type: 'extracted', data: '{"requestId":"r1","data":"OK|3 memories extracted"}' });
+        expect(toastCalls).toContainEqual({ level: 'info', msg: '3 memories extracted', dur: 3000 });
+        expect(toastCalls.some(t => t.level === 'warn')).toBe(false);
+        await flush();
+    });
+
+    it('a failed or abandoned memoryEvent shows a warn toast with the server reason', async () => {
+        LLMConnector.handleMemoryEvent({ type: 'failed', data: '{"requestId":"r1","data":"NO_RESPONSE|No response from qwen3:8b within 120s"}' });
+        LLMConnector.handleMemoryEvent({ type: 'gaveup', data: '{"requestId":"r1","data":"SLOT_BUSY|Gave up after 3 attempts"}' });
+        expect(toastCalls).toContainEqual({ level: 'warn', msg: 'Memory: No response from qwen3:8b within 120s', dur: 6000 });
+        expect(toastCalls).toContainEqual({ level: 'warn', msg: 'Memory: Gave up after 3 attempts', dur: 6000 });
+        await flush();
+    });
+
+    it('skipped and nothing-new memoryEvents do not toast (they recur every turn)', async () => {
+        LLMConnector.handleMemoryEvent({ type: 'skipped', data: '{"requestId":"r1","data":"CADENCE_ZERO|interval is 0"}' });
+        LLMConnector.handleMemoryEvent({ type: 'extracted', data: '{"requestId":"r1","data":"NONE|nothing new"}' });
+        expect(toastCalls).toHaveLength(0);
+        expect(LLMConnector.lastMemoryEvent.reason).toBe('NONE');
+        await flush();
+    });
+
+    it('parseMemoryEvent splits the envelope and survives escaped exception text', () => {
+        const raw = JSON.stringify({ requestId: 'r9', data: 'ERROR|Memory extraction failed: C:\\x "y"\nline2' });
+        const p = LLMConnector.parseMemoryEvent('failed', raw);
+        expect(p).toMatchObject({ outcome: 'failed', reason: 'ERROR', requestId: 'r9', message: 'Memory extraction failed: C:\\x "y"\nline2' });
+        expect(LLMConnector.parseMemoryEvent('skipped', 'plain text')).toMatchObject({ reason: '', message: 'plain text' });
     });
 
     it('memoryExtractDone triggers MemoryPanel.refresh via dynamic import', async () => {

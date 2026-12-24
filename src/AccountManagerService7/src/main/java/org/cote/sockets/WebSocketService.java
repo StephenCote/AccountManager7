@@ -664,7 +664,10 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 	@Override
 	public void onMemoryEvent(BaseRecord user, OpenAIRequest request, String type, String data) {
 		String oid = request != null ? request.get(FieldNames.FIELD_OBJECT_ID) : "";
-		chirpUser(user, new String[] {"memoryEvent", type, "{\"requestId\":\"" + oid + "\",\"data\":\"" + (data != null ? data.replace("\"", "\\\"") : "") + "\"}"});
+		/// data is "<reason>|<message>" and the message can carry exception text (backslashes, newlines), so it
+		/// is JSON-escaped in full — a bare quote replace produced an envelope the UX could not parse.
+		String safe = data != null ? new String(com.fasterxml.jackson.core.io.JsonStringEncoder.getInstance().quoteAsString(data)) : "";
+		chirpUser(user, new String[] {"memoryEvent", type, "{\"requestId\":\"" + oid + "\",\"data\":\"" + safe + "\"}"});
 	}
 
 	/// Interaction evaluation event — mid-chat interaction/outcome status

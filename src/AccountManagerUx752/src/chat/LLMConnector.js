@@ -786,9 +786,48 @@ const LLMConnector = {
 
     lastMemoryEvent: null,
 
+    /// Server memoryEvent: type is the outcome (extracted | skipped | failed | gaveup | recalled | keyframe),
+    /// data the JSON envelope {requestId, data: "<reason>|<message>"} (Chat.reportMemoryOutcome).
+    /// Toasts only what the user should act on or would want to know: a failure / abandoned window, and
+    /// a successful extraction that created memories. Skips (config, busy LLM) only update the memory
+    /// panel's status line — they recur every turn and would otherwise toast-spam.
     handleMemoryEvent: function(data) {
-        LLMConnector.lastMemoryEvent = data;
+        let evt = Object.assign({}, data || {});
+        let parsed = LLMConnector.parseMemoryEvent(evt.type, evt.data);
+        Object.assign(evt, parsed);
+        LLMConnector.lastMemoryEvent = evt;
+        if (parsed.outcome === "failed" || parsed.outcome === "gaveup") {
+            page.toast("warn", "Memory: " + parsed.message, 6000);
+        } else if (parsed.outcome === "extracted" && parsed.reason === "OK") {
+            page.toast("info", parsed.message, 3000);
+        }
+        if (["extracted", "skipped", "failed", "gaveup"].indexOf(parsed.outcome) !== -1) {
+            import('./MemoryPanel.js').then(mp => {
+                if (mp && mp.MemoryPanel && mp.MemoryPanel.onMemoryEvent) mp.MemoryPanel.onMemoryEvent(parsed);
+            }).catch(() => {});
+        }
         m.redraw();
+    },
+
+    /// Pure: split a memoryEvent into {outcome, reason, message, requestId, time}.
+    parseMemoryEvent: function(type, raw) {
+        let out = { outcome: type || "", reason: "", message: "", requestId: null, time: Date.now() };
+        let payload = raw;
+        if (typeof raw === "string" && raw.charAt(0) === "{") {
+            try { let j = JSON.parse(raw); out.requestId = j.requestId || null; payload = j.data; } catch (e) { payload = raw; }
+        } else if (raw && typeof raw === "object") {
+            out.requestId = raw.requestId || null;
+            payload = raw.data;
+        }
+        payload = (payload === undefined || payload === null) ? "" : String(payload);
+        let bar = payload.indexOf("|");
+        if (bar > -1) {
+            out.reason = payload.substring(0, bar);
+            out.message = payload.substring(bar + 1);
+        } else {
+            out.message = payload;
+        }
+        return out;
     },
 
     // ── Evaluation / Background Progress ─────────────────────────────
@@ -830,9 +869,9 @@ const LLMConnector = {
                 LLMConnector.setBgActivity("neurology", "Forming memories…");
                 break;
             case "memoryExtractDone":
+                // Clears the indicator only. The outcome toast (with the reason) comes from the
+                // memoryEvent the server sends alongside — handleMemoryEvent — so it is not doubled here.
                 LLMConnector.setBgActivity(null, null);
-                if (detail && detail !== "error") page.toast("info", detail, 3000);
-                else if (detail === "error") page.toast("warn", "Memory extraction failed", 3000);
                 // Dynamic import avoids a static LLMConnector <-> MemoryPanel cycle.
                 import('./MemoryPanel.js').then(mp => {
                     if (mp && mp.MemoryPanel && mp.MemoryPanel.refresh) mp.MemoryPanel.refresh();

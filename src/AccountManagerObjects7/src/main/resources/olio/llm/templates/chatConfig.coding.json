@@ -10,7 +10,7 @@
 	"remindEvery": 0,
 	"extractMemories": true,
 	"memoryBudget": 300,
-	"memoryExtractionEvery": 0,
+	"memoryExtractionEvery": 5,
 	"autoTitle": true,
 	"chatOptions": {
 		"schema": "olio.llm.chatOptions",

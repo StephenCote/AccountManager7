@@ -472,8 +472,10 @@ function routeMessage(msg) {
             }).catch(() => {});
             return;
         } else if (c1 === "memoryEvent") {
+            // chirps: [memoryEvent, outcome, "{requestId, data: '<reason>|<message>'}"]. Until 2026-12-24 this
+            // passed type=c1 and data=chirps[1], dropping the outcome detail entirely.
             import('../chat/LLMConnector.js').then(mod => {
-                mod.LLMConnector.handleMemoryEvent({ type: c1, data: msg.chirps[1] });
+                mod.LLMConnector.handleMemoryEvent({ type: msg.chirps[1] || "", data: msg.chirps[2] || "" });
                 _scheduleWsRedraw();
             }).catch(() => {});
             return;

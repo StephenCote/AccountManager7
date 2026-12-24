@@ -11128,6 +11128,10 @@
           "type": "int"
         },
         {
+          "name": "prompt_eval_cached_count",
+          "type": "int"
+        },
+        {
           "name": "prompt_eval_duration",
           "type": "long"
         },

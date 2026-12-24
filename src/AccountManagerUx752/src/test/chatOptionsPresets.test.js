@@ -11,7 +11,7 @@ import { readFileSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { am7model } from '../core/model.js';
-import { chatOptionsPresets } from '../core/formDef.js';
+import { chatOptionsPresets, chatOptionsPresetMemory, applyPresetMemory } from '../core/formDef.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_DIR = resolve(HERE, '../../../AccountManagerObjects7/src/main/resources/olio/llm/templates');
@@ -123,5 +123,61 @@ describe('applying a preset through the form button', () => {
         const { inst } = applyPreset('RPG / Creative');
         expect(inst.entity.num_ctx).toBe(131072);
         expect(optionField('num_ctx').maxValue).toBeGreaterThanOrEqual(131072);
+    });
+});
+
+/// Memory settings live on the chatConfig, not chatOptions. Until 2026-12-24 the generalChat / rpg / coding
+/// templates shipped extractMemories=true with memoryExtractionEvery=0, which silently never extracts.
+function templateMemory(name) {
+    const json = JSON.parse(readFileSync(resolve(TEMPLATE_DIR, 'chatConfig.' + name + '.json'), 'utf8'));
+    return { extractMemories: json.extractMemories, memoryExtractionEvery: json.memoryExtractionEvery, memoryBudget: json.memoryBudget };
+}
+
+describe('chatOptions preset memory settings', () => {
+    it('mirrors each template\'s memory settings value for value', () => {
+        expect(Object.keys(chatOptionsPresetMemory).sort()).toEqual(Object.keys(PRESET_TO_TEMPLATE).sort());
+        for (const name of Object.keys(PRESET_TO_TEMPLATE)) {
+            expect(chatOptionsPresetMemory[name], name).toEqual(templateMemory(PRESET_TO_TEMPLATE[name]));
+        }
+    });
+
+    it('never pairs extractMemories=true with a zero cadence (the silent never-extract config)', () => {
+        for (const name of Object.keys(PRESET_TO_TEMPLATE)) {
+            const t = templateMemory(PRESET_TO_TEMPLATE[name]);
+            if (t.extractMemories) expect(t.memoryExtractionEvery, name).toBeGreaterThan(0);
+        }
+    });
+
+    function cfgInst(entity) {
+        const changes = [];
+        return { model: { name: 'olio.llm.chatConfig' }, entity: Object.assign({}, entity), changes, change: k => changes.push(k) };
+    }
+
+    it('turns memory on for the parent chatConfig and fills unset cadence/budget', () => {
+        const inst = cfgInst({ extractMemories: false, memoryExtractionEvery: 0, memoryBudget: 0 });
+        const changed = applyPresetMemory(inst, 'RPG / Creative');
+        expect(changed.sort()).toEqual(['extractMemories', 'memoryBudget', 'memoryExtractionEvery']);
+        expect(inst.entity).toEqual({ extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 800 });
+        expect(inst.changes.sort()).toEqual(changed.sort());
+    });
+
+    it('keeps a tuned cadence and budget', () => {
+        const inst = cfgInst({ extractMemories: true, memoryExtractionEvery: 12, memoryBudget: 2000 });
+        expect(applyPresetMemory(inst, 'General Chat')).toEqual([]);
+        expect(inst.entity).toEqual({ extractMemories: true, memoryExtractionEvery: 12, memoryBudget: 2000 });
+    });
+
+    it('never turns memory off (analysis presets leave an enabled config alone)', () => {
+        const inst = cfgInst({ extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 500 });
+        expect(applyPresetMemory(inst, 'Content Analysis')).toEqual([]);
+        expect(applyPresetMemory(inst, 'Technical Eval')).toEqual([]);
+        expect(inst.entity.extractMemories).toBe(true);
+    });
+
+    it('does nothing without a chatConfig parent (e.g. a standalone chatOptions record)', () => {
+        expect(applyPresetMemory(null, 'RPG / Creative')).toEqual([]);
+        const other = { model: { name: 'olio.llm.chatOptions' }, entity: {}, change: () => {} };
+        expect(applyPresetMemory(other, 'RPG / Creative')).toEqual([]);
+        expect(other.entity).toEqual({});
     });
 });

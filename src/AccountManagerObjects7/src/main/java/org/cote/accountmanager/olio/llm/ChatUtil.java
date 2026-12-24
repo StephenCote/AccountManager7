@@ -444,20 +444,31 @@ public class ChatUtil {
 			BaseRecord templateOpts = template.get("chatOptions");
 			if(templateOpts != null) {
 				BaseRecord opts = chatConfig.get("chatOptions");
-				if(opts != null) {
-					/// typical_p is not a template field: applyChatOptions never emits it (Ollama removed it).
-					String[] doubleOptFields = {"temperature", "top_p", "min_p", "repeat_penalty", "frequency_penalty", "presence_penalty"};
-					String[] intOptFields = {"top_k", "repeat_last_n", "max_tokens", "num_ctx", "num_gpu", "seed"};
-					for(String f : doubleOptFields) {
-						if(templateOpts.hasField(f)) opts.set(f, (double) templateOpts.get(f));
-					}
-					for(String f : intOptFields) {
-						if(templateOpts.hasField(f)) opts.set(f, (int) templateOpts.get(f));
-					}
+				/// 2026-12-24: a factory-new chatConfig carries no chatOptions sub-record, and this used to
+				/// require one, so every seeded library config silently dropped its template's options and
+				/// ran on applyChatOptions' hard-coded fallbacks (temperature 0.9, num_ctx 8192) instead
+				/// (measured on am72db: 0 of 12 seeded library configs had chatOptions). Materialise one.
+				if(opts == null) {
+					opts = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_OPTIONS);
+					chatConfig.set("chatOptions", opts);
 				}
+				applyTemplateOptions(templateOpts, opts);
 			}
 		} catch(FieldException | ValueException | ModelNotFoundException e) {
 			logger.error("Error applying chat config template: " + e.getMessage());
+		}
+	}
+
+	/// Copy a template's chatOptions knobs onto an options record. typical_p is not a template field:
+	/// applyChatOptions never emits it (Ollama removed it).
+	static void applyTemplateOptions(BaseRecord templateOpts, BaseRecord opts) throws FieldException, ValueException, ModelNotFoundException {
+		String[] doubleOptFields = {"temperature", "top_p", "min_p", "repeat_penalty", "frequency_penalty", "presence_penalty"};
+		String[] intOptFields = {"top_k", "repeat_last_n", "max_tokens", "num_ctx", "num_gpu", "seed"};
+		for(String f : doubleOptFields) {
+			if(templateOpts.hasField(f)) opts.set(f, (double) templateOpts.get(f));
+		}
+		for(String f : intOptFields) {
+			if(templateOpts.hasField(f)) opts.set(f, (int) templateOpts.get(f));
 		}
 	}
 
@@ -1678,43 +1689,7 @@ public class ChatUtil {
 		BaseRecord fork = IOSystem.getActiveContext().getAccessPoint().find(user, fq);
 
 		if(fork == null) {
-			ModelSchema ms = RecordFactory.getSchema(cfg.getSchema());
-			List<String> fields = new ArrayList<>();
-			for(FieldSchema fs : ms.getFields()) {
-				if(fs.isIdentity() || fs.isVirtual() || fs.isEphemeral() || SESSION_FORK_SKIP.contains(fs.getName()) || !cfg.hasField(fs.getName())) {
-					continue;
-				}
-				fields.add(fs.getName());
-			}
-			BaseRecord copy = cfg.copyRecord(fields.toArray(new String[0]));
-			try {
-				for(FieldType f : copy.getFields()) {
-					FieldSchema fs = ms.getFieldSchema(f.getName());
-					if(fs == null || fs.isForeign() || f.getValue() == null) {
-						continue;
-					}
-					if(f.getValueType() == FieldEnumType.MODEL) {
-						f.setValue(((BaseRecord)f.getValue()).copyDeidentifiedRecord());
-					}
-					else if(f.getValueType() == FieldEnumType.LIST && ModelNames.MODEL_MODEL.equals(fs.getBaseType())) {
-						List<BaseRecord> src = f.getValue();
-						f.setValue(src.stream().map(BaseRecord::copyDeidentifiedRecord).collect(Collectors.toList()));
-					}
-				}
-				copy.set(FieldNames.FIELD_NAME, forkName);
-				copy.set(FieldNames.FIELD_GROUP_ID, dirId);
-				copy.set(FieldNames.FIELD_GROUP_PATH, dir.get(FieldNames.FIELD_PATH));
-				/// AccessPoint.create does not assign an owner; the fork belongs to the requesting user, not the original's owner
-				if(copy.hasField(FieldNames.FIELD_OWNER_ID)) copy.set(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
-				else copy.setValue(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
-				/// getFullRecord does not project organizationId, so the copy would otherwise be written with 0
-				copy.setValue(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-			}
-			catch(ValueException | FieldException | ModelNotFoundException e) {
-				logger.error("Could not prepare session chat config fork: " + e.getMessage(), e);
-				return null;
-			}
-			fork = IOSystem.getActiveContext().getAccessPoint().create(user, copy);
+			fork = cloneChatConfig(user, cfg, dir, forkName);
 			if(fork == null) {
 				logger.error("Failed to create session chat config " + forkName);
 				return null;
@@ -1738,6 +1713,50 @@ public class ChatUtil {
 			return null;
 		}
 		return OlioUtil.getFullRecord(fork);
+	}
+
+	/// Copy a fully-loaded chat config into `dir` under `newName`, owned by and created as `user` through
+	/// AccessPoint. Foreign references (characters, connection, promptTemplate, policy) are shared with the
+	/// original; owned sub-records (chatOptions, narratives, episodes) are copied deidentified so editing the
+	/// copy's options does not edit the original's. Returns the created record (identity fields) or null.
+	public static BaseRecord cloneChatConfig(BaseRecord user, BaseRecord cfg, BaseRecord dir, String newName) {
+		ModelSchema ms = RecordFactory.getSchema(cfg.getSchema());
+		List<String> fields = new ArrayList<>();
+		for(FieldSchema fs : ms.getFields()) {
+			if(fs.isIdentity() || fs.isVirtual() || fs.isEphemeral() || SESSION_FORK_SKIP.contains(fs.getName()) || !cfg.hasField(fs.getName())) {
+				continue;
+			}
+			fields.add(fs.getName());
+		}
+		BaseRecord copy = cfg.copyRecord(fields.toArray(new String[0]));
+		try {
+			for(FieldType f : copy.getFields()) {
+				FieldSchema fs = ms.getFieldSchema(f.getName());
+				if(fs == null || fs.isForeign() || f.getValue() == null) {
+					continue;
+				}
+				if(f.getValueType() == FieldEnumType.MODEL) {
+					f.setValue(((BaseRecord)f.getValue()).copyDeidentifiedRecord());
+				}
+				else if(f.getValueType() == FieldEnumType.LIST && ModelNames.MODEL_MODEL.equals(fs.getBaseType())) {
+					List<BaseRecord> src = f.getValue();
+					f.setValue(src.stream().map(BaseRecord::copyDeidentifiedRecord).collect(Collectors.toList()));
+				}
+			}
+			copy.set(FieldNames.FIELD_NAME, newName);
+			copy.set(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
+			copy.set(FieldNames.FIELD_GROUP_PATH, dir.get(FieldNames.FIELD_PATH));
+			/// AccessPoint.create does not assign an owner; the copy belongs to the requesting user, not the original's owner
+			if(copy.hasField(FieldNames.FIELD_OWNER_ID)) copy.set(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
+			else copy.setValue(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
+			/// getFullRecord does not project organizationId, so the copy would otherwise be written with 0
+			copy.setValue(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		}
+		catch(ValueException | FieldException | ModelNotFoundException e) {
+			logger.error("Could not prepare chat config copy '" + newName + "': " + e.getMessage(), e);
+			return null;
+		}
+		return IOSystem.getActiveContext().getAccessPoint().create(user, copy);
 	}
 
 	/// The session's private chat config copy (see getOrForkSessionChatConfig), or null when the session uses a

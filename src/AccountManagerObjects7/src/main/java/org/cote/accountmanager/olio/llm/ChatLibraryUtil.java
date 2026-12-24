@@ -194,7 +194,7 @@ public class ChatLibraryUtil {
 		}
 
 		/// Create "Open Chat" as an alias for the generalChat template
-		createLibraryChatConfig(adminUser, chatLibDir, "Open Chat", "generalChat", defaultConnection, model, serviceType);
+		createLibraryChatConfig(adminUser, chatLibDir, OPEN_CHAT_NAME, "generalChat", defaultConnection, model, serviceType);
 
 		/// Prompt config library entries from templates
 		String[] promptConfigNames = ChatUtil.getPromptConfigTemplateNames();
@@ -215,11 +215,112 @@ public class ChatLibraryUtil {
 		}
 	}
 
+	/// Library chatConfig names and the template each was seeded from ("Open Chat" aliases generalChat).
+	static Map<String, String> libraryChatConfigTemplates() {
+		Map<String, String> out = new LinkedHashMap<>();
+		for (String t : ChatUtil.getChatConfigTemplateNames()) {
+			out.put(t, t);
+		}
+		out.put(OPEN_CHAT_NAME, "generalChat");
+		return out;
+	}
+
+	public static final String OPEN_CHAT_NAME = "Open Chat";
+
+	/// Repair already-seeded library chatConfigs, as the org admin (the owner of /Library). Seeding is
+	/// idempotent and skips any config that already exists, so configs seeded before 2026-12-24 keep
+	/// the two defects the seed used to produce: no chatOptions (applyChatConfigTemplate dropped the
+	/// template's options) and memoryExtractionEvery=0 with extractMemories=true (the generalChat / rpg /
+	/// coding templates said 0, which disables extraction). Only those two gaps are filled — a value
+	/// someone set is never overwritten. Result maps outcome ("repaired" / "ok" / "failed") to names.
+	public static Map<String, List<String>> repairLibraryChatConfigs(BaseRecord user) {
+		Map<String, List<String>> result = new LinkedHashMap<>();
+		result.put(REPAIR_REPAIRED, new ArrayList<>());
+		result.put(REPAIR_OK, new ArrayList<>());
+		result.put(SEED_FAILED, new ArrayList<>());
+		IOContext ctx = IOSystem.getActiveContext();
+		OrganizationContext octx = ctx.getOrganizationContext(user.get(FieldNames.FIELD_ORGANIZATION_PATH), null);
+		BaseRecord libDir = findLibraryDir(user, LIBRARY_CHAT_CONFIGS);
+		if (octx == null || libDir == null) {
+			logger.warn("repairLibraryChatConfigs: no organization context or chat library directory");
+			return result;
+		}
+		for (Map.Entry<String, String> e : libraryChatConfigTemplates().entrySet()) {
+			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_NAME, e.getKey());
+			q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
+			q.setCache(false);
+			BaseRecord existing = ctx.getSearch().findRecord(q);
+			if (existing == null) {
+				continue;
+			}
+			result.get(repairLibraryChatConfig(octx.getAdminUser(), existing, e.getValue())).add(e.getKey());
+		}
+		return result;
+	}
+
+	public static final String REPAIR_REPAIRED = "repaired";
+	public static final String REPAIR_OK = "ok";
+
+	/// Fill the two seed gaps on one chat config (a library config as the org admin, or a user's own copy
+	/// of one as that user — ChatPersonaUtil.customizeOpenChat). Patches only the changed fields (identity + changed),
+	/// never the full record. Returns REPAIR_REPAIRED, REPAIR_OK (nothing to do) or SEED_FAILED.
+	static String repairLibraryChatConfig(BaseRecord writer, BaseRecord existing, String templateName) {
+		BaseRecord template = ChatUtil.loadChatConfigTemplate(templateName);
+		if (template == null) {
+			return SEED_FAILED;
+		}
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, existing.get(FieldNames.FIELD_ID));
+		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "chatOptions", "extractMemories", "memoryExtractionEvery"});
+		q.setCache(false);
+		BaseRecord cur = IOSystem.getActiveContext().getSearch().findRecord(q);
+		if (cur == null) {
+			return SEED_FAILED;
+		}
+		List<String> fields = new ArrayList<>(List.of(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID));
+		try {
+			BaseRecord opts = null;
+			BaseRecord templateOpts = template.get("chatOptions");
+			if (cur.get("chatOptions") == null && templateOpts != null) {
+				opts = org.cote.accountmanager.record.RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_OPTIONS);
+				ChatUtil.applyTemplateOptions(templateOpts, opts);
+				fields.add("chatOptions");
+			}
+			boolean extract = Boolean.TRUE.equals(cur.get("extractMemories"));
+			Object everyObj = cur.get("memoryExtractionEvery");
+			int every = (everyObj instanceof Number) ? ((Number) everyObj).intValue() : 0;
+			int templateEvery = template.hasField("memoryExtractionEvery") ? (int) template.get("memoryExtractionEvery") : 0;
+			boolean fixCadence = extract && every <= 0 && templateEvery > 0;
+			if (fixCadence) {
+				fields.add("memoryExtractionEvery");
+			}
+			if (fields.size() == 2) {
+				return REPAIR_OK;
+			}
+			BaseRecord patch = org.cote.accountmanager.record.RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, fields.toArray(new String[0]));
+			patch.set(FieldNames.FIELD_ID, cur.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, cur.get(FieldNames.FIELD_OBJECT_ID));
+			if (opts != null) patch.set("chatOptions", opts);
+			if (fixCadence) patch.set("memoryExtractionEvery", templateEvery);
+			if (IOSystem.getActiveContext().getAccessPoint().update(writer, patch) == null) {
+				logger.error("repairLibraryChatConfig: update refused for '" + cur.get(FieldNames.FIELD_NAME) + "'");
+				return SEED_FAILED;
+			}
+			logger.info("repairLibraryChatConfig: '" + cur.get(FieldNames.FIELD_NAME) + "' repaired "
+				+ fields.subList(2, fields.size()) + " from template " + templateName);
+			return REPAIR_REPAIRED;
+		} catch (FieldException | ValueException | ModelNotFoundException ex) {
+			logger.error("repairLibraryChatConfig: " + ex.getMessage(), ex);
+			return SEED_FAILED;
+		}
+	}
+
 	private static void createLibraryChatConfig(BaseRecord adminUser, BaseRecord libDir, String name, String templateName, BaseRecord connection, String model, String serviceType) {
-		/// Check if already exists (idempotent)
+		/// Check if already exists (idempotent) — an existing one gets the seed-gap repair instead
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_NAME, name);
 		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
-		if (IOSystem.getActiveContext().getSearch().findRecord(q) != null) {
+		BaseRecord existing = IOSystem.getActiveContext().getSearch().findRecord(q);
+		if (existing != null) {
+			repairLibraryChatConfig(adminUser, existing, templateName);
 			return;
 		}
 

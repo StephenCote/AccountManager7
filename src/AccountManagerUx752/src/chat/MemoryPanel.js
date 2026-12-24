@@ -242,9 +242,12 @@ async function forceExtract() {
         page.toast("success", "Extracted " + count + " memories");
         await loadMemories(_systemCharId, _userCharId);
     } catch (e) {
-        page.toast("error", "Memory extraction failed");
+        // 409 {code, error}: the server says why nothing was extracted (no pair, nothing new, cap reached...).
+        let why = e && e.response && e.response.error;
+        page.toast(e && e.code === 409 ? "warn" : "error", why ? "No memories extracted: " + why : "Memory extraction failed");
         console.error("[MemoryPanel] forceExtract failed:", e);
     }
+    loadStatus(_statusOid);
 
     LLMConnector.unlockBgActivity(lockToken);
     LLMConnector.setBgActivity(null, null);
@@ -273,6 +276,201 @@ function shareMemoryToCurrentPair(mem) {
         page.toast("error", "Failed to share memory");
         console.error("[MemoryPanel] shareMemory failed:", e);
     });
+}
+
+// ── Extraction status (GET /rest/memory/status) ──────────────────────
+// The server's MemoryDiagnostics.report: { status: ok|warn|error, issues:[{code,level,message}], settings,
+// libraryConfig, canCustomize, lastOutcome }. Shown as a header badge plus an issues block with fixes,
+// so a config that silently never extracts says why.
+
+let _status = null;
+let _statusOid = null;
+let _lastEvent = null;
+let _fixing = false;
+
+const LIBRARY_FIXABLE = ["CADENCE_ZERO", "NO_CHAT_OPTIONS"];
+
+async function loadStatus(chatConfigObjectId) {
+    _statusOid = chatConfigObjectId || null;
+    if (!_statusOid) { _status = null; m.redraw(); return; }
+    let oid = _statusOid;
+    try {
+        let result = await m.request({
+            method: 'GET',
+            url: applicationPath + "/rest/memory/status/" + encodeURIComponent(oid),
+            withCredentials: true,
+            extract: function(xhr) {
+                if (xhr.status !== 200) return null;
+                try { return JSON.parse(xhr.responseText); } catch(e) { return null; }
+            }
+        });
+        if (oid === _statusOid) _status = result;
+    } catch (e) {
+        console.warn("[MemoryPanel] Failed to load memory status:", e);
+        if (oid === _statusOid) _status = null;
+    }
+    m.redraw();
+}
+
+function statusIssues() {
+    return _status && Array.isArray(_status.issues) ? _status.issues : [];
+}
+
+function hasIssue(code) {
+    return statusIssues().some(i => i.code === code);
+}
+
+/// Create the user's own Open Chat with the system default character + a user character, then move this
+/// session onto it. ContextPanel's change hook (features/chat.js syncSessionConfig) re-peeks the session
+/// and calls loadForSession with the new config.
+async function customize() {
+    if (_fixing) return;
+    _fixing = true;
+    m.redraw();
+    try {
+        let result = await m.request({
+            method: 'POST',
+            url: applicationPath + "/rest/chat/customize",
+            withCredentials: true
+        });
+        let cfgOid = result && result.chatConfigObjectId;
+        if (!cfgOid) throw new Error((result && result.error) || "No chat config returned");
+        // Dynamic import: a static MemoryPanel -> ContextPanel import closes a module cycle.
+        const { ContextPanel } = await import('./ContextPanel.js');
+        if (ContextPanel.getSessionId()) {
+            await ContextPanel.attach("chatConfig", cfgOid);
+        }
+        page.toast("success", "Personal " + (result.chatConfigName || "Open Chat") + " ready with its own character pair");
+        await loadStatus(cfgOid);
+    } catch (e) {
+        let msg = (e && e.response && e.response.error) || (e && e.message) || "unknown error";
+        page.toast("error", "Customize failed: " + msg);
+        console.error("[MemoryPanel] customize failed:", e);
+    }
+    _fixing = false;
+    m.redraw();
+}
+
+/// Fill the gaps (missing chatOptions, zero cadence) left on legacy shared library configs from the
+/// shipped templates. Never overwrites a set value (ChatLibraryUtil.repairLibraryChatConfigs).
+async function repairLibrary() {
+    if (_fixing) return;
+    _fixing = true;
+    m.redraw();
+    try {
+        let result = await m.request({
+            method: 'POST',
+            url: applicationPath + "/rest/chat/library/repair",
+            withCredentials: true
+        });
+        let n = result && result.repaired ? result.repaired.length : 0;
+        let failed = result && result.failed ? result.failed.length : 0;
+        page.toast(failed ? "warn" : "success", "Library configs repaired: " + n + (failed ? ", failed: " + failed : ""));
+        await loadStatus(_statusOid);
+    } catch (e) {
+        page.toast("error", "Library repair failed");
+        console.error("[MemoryPanel] repairLibrary failed:", e);
+    }
+    _fixing = false;
+    m.redraw();
+}
+
+/// Field-level fix on the user's own config (PATCH: schema + identity + changed fields).
+async function patchConfig(changes, label) {
+    if (_fixing || !_statusOid) return;
+    _fixing = true;
+    m.redraw();
+    try {
+        let ok = await m.request({
+            method: 'PATCH',
+            url: applicationPath + "/rest/model",
+            withCredentials: true,
+            body: Object.assign({ schema: "olio.llm.chatConfig", objectId: _statusOid }, changes)
+        });
+        if (ok === false) throw new Error("update refused");
+        page.toast("success", label);
+        await loadStatus(_statusOid);
+    } catch (e) {
+        page.toast("error", "Could not update the chat config");
+        console.error("[MemoryPanel] patchConfig failed:", e);
+    }
+    _fixing = false;
+    m.redraw();
+}
+
+function issueAction(issue) {
+    let lib = _status && _status.libraryConfig;
+    let btn = (label, fn, testid) => m("button", {
+        class: "ml-1 text-[11px] px-1.5 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50",
+        disabled: _fixing,
+        "data-testid": testid,
+        onclick: e => { e.stopPropagation(); fn(); }
+    }, label);
+    switch (issue.code) {
+        case "NO_CHARACTER_PAIR":
+            return _status.canCustomize ? btn("Customize", customize, "memory-fix-customize") : null;
+        case "CADENCE_ZERO":
+            return lib ? btn("Repair library defaults", repairLibrary, "memory-fix-repair")
+                : btn("Extract every 5", () => patchConfig({ memoryExtractionEvery: 5 }, "Memory extraction every 5 messages"), "memory-fix-cadence");
+        case "EXTRACT_DISABLED":
+            return lib ? null : btn("Enable", () => patchConfig({ extractMemories: true, memoryExtractionEvery: 5 }, "Memory extraction enabled"), "memory-fix-enable");
+        case "NO_CHAT_OPTIONS":
+            return lib ? btn("Repair library defaults", repairLibrary, "memory-fix-repair") : null;
+        default:
+            return null;
+    }
+}
+
+function outcomeText(o) {
+    if (!o || !o.outcome) return null;
+    let when = o.time ? new Date(o.time).toLocaleTimeString() : "";
+    let label = { extracted: "Extracted", skipped: "Skipped", failed: "Failed", gaveup: "Gave up" }[o.outcome] || o.outcome;
+    return label + (o.reason ? " (" + o.reason + ")" : "") + (o.message ? ": " + o.message : "") + (when ? " · " + when : "");
+}
+
+function statusBlockView() {
+    let issues = statusIssues();
+    let last = _lastEvent || (_status && _status.lastOutcome);
+    let lastText = outcomeText(last);
+    if (!issues.length && !lastText) return "";
+    // Repair appears for both library gaps; show one button.
+    let shownRepair = false;
+    return m("div", { class: "px-2 py-1.5 border-b border-gray-200 dark:border-gray-700 space-y-1", "data-testid": "memory-status" }, [
+        issues.map(issue => {
+            let action = issueAction(issue);
+            if (action && LIBRARY_FIXABLE.indexOf(issue.code) !== -1 && _status.libraryConfig) {
+                if (shownRepair) action = null; else shownRepair = true;
+            }
+            let err = issue.level === "error";
+            return m("div", {
+                class: "text-[11px] rounded px-1.5 py-1 " + (err
+                    ? "bg-red-50 text-red-800 dark:bg-red-900/30 dark:text-red-200"
+                    : (issue.level === "warn" ? "bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200" : "bg-gray-50 text-gray-600 dark:bg-gray-800 dark:text-gray-300")),
+                "data-testid": "memory-issue-" + issue.code
+            }, [
+                m("span", { class: "material-symbols-outlined align-middle mr-0.5", style: "font-size: 13px;" }, err ? "error" : (issue.level === "warn" ? "warning" : "info")),
+                issue.message,
+                action
+            ]);
+        }),
+        lastText ? m("div", {
+            class: "text-[11px] " + (last.outcome === "failed" || last.outcome === "gaveup" ? "text-red-600 dark:text-red-300" : "text-gray-500"),
+            "data-testid": "memory-last-outcome"
+        }, "Last extraction: " + lastText) : null
+    ]);
+}
+
+function statusBadge() {
+    if (!_status || _status.status === "ok") return null;
+    let err = _status.status === "error";
+    let tip = statusIssues().filter(i => i.level !== "info").map(i => i.message).join("\n");
+    return m("span", {
+        class: "material-symbols-outlined ml-1 " + (err ? "text-red-500" : "text-amber-500"),
+        style: "font-size: 15px;",
+        title: tip || (err ? "Memory extraction will not run" : "Memory settings are not optimal"),
+        "data-testid": "memory-status-badge",
+        "data-status": _status.status
+    }, err ? "error" : "warning");
 }
 
 // ── Views ────────────────────────────────────────────────────────────
@@ -410,9 +608,15 @@ function memoryListView() {
 }
 
 function panelContentView() {
-    if (!_systemCharId || !_userCharId) return m("div", { class: "text-xs text-gray-500 px-2 py-1" }, "No character pair set");
+    if (!_systemCharId || !_userCharId) {
+        // The status block carries NO_CHARACTER_PAIR (with Customize when offered); keep the plain line
+        // only when the status could not be loaded.
+        let block = statusBlockView();
+        return block || m("div", { class: "text-xs text-gray-500 px-2 py-1" }, "No character pair set");
+    }
 
     return m("div", { class: "flex flex-col" }, [
+        statusBlockView(),
         viewModeSelector(),
         createFormView(),
         searchInputView(),
@@ -433,8 +637,26 @@ const MemoryPanel = {
     forceExtract: forceExtract,
     isExtracting: () => _extracting,
     getChatRequestObjectId: () => _chatRequestObjectId,
+    /** Extraction diagnostics for the loaded config (GET /rest/memory/status). */
+    loadStatus: loadStatus,
+    getStatus: () => _status,
+    canCustomize: () => !!(_status && _status.canCustomize),
+    isFixing: () => _fixing,
+    customize: customize,
+    repairLibrary: repairLibrary,
+    /** Live outcome from a memoryEvent chirp (LLMConnector.parseMemoryEvent shape). */
+    onMemoryEvent: function(evt) {
+        if (!evt || !evt.outcome) return;
+        _lastEvent = evt;
+        loadStatus(_statusOid);
+    },
+    getLastEvent: () => _lastEvent,
+    StatusView: { view: () => statusBlockView() },
 
     clear: () => {
+        _status = null;
+        _statusOid = null;
+        _lastEvent = null;
         _memories = null;
         _characterMemories = null;
         _systemCharId = null;
@@ -457,10 +679,14 @@ const MemoryPanel = {
         if (!chatConfig) {
             _memories = null;
             _currentConfig = null;
+            _status = null;
+            _statusOid = null;
             m.redraw();
             return;
         }
         _currentConfig = chatConfig;
+        if (chatConfig.objectId !== _statusOid) _lastEvent = null;
+        loadStatus(chatConfig.objectId);
         let sys = chatConfig.systemCharacter;
         let usr = chatConfig.userCharacter;
         if (sys && usr && sys.objectId && usr.objectId) {
@@ -497,7 +723,8 @@ const MemoryPanel = {
                 }, [
                     m("span", { class: "flex items-center" }, [
                         m("span", { class: "material-symbols-outlined mr-1", style: "font-size: 18px;" }, "psychology"),
-                        label
+                        label,
+                        statusBadge()
                     ]),
                     m("span", { class: "flex items-center gap-1" }, [
                         // Force-extract moved to the chat's LLM Debug drawer (LLMDebugPanel.SessionView).

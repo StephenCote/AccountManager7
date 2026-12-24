@@ -5216,6 +5216,41 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
         }
     };
 
+
+    /// Memory settings of the same templates (extractMemories / memoryExtractionEvery / memoryBudget live on
+    /// the chatConfig, not chatOptions, so they are kept out of chatOptionsPresets, which mirrors only the
+    /// options block). Applying a preset whose template enables memory turns memory ON for the parent chat
+    /// config; it never turns memory off, and it fills cadence/budget only where they are unset (<= 0) so a
+    /// tuned value survives. Asserted against the templates by chatOptionsPresets.test.js.
+    let chatOptionsPresetMemory = {
+        "General Chat": { extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 500 },
+        "RPG / Creative": { extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 800 },
+        "Behavioral": { extractMemories: true, memoryExtractionEvery: 3, memoryBudget: 1000 },
+        "Content Analysis": { extractMemories: false, memoryExtractionEvery: 0, memoryBudget: 0 },
+        "Coding": { extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 300 },
+        "Technical Eval": { extractMemories: false, memoryExtractionEvery: 0, memoryBudget: 0 }
+    };
+
+    /// Returns the chatConfig field names changed (empty when the preset does not enable memory or the
+    /// parent is not a chatConfig instance).
+    function applyPresetMemory(parentInst, presetName) {
+        let mem = chatOptionsPresetMemory[presetName];
+        let changed = [];
+        if (!mem || !mem.extractMemories || !parentInst || !parentInst.entity) return changed;
+        let schema = (parentInst.model && parentInst.model.name) || parentInst.entity[am7model.jsonModelKey];
+        if (schema !== "olio.llm.chatConfig") return changed;
+        let e = parentInst.entity;
+        function set(k, v) {
+            e[k] = v;
+            if (typeof parentInst.change === "function") parentInst.change(k);
+            changed.push(k);
+        }
+        if (e.extractMemories !== true) set("extractMemories", true);
+        if (!(Number(e.memoryExtractionEvery) > 0)) set("memoryExtractionEvery", mem.memoryExtractionEvery);
+        if (!(Number(e.memoryBudget) > 0)) set("memoryBudget", mem.memoryBudget);
+        return changed;
+    }
+
     forms.chatOptions = {
         label: "Options",
         fields: {
@@ -5258,7 +5293,10 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
                                                             inst.change(k);
                                                         }
                                                     });
-                                                    am7model._page.toast("info", "Applied preset: " + name, 3000);
+                                                    /// inst is the chatOptions sub-instance; parentInst (views/object.js) is the
+                                                    /// chatConfig. A memory-enabled preset turns memory on there (never off).
+                                                    let memChanged = applyPresetMemory(inst.parentInst, name);
+                                                    am7model._page.toast("info", "Applied preset: " + name + (memChanged.length ? " (memory extraction enabled)" : ""), 3000);
                                                     m.redraw();
                                                 }
                                             }, [
@@ -5578,7 +5616,7 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
             memoryExtractionPrompt: {
                 layout: "one",
                 label: "Memory Extraction Prompt",
-                hint: "Custom prompt resource name. Blank uses default memoryExtractionV2."
+                hint: "Prompt resource name. New configs default to memoryExtractionMultiAspect; a blank value falls back to the legacy memoryExtractionV2."
             },
 
             // Compliance evaluation
@@ -6484,4 +6522,4 @@ function applySdModelLimits(models) {
 // Register all forms on the model
 Object.assign(am7model.forms, forms);
 
-export { forms, applySdModelLimits, chatOptionsPresets };
+export { forms, applySdModelLimits, chatOptionsPresets, chatOptionsPresetMemory, applyPresetMemory };

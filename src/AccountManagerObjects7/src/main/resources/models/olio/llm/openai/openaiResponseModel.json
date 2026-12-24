@@ -83,6 +83,11 @@
 			"type": "int"
 		},
 		{
+			"name": "prompt_eval_cached_count",
+			"type": "int",
+			"description": "Ollama: prompt tokens served from the KV cache. Emitted on the final stream chunk by newer Ollama builds; declared so the deserializer stops logging 'Invalid field' on every reply."
+		},
+		{
 			"name": "prompt_eval_duration",
 			"type": "long"
 		},

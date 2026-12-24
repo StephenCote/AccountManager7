@@ -295,3 +295,13 @@ Classes: **1** evidence (run logs, classify output, probe JSON) · **2** looked-
   test rendered new variants on "Book pb2-pages-muvp86wc" and `ensureBookStyleDescription` may have given it a style
   description; the Story-tab test restores the page text it edits. **Deploy:** dist into `am7test-am7-1` (several times; last
   after the canvas-panel fix); no jar.
+- 2026-12-24 (chat memory-extraction diagnostics + Customize) — wrote `scratch/memdiag/` (0.6 MB, class 1): `o7-test-1`…`7.log`
+  (Objects7 runs; 1–2 = a test compile error and the stopped `postgres` :15432 container, 3–5 = this session's own test bugs,
+  6–7 green 15/15 then 16/16), `o7-install*.log`, `s7-package.log`, `s7-test-1/2.log` (Service7, green), `vite-build-1.log`,
+  `vitest-1`…`3.log` (3 = 141 files / 2119 tests green), `pw-1/2.log` (Playwright, green). Delete after Stephen's reply.
+  Edit helper scripts were kept in the session temp scratchpad, outside the repo. **Seed data changed:** the `/Development`
+  user `e2eMemoryCustomize` (created by `chatMemoryStatus.spec.js`) keeps two charPersons ("Argenta" and a user character named after the account)
+  and a portrait `data.data` in its home; the spec deletes its session and personal Open Chat in `afterAll`. Objects7 tests
+  wrote to `/Development/ChatSeedPersona` and `/Development/MemPipelineWiring` in `am7db` (one new user per run,
+  `chatSeedLegacy<hex>`). **Deploy:** Objects7 jar + Service7 classes + dist into `am7test-am7-1`, restarted twice.
+  The local `postgres` container (am7db, :15432) was started — it had been stopped for ~24 h.

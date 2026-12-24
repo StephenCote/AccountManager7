@@ -1268,6 +1268,16 @@ function renderCharactersTab() {
     let notes = [];
     if (!chatCfg.system && !chatCfg.user) {
         notes.push(m("div", { class: "text-xs text-gray-400 mb-3" }, "This chat's config has no characters."));
+        /// A shared library config (e.g. the system Open Chat) can't be given characters by the user; offer a
+        /// personal copy with the system default character + the user's own (POST /rest/chat/customize).
+        if (MemoryPanel.canCustomize()) {
+            notes.push(m("div", { class: "text-xs rounded-md px-2 py-1.5 mb-3 bg-blue-50 text-blue-800 dark:bg-blue-900/30 dark:text-blue-200", "data-testid": "chat-char-customize" }, [
+                "Memories need a character pair. Customize creates your own Open Chat with the default assistant character and a character for you.",
+                m("div", { class: "mt-1.5" }, m("button", { type: "button", class: btn, disabled: busy || MemoryPanel.isFixing(),
+                    "data-testid": "chat-char-customize-btn", onclick: function() { MemoryPanel.customize(); } },
+                    MemoryPanel.isFixing() ? "Customizing…" : "Customize"))
+            ]));
+        }
     } else if (!chatCfg.system || !chatCfg.user) {
         notes.push(m("div", { class: "text-xs rounded-md px-2 py-1.5 mb-3 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200", "data-testid": "chat-char-pair-warning" },
             "Characters are only used when both are set — the " + (chatCfg.system ? "assistant" : "user") + " character is skipped until the " + (chatCfg.system ? "user" : "assistant") + " character is set too."));
@@ -1521,7 +1531,14 @@ let newSessionSelectedPromptConfig = null;
 let newSessionSelectedPromptTemplate = null;
 
 async function loadNewSessionDefaults() {
-    // List chat configs from library dir and pick first (prefer "Open Chat")
+    // Prefer "Open Chat" as the server resolves it: the user's own ~/Chat copy (e.g. one made by the memory
+    // panel's Customize) before the library default. Then list the library dir and pick first.
+    if (!newSessionSelectedChatConfig) {
+        try {
+            let resolved = await LLMConnector.resolveConfig("Open Chat");
+            if (resolved && resolved.objectId) newSessionSelectedChatConfig = { name: resolved.name, objectId: resolved.objectId };
+        } catch(e) { /* ignore */ }
+    }
     if (!newSessionSelectedChatConfig) {
         try {
             let dir = await LLMConnector.getLibraryGroup("chat");

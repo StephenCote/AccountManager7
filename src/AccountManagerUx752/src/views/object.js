@@ -1264,6 +1264,9 @@ function newObjectPage() {
             let subForm = form.fields[form.property] ? form.fields[form.property].form : null;
             if (!subForm) subForm = form;
 
+            // Sub-form commands (e.g. the chatOptions preset) may need the owning record.
+            minst.parentInst = inst;
+
             // Temporarily swap inst/entity to render sub-object fields
             let savedInst = inst;
             let savedEntity = entity;

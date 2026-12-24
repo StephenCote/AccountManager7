@@ -1806,8 +1806,31 @@ public class Chat {
 	/// Respects lastKeyframeAt (starts from there) and keyframeEvery (chunk size).
 	/// Submits 1..N extraction calls to avoid overwhelming the LLM with the full conversation.
 	public List<BaseRecord> forceExtractMemories(OpenAIRequest req) {
+		lastForceExtractReason = null;
+		memoryExtractionFailure.remove();
+		try {
+			List<BaseRecord> out = forceExtractMemoriesInternal(req);
+			String[] failure = memoryExtractionFailure.get();
+			if (out.isEmpty() && lastForceExtractReason == null && failure != null) {
+				lastForceExtractReason = failure;
+			}
+			if (lastForceExtractReason != null) {
+				reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, lastForceExtractReason[0], "Manual extraction: " + lastForceExtractReason[1]);
+			}
+			else {
+				reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_EXTRACTED, out.isEmpty() ? "NONE" : "OK",
+					out.isEmpty() ? "Manual extraction ran but the LLM found nothing new worth remembering" : "Manual extraction: " + out.size() + " memories extracted");
+			}
+			return out;
+		} finally {
+			memoryExtractionFailure.remove();
+		}
+	}
+
+	private List<BaseRecord> forceExtractMemoriesInternal(OpenAIRequest req) {
 		if (chatConfig == null || req == null || req.getMessages() == null || req.getMessages().isEmpty()) {
 			logger.warn("forceExtractMemories: missing chatConfig or empty session");
+			lastForceExtractReason = new String[] {MemoryDiagnostics.REASON_NO_SESSION, "This chat has no conversation yet"};
 			return java.util.Collections.emptyList();
 		}
 
@@ -1815,6 +1838,8 @@ public class Chat {
 		BaseRecord userChar = chatConfig.get("userCharacter");
 		if (systemChar == null || userChar == null) {
 			logger.warn("forceExtractMemories: systemCharacter or userCharacter is null");
+			lastForceExtractReason = new String[] {MemoryDiagnostics.NO_CHARACTER_PAIR,
+				"No character pair — memories are stored per system/user character pair. Set both characters (or use Customize) first."};
 			return java.util.Collections.emptyList();
 		}
 
@@ -1831,6 +1856,8 @@ public class Chat {
 			List<BaseRecord> existingMemories = MemoryUtil.getConversationMemories(user, cfgObjId);
 			if (existingMemories.size() >= maxConversationMemories) {
 				logger.info("forceExtractMemories: conversation memory cap reached (" + existingMemories.size() + "/" + maxConversationMemories + ") — skipping extraction");
+				lastForceExtractReason = new String[] {MemoryDiagnostics.REASON_CAP_REACHED,
+					"This conversation already has " + existingMemories.size() + " memories (cap " + maxConversationMemories + ")"};
 				return java.util.Collections.emptyList();
 			}
 		}
@@ -1849,6 +1876,8 @@ public class Chat {
 
 		if (startIdx >= totalMessages) {
 			logger.info("forceExtractMemories: no new messages since lastKeyframeAt=" + lastKeyframeAt);
+			lastForceExtractReason = new String[] {MemoryDiagnostics.REASON_NO_NEW_MESSAGES,
+				"No messages since the last keyframe (message " + lastKeyframeAt + ")"};
 			return java.util.Collections.emptyList();
 		}
 
@@ -3051,6 +3080,8 @@ public class Chat {
 		}
 		if (systemPrompt == null) {
 			logger.warn("Memory extraction prompt not found: " + promptName);
+			memoryExtractionFailure.set(new String[] {MemoryDiagnostics.PROMPT_NOT_FOUND,
+				"Memory extraction prompt '" + promptName + "' was not found"});
 			return java.util.Collections.emptyList();
 		}
 
@@ -3140,6 +3171,8 @@ public class Chat {
 
 		if (resp == null || resp.getMessage() == null) {
 			logger.warn("No response from memory extraction LLM call");
+			memoryExtractionFailure.set(new String[] {MemoryDiagnostics.REASON_NO_RESPONSE,
+				"The memory extraction call to model '" + amodel + "' returned no response (timeout " + analyzeTimeout + "s, or the server refused)"});
 			return java.util.Collections.emptyList();
 		}
 
@@ -3178,7 +3211,7 @@ public class Chat {
 		List<BaseRecord> out = new ArrayList<>();
 
 		if (drafts.isEmpty()) {
-			logger.info("multi-aspect extraction: 0 drafts (empty / malformed / all-null)");
+			logger.info("multi-aspect extraction: 0 drafts (empty / malformed / all-null) — response: " + safeTruncate(responseBody, 300));
 			return out;
 		}
 
@@ -3764,13 +3797,36 @@ public class Chat {
 			+ " msgSize=" + msgSize + " lastMemoryExtractionAt=" + lastMemAt
 			+ " introOverhead=" + introOverhead);
 
+		/// Config-level blockers are reported every turn (log + memoryEvent) so the UX status line
+		/// reflects them; they are not "attempts", so nothing is retried and the marker is not touched.
+		if (!extractMemories) {
+			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.EXTRACT_DISABLED,
+				"Extract Memories is off for this chat config");
+			return;
+		}
+		if (memoryExtractionEvery <= 0) {
+			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.CADENCE_ZERO,
+				"Memory Extraction Every is 0, which disables automatic extraction");
+			return;
+		}
 		if (!shouldExtractMemory(extractMemories, memoryExtractionEvery, msgSize, lastMemAt, introOverhead)) {
 			return;
 		}
 
+		/// No character pair: memories are filed under the (system, user) pair, so there is nothing to
+		/// extract into. Checked BEFORE the marker moves, so once a pair is assigned the accumulated
+		/// messages are extracted rather than skipped.
+		if (!MemoryDiagnostics.hasCharacterPair(chatConfig)) {
+			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.NO_CHARACTER_PAIR,
+				"No character pair — memories are stored per system/user character pair");
+			return;
+		}
+
 		/// Guard: skip if a previous async memory extraction is still running (instance).
+		/// The marker has not moved yet, so the next turn re-checks naturally.
 		if (asyncMemoryInProgress) {
-			logger.info("Skipping memory extraction — async memory already in progress (instance)");
+			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+				"A memory extraction for this chat is still running; will check again next turn");
 			return;
 		}
 		/// Guard: skip if another request already has a memory extraction in flight for this chat.
@@ -3783,7 +3839,8 @@ public class Chat {
 					logger.warn("Forcing expired memory lock for chat " + cfgOid + " (held " + held + "ms)");
 					activeMemoryExtractions.remove(cfgOid);
 				} else {
-					logger.info("Skipping memory extraction — global memory already active for chat " + cfgOid + " (" + held + "ms)");
+					reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+						"Another request is already extracting memories for this chat (" + held + "ms); will check again next turn");
 					return;
 				}
 			}
@@ -3791,13 +3848,10 @@ public class Chat {
 
 		/// Eagerly update lastMemoryExtractionAt BEFORE launching the async pipeline.
 		/// Each HTTP request creates a new Chat instance, so the per-instance
-		/// asyncMemoryInProgress guard doesn't protect across requests.
-		try {
-			chatConfig.setValue("lastMemoryExtractionAt", msgSize);
-			IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-				FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastMemoryExtractionAt" }));
-		} catch (Exception e) {
-			logger.warn("Failed to eagerly update lastMemoryExtractionAt: " + e.getMessage());
+		/// asyncMemoryInProgress guard doesn't protect across requests. If the deferred
+		/// launch is skipped, flushPendingMemory rolls this back (retryOrGiveUp).
+		if (!persistMemoryMarker(msgSize)) {
+			logger.warn("Failed to eagerly update lastMemoryExtractionAt to " + msgSize);
 		}
 
 		/// Defer memory launch: save snapshot now, launch AFTER main response completes.
@@ -3966,12 +4020,19 @@ public class Chat {
 		if (snapshot == null) {
 			return;
 		}
+		/// Every skip below happens AFTER checkMemoryExtractionTrigger advanced lastMemoryExtractionAt,
+		/// so each one rolls the marker back (bounded) instead of silently losing the window.
 		if (asyncMemoryInProgress) {
-			logger.info("Skipping deferred memory extraction — async memory already in progress (instance)");
+			retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+				"Memory extraction skipped — a previous extraction for this chat is still running", false);
 			return;
 		}
 		/// Phase 5.3 (ConversationQualityPlan): defer when Ollama under pressure.
-		if (shouldDeferForPressure("memory")) return;
+		if (shouldDeferForPressure("memory")) {
+			retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_LLM_BUSY,
+				"Memory extraction skipped — the LLM is busy (" + LLMConnectionManager.getActiveLLMCallCount() + " active calls)", false);
+			return;
+		}
 
 		String cfgOid = chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
 		if (cfgOid != null) {
@@ -3982,12 +4043,14 @@ public class Chat {
 					logger.warn("Forcing expired memory lock in flush for chat " + cfgOid + " (held " + held + "ms)");
 					activeMemoryExtractions.remove(cfgOid);
 				} else {
-					logger.info("Skipping deferred memory extraction — global memory already active for chat " + cfgOid + " (" + held + "ms)");
+					retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+						"Memory extraction skipped — another request is extracting for this chat (" + held + "ms)", false);
 					return;
 				}
 			}
 			if (activeMemoryExtractions.putIfAbsent(cfgOid, System.currentTimeMillis()) != null) {
-				logger.info("Skipping deferred memory extraction — lost CAS race for chat " + cfgOid);
+				retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+					"Memory extraction skipped — another request started extracting for this chat first", false);
 				return;
 			}
 		}
@@ -3997,6 +4060,9 @@ public class Chat {
 		if (!tryAcquireAsyncLLMSlot("memory")) {
 			asyncMemoryInProgress = false;
 			if (cfgOid != null) activeMemoryExtractions.remove(cfgOid);
+			String holder = cfgOid != null ? asyncLLMSlots.currentHolder(cfgOid) : null;
+			retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_SLOT_BUSY,
+				"Memory extraction skipped — another background task (" + (holder != null ? holder : "unknown") + ") holds this chat's LLM slot", false);
 			return;
 		}
 
@@ -4014,6 +4080,8 @@ public class Chat {
 				extractMemoriesAsync(req, snapshot, memStartIdx);
 			} catch (Exception e) {
 				logger.warn("Async memory extraction failed: " + e.getMessage(), e);
+				retryOrGiveUp(req, memStartIdx, MemoryDiagnostics.REASON_ERROR, "Memory extraction failed: " + e.getMessage(), true);
+				if (listener != null) listener.onEvalProgress(user, req, "memoryExtractDone", "error");
 			} finally {
 				asyncMemoryInProgress = false;
 				if (lockKey != null) activeMemoryExtractions.remove(lockKey);
@@ -4037,7 +4105,10 @@ public class Chat {
 		BaseRecord systemChar = chatConfig.get("systemCharacter");
 		BaseRecord userChar = chatConfig.get("userCharacter");
 		if (systemChar == null || userChar == null) {
-			logger.warn("extractMemoriesAsync: systemCharacter or userCharacter is null — aborting");
+			/// The trigger already checks this; reaching here means the pair was removed mid-flight.
+			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.NO_CHARACTER_PAIR,
+				"No character pair — memories are stored per system/user character pair");
+			if (listener != null) listener.onEvalProgress(user, req, "memoryExtractDone", "skipped");
 			return;
 		}
 
@@ -4073,8 +4144,10 @@ public class Chat {
 					double segEcho = ConversationQualityMetrics
 						.avgPairwiseShingleJaccard(assistantContent, 3);
 					if (segEcho > memSkipThreshold) {
-						logger.info("Skipping memory extraction — segment echo=" + segEcho
-							+ " > threshold=" + memSkipThreshold);
+						clearMemoryRetries();
+						reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.REASON_ECHO,
+							String.format("The assistant's replies in this segment repeat each other (echo %.2f > Memory Skip-on-Echo %.2f), so nothing new was extracted", segEcho, memSkipThreshold));
+						if (listener != null) listener.onEvalProgress(user, req, "memoryExtractDone", "skipped");
 						return;
 					}
 				}
@@ -4088,23 +4161,39 @@ public class Chat {
 		}
 
 		analyzeTimeoutOverride.set(analyzeTimeout);
+		memoryExtractionFailure.remove();
 		try {
 			List<BaseRecord> memories = extractMemoriesFromRange(snapshotReq, cfgObjId,
 				systemChar, userChar, previousMemAt > 0 ? previousMemAt : 1,
 				snapshotReq.getMessages().size());
+			String[] failure = memoryExtractionFailure.get();
+			if (failure != null && memories.isEmpty()) {
+				if (MemoryDiagnostics.PROMPT_NOT_FOUND.equals(failure[0])) {
+					/// Deterministic: retrying cannot help until the config changes.
+					clearMemoryRetries();
+					reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_FAILED, failure[0], failure[1]);
+				} else {
+					retryOrGiveUp(req, previousMemAt, failure[0], failure[1], true);
+				}
+				if (listener != null) listener.onEvalProgress(user, req, "memoryExtractDone", "error");
+				return;
+			}
+			clearMemoryRetries();
+			String countMsg = memories.size() + " memories extracted";
+			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_EXTRACTED, memories.isEmpty() ? "NONE" : "OK",
+				memories.isEmpty() ? "The extraction ran but the LLM found nothing new worth remembering in these messages" : countMsg);
 			if (listener != null) {
-				String countMsg = memories.size() + " memories extracted";
-				listener.onMemoryEvent(user, req, "extracted", countMsg);
 				listener.onEvalProgress(user, req, "memoryExtractDone", countMsg);
 			}
-			logger.info("extractMemoriesAsync: extracted " + memories.size() + " memories");
 		} catch (Exception e) {
 			logger.warn("Memory extraction failed: " + e.getMessage(), e);
+			retryOrGiveUp(req, previousMemAt, MemoryDiagnostics.REASON_ERROR, "Memory extraction failed: " + e.getMessage(), true);
 			if (listener != null) {
 				listener.onEvalProgress(user, req, "memoryExtractDone", "error");
 			}
 		} finally {
 			analyzeTimeoutOverride.remove();
+			memoryExtractionFailure.remove();
 		}
 	}
 
@@ -5695,6 +5784,92 @@ public class Chat {
 	///   - First trigger uses introOverhead as the effective start so the system
 	///     prompt and assist-intro don't get counted as user turns.
 	///   - Decision is pure on the comparator (msgSize - effectiveStart) >= every.
+	/// ── Memory outcome reporting + bounded retry (2026-12-24) ─────────────────────────────────────
+	///
+	/// Every way an extraction attempt can end is reported through reportMemoryOutcome: one
+	/// "[MEMORY] outcome=… reason=… chat=…" log line, the in-process MemoryDiagnostics last-outcome
+	/// map (read by GET /rest/memory/status), and a memoryEvent chirp to the UX ("<reason>|<message>").
+	///
+	/// checkMemoryExtractionTrigger advances lastMemoryExtractionAt eagerly (other requests run their
+	/// own Chat instances, so the in-memory guard cannot stop them). When the deferred launch is then
+	/// skipped (LLM under pressure, the async slot or the per-chat lock is held) or the extraction call
+	/// fails transiently, retryOrGiveUp rolls the marker back to where the window started so the same
+	/// messages are retried on the next turn — at most MAX_MEMORY_RETRIES times per chat config. After
+	/// that the window is abandoned (outcome "gaveup") and the counter resets, so a persistent failure
+	/// costs one extra attempt per turn for three turns, never a loop. A retry only ever happens on a
+	/// later user turn (the trigger runs once per turn), never back-to-back. Deterministic skips (echo,
+	/// no character pair, missing prompt) are not retried. The counter is per JVM.
+	static final int MAX_MEMORY_RETRIES = 3;
+	private static final Map<String, Integer> memoryRetryCounts = new ConcurrentHashMap<>();
+	/// Set by extractMemoriesFromText when the extraction produced nothing because of a failure
+	/// rather than because the LLM found nothing memorable: {reasonCode, message}.
+	private static final ThreadLocal<String[]> memoryExtractionFailure = new ThreadLocal<>();
+	/// Why the last forceExtractMemories call on this instance returned nothing: {reasonCode, message}.
+	private String[] lastForceExtractReason = null;
+
+	public String[] getLastForceExtractReason() { return lastForceExtractReason; }
+
+	static int getMemoryRetryCount(String chatConfigObjectId) {
+		Integer c = chatConfigObjectId == null ? null : memoryRetryCounts.get(chatConfigObjectId);
+		return c == null ? 0 : c;
+	}
+
+	private String memoryChatOid() {
+		return chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
+	}
+
+	void reportMemoryOutcome(OpenAIRequest req, String outcome, String reason, String message) {
+		String oid = memoryChatOid();
+		String line = "[MEMORY] outcome=" + outcome + " reason=" + reason + " chat=" + oid + " — " + message;
+		if (MemoryDiagnostics.OUTCOME_FAILED.equals(outcome) || MemoryDiagnostics.OUTCOME_GAVE_UP.equals(outcome)) {
+			logger.warn(line);
+		} else {
+			logger.info(line);
+		}
+		MemoryDiagnostics.recordOutcome(oid, outcome, reason, message);
+		if (listener != null) {
+			try {
+				listener.onMemoryEvent(user, req, outcome, reason + "|" + message);
+			} catch (Exception e) {
+				logger.warn("memoryEvent notify failed: " + e.getMessage());
+			}
+		}
+	}
+
+	private boolean persistMemoryMarker(int value) {
+		try {
+			chatConfig.setValue("lastMemoryExtractionAt", value);
+			return IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
+				FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastMemoryExtractionAt" })) != null;
+		} catch (Exception e) {
+			logger.warn("Failed to persist lastMemoryExtractionAt=" + value + ": " + e.getMessage());
+			return false;
+		}
+	}
+
+	/// Roll the marker back for a retry, or abandon the window after MAX_MEMORY_RETRIES attempts.
+	/// Returns true when the window will be retried.
+	boolean retryOrGiveUp(OpenAIRequest req, int startIdx, String reason, String message, boolean failure) {
+		String oid = memoryChatOid();
+		int attempt = (oid != null) ? memoryRetryCounts.merge(oid, 1, Integer::sum) : MAX_MEMORY_RETRIES + 1;
+		if (attempt <= MAX_MEMORY_RETRIES) {
+			boolean rolled = persistMemoryMarker(startIdx);
+			reportMemoryOutcome(req, failure ? MemoryDiagnostics.OUTCOME_FAILED : MemoryDiagnostics.OUTCOME_SKIPPED, reason,
+				message + (rolled ? " — will retry these messages next turn (attempt " + attempt + "/" + MAX_MEMORY_RETRIES + ")"
+					: " — could not roll the extraction marker back, so these messages will not be retried"));
+			return rolled;
+		}
+		if (oid != null) memoryRetryCounts.remove(oid);
+		reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_GAVE_UP, reason,
+			message + " — gave up on these messages after " + MAX_MEMORY_RETRIES + " attempts; extraction continues with the next window");
+		return false;
+	}
+
+	private void clearMemoryRetries() {
+		String oid = memoryChatOid();
+		if (oid != null) memoryRetryCounts.remove(oid);
+	}
+
 	public static boolean shouldExtractMemory(boolean enabled, int every, int msgSize, int lastAt, int introOverhead) {
 		if (!enabled) return false;
 		if (every <= 0) return false;

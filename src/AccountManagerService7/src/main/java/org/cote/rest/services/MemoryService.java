@@ -11,6 +11,8 @@ import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatUtil;
+import org.cote.accountmanager.olio.llm.MemoryDiagnostics;
+import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
@@ -83,6 +85,21 @@ public class MemoryService {
 		}
 		List<BaseRecord> memories = MemoryUtil.searchMemoriesByPersonPair(user, person1, person2, limit);
 		return Response.status(200).entity(serializeList(memories)).build();
+	}
+
+	/// Why memory extraction will / will not run for a chat config, plus how the last attempt ended
+	/// (MemoryDiagnostics.report). Read as the user through PBAC; 404 when the config is not readable.
+	@RolesAllowed({"admin","user"})
+	@GET
+	@Path("/status/{chatConfigObjectId:[A-Fa-f0-9\\-]+}")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getMemoryStatus(@PathParam("chatConfigObjectId") String chatConfigObjectId, @Context HttpServletRequest request) {
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		BaseRecord chatConfig = findByObjectId(user, OlioModelNames.MODEL_CHAT_CONFIG, chatConfigObjectId);
+		if (chatConfig == null) {
+			return Response.status(404).entity("{\"error\":\"chatConfig not found\"}").build();
+		}
+		return Response.status(200).entity(JSONUtil.exportObject(MemoryDiagnostics.report(chatConfig))).build();
 	}
 
 	/// ChatConfig-based pair memory endpoint. Resolves characters through the
@@ -270,6 +287,15 @@ public class MemoryService {
 
 		try {
 			List<BaseRecord> memories = chat.forceExtractMemories(oreq);
+			String[] reason = chat.getLastForceExtractReason();
+			if (memories.isEmpty() && reason != null) {
+				/// Nothing was extracted for a stated reason (no character pair, no LLM response, cap...):
+				/// say why instead of answering an empty list that reads as "ran, found nothing".
+				java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+				body.put("code", reason[0]);
+				body.put("error", reason[1]);
+				return Response.status(409).entity(JSONUtil.exportObject(body)).build();
+			}
 			return Response.status(200).entity(serializeList(memories)).build();
 		} catch (Exception e) {
 			logger.error("Force extract failed", e);

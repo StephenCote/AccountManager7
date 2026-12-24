@@ -10,7 +10,7 @@
 	"remindEvery": 6,
 	"extractMemories": true,
 	"memoryBudget": 800,
-	"memoryExtractionEvery": 0,
+	"memoryExtractionEvery": 5,
 	"memoryExtractionMaxPerSegment": 2,
 	"memoryExtractionTypes": "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT",
 	"autoTitle": true,
