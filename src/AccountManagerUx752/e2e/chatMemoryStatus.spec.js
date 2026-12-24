@@ -112,6 +112,11 @@ test.describe('Chat memory status + Customize', () => {
         }
         let customize = panel.locator('[data-testid="memory-fix-customize"]');
         await expect(customize).toBeVisible();
+        /// Library gaps are an admin repair (Admin -> Chat library): this non-admin user gets a pointer, not the button.
+        if (codes(before).includes('CADENCE_ZERO') || codes(before).includes('NO_CHAT_OPTIONS')) {
+            await expect(panel.locator('[data-testid="memory-fix-repair-admin"]').first()).toBeVisible();
+            await expect(panel.locator('[data-testid="memory-fix-repair"]')).toHaveCount(0);
+        }
 
         await customize.click();
 

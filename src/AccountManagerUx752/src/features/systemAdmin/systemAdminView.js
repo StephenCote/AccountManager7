@@ -2,6 +2,8 @@
  * Admin panel (/admin/system, part of core) — administrative maintenance commands over /rest/admin:
  *
  *   Thumbnails: count / wipe every data.thumbnail (they are a derived cache and regenerate on demand).
+ *   Chat library: check / repair the shared /Library chat configs against the shipped templates (fills
+ *               gaps such as missing chatOptions or a zero memory interval; never overwrites a set value).
  *   Audit:      list / search / view system.audit records; trim to the last N days; purge.
  *
  * Scope: "This organization" or, for administrators of the /System organization only, "All
@@ -32,6 +34,8 @@ let scopeError = null;
 let allOrganizations = false;
 
 let thumbs = { count: null, loading: false, result: null, error: null };
+
+let chatLib = { check: null, loading: false, result: null, error: null };
 
 let audit = {
     count: null,
@@ -70,6 +74,7 @@ function errorText(e, fallback) {
 /** Reset every scope-dependent result when the scope changes. Exported for tests. */
 export function resetScopedState() {
     thumbs = { count: null, loading: false, result: null, error: null };
+    chatLib = { check: null, loading: false, result: null, error: null };
     audit.count = null;
     audit.results = null;
     audit.totalCount = 0;
@@ -152,6 +157,42 @@ async function wipeThumbnails() {
         thumbs.error = errorText(e, 'Thumbnail cleanup failed.');
     }
     thumbs.loading = false;
+    m.redraw();
+}
+
+async function checkChatLibrary() {
+    chatLib.loading = true;
+    chatLib.error = null;
+    m.redraw();
+    try {
+        chatLib.check = await systemAdminClient.checkChatLibrary(allOrganizations);
+    } catch (e) {
+        chatLib.error = errorText(e, 'Could not check the chat library.');
+    }
+    chatLib.loading = false;
+    m.redraw();
+}
+
+async function repairChatLibrary() {
+    if (chatLib.loading) return;
+    let ok = await page.components.dialog.confirm({
+        title: 'Repair chat library',
+        message: 'Fill missing settings on the shared chat library configs in ' + scopeLabel() + ' from the shipped templates? Values someone has set are never overwritten.',
+        confirmLabel: 'Repair',
+        confirmIcon: 'build'
+    });
+    if (!ok) return;
+    chatLib.loading = true;
+    chatLib.error = null;
+    chatLib.result = null;
+    m.redraw();
+    try {
+        chatLib.result = await systemAdminClient.repairChatLibrary(allOrganizations);
+        chatLib.check = await systemAdminClient.checkChatLibrary(allOrganizations);
+    } catch (e) {
+        chatLib.error = errorText(e, 'Chat library repair failed.');
+    }
+    chatLib.loading = false;
     m.redraw();
 }
 
@@ -361,6 +402,49 @@ function thumbnailSection() {
     ]);
 }
 
+/** One line per organization: which configs need (or got) a repair. Exported for tests. */
+export function chatLibraryRows(result) {
+    if (!result || !Array.isArray(result.organizations)) return [];
+    let key = result.dryRun ? 'needsRepair' : 'repaired';
+    return result.organizations.map(o => ({
+        id: o.id,
+        path: o.path || ('#' + o.id),
+        library: o.library !== false,
+        names: Array.isArray(o[key]) ? o[key] : [],
+        failed: Array.isArray(o.failed) ? o.failed : []
+    }));
+}
+
+function chatLibraryList(result, verb) {
+    let rows = chatLibraryRows(result);
+    if (!rows.length) return null;
+    return m('ul', { class: 'text-xs space-y-0.5 text-gray-700 dark:text-gray-300' }, rows.map(r => m('li', { key: r.id }, [
+        m('span', { class: 'font-medium' }, r.path + ': '),
+        !r.library ? 'no chat library'
+            : (r.names.length ? verb + ' ' + r.names.join(', ') : 'nothing to repair'),
+        r.failed.length ? m('span', { class: 'text-red-600 dark:text-red-400' }, ' · failed: ' + r.failed.join(', ')) : null
+    ])));
+}
+
+function chatLibrarySection() {
+    let c = chatLib.check;
+    let res = chatLib.result;
+    return card('Chat library', 'forum', [
+        m('p', { class: 'text-sm text-gray-500 dark:text-gray-400' },
+            'Compares the shared chat configs in each organization\'s /Library against the shipped templates and fills settings that are missing or disabled by an old seed (for example no LLM options, or memory extraction switched on with an interval of 0). Values someone has set are never overwritten.'),
+        m('div', { class: 'flex flex-wrap items-center gap-3' }, [
+            button('Check chat library', 'fact_check', checkChatLibrary, { id: 'systemAdminChatLibCheck', busy: chatLib.loading }),
+            button('Repair chat library', 'build', repairChatLibrary, { id: 'systemAdminChatLibRepair', busy: chatLib.loading }),
+            c ? m('span', { id: 'systemAdminChatLibTotal', class: 'text-sm text-gray-700 dark:text-gray-300' },
+                String(c.total) + ' config' + (c.total === 1 ? '' : 's') + ' need repair in ' + scopeLabel()) : null
+        ]),
+        c ? chatLibraryList(c, 'needs repair:') : null,
+        errorBox(chatLib.error),
+        res ? successBox('Repaired ' + res.total + ' config' + (res.total === 1 ? '' : 's') + (res.failed ? ', ' + res.failed + ' failed' : '') + '.') : null,
+        res ? chatLibraryList(res, 'repaired:') : null
+    ]);
+}
+
 function select(id, value, options, onchange) {
     return m('select', {
         id: id,
@@ -546,6 +630,7 @@ export const systemAdminView = {
             errorBox(scopeError),
             scope ? scopeControl() : (scopeError ? null : m('div', { class: 'text-sm text-gray-500 dark:text-gray-400' }, 'Loading scope…')),
             scope ? thumbnailSection() : null,
+            scope ? chatLibrarySection() : null,
             scope ? auditSection() : null
         ]);
     }

@@ -305,3 +305,8 @@ Classes: **1** evidence (run logs, classify output, probe JSON) · **2** looked-
   wrote to `/Development/ChatSeedPersona` and `/Development/MemPipelineWiring` in `am7db` (one new user per run,
   `chatSeedLegacy<hex>`). **Deploy:** Objects7 jar + Service7 classes + dist into `am7test-am7-1`, restarted twice.
   The local `postgres` container (am7db, :15432) was started — it had been stopped for ~24 h.
+  Follow-up (Admin -> Chat library): added `o7-compile-admin.log`, `o7-install-3.log`, `s7-package-2.log`, `s7-test-3.log` (12/12),
+  `vite-build-2.log`, `vitest-4.log` (2121 green), `pw-3.log` (8 passed); same class/disposition. Repair was NOT run on
+  `am72db` (Check only). Stack redeployed again (jar + classes + dist, one restart).
+  **Deleted 2026-12-24** at Stephen's go-ahead: all of `scratch/memdiag/` (25 logs, 0.7 MB) and the session's edit scripts in
+  the temp scratchpad. Nothing from this slice remains in `scratch/`.

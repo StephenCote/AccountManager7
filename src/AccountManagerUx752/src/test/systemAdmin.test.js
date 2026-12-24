@@ -190,3 +190,39 @@ describe('common Admin panel tabs (System / Olio / Service Status)', () => {
         } finally { initFeatures('standard'); }
     });
 });
+
+describe('Admin panel — chat library', () => {
+    it('client hits the admin chat-library routes with the scope boolean only', async () => {
+        let m = (await import('mithril')).default;
+        let seen = [];
+        let orig = m.request;
+        m.request = (opts) => { seen.push(opts); return Promise.resolve({}); };
+        try {
+            let { systemAdminClient } = await import('../features/systemAdmin/systemAdminClient.js');
+            await systemAdminClient.checkChatLibrary(false);
+            await systemAdminClient.repairChatLibrary(true);
+        } finally {
+            m.request = orig;
+        }
+        expect(seen[0].method).toBe('GET');
+        expect(seen[0].url).toMatch(/\/rest\/admin\/chat\/library\/check\?allOrganizations=false$/);
+        expect(seen[1].method).toBe('POST');
+        expect(seen[1].url).toMatch(/\/rest\/admin\/chat\/library\/repair\?allOrganizations=true$/);
+        expect(seen[1].body).toBeUndefined();
+    });
+
+    it('chatLibraryRows reads needsRepair on a check and repaired on a repair, and flags orgs without a library', async () => {
+        let { chatLibraryRows } = await import('../features/systemAdmin/systemAdminView.js');
+        expect(chatLibraryRows(null)).toEqual([]);
+        let check = { dryRun: true, organizations: [
+            { id: 2, path: '/Development', library: true, count: 2, needsRepair: ['rpg', 'Open Chat'], ok: ['coding'], failed: [] },
+            { id: 3, path: '/Empty', library: false, count: 0, needsRepair: [], ok: [], failed: [] }
+        ] };
+        expect(chatLibraryRows(check)).toEqual([
+            { id: 2, path: '/Development', library: true, names: ['rpg', 'Open Chat'], failed: [] },
+            { id: 3, path: '/Empty', library: false, names: [], failed: [] }
+        ]);
+        let repair = { dryRun: false, organizations: [{ id: 2, path: null, library: true, repaired: ['rpg'], failed: ['coding'] }] };
+        expect(chatLibraryRows(repair)).toEqual([{ id: 2, path: '#2', library: true, names: ['rpg'], failed: ['coding'] }]);
+    });
+});

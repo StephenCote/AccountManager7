@@ -24,6 +24,8 @@ import org.cote.accountmanager.io.QueryField;
 import org.cote.accountmanager.io.QueryPlan;
 import org.cote.accountmanager.io.QueryResult;
 import org.cote.accountmanager.io.QueryUtil;
+import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
+import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.AccessSchema;
@@ -364,6 +366,67 @@ public class AdminMaintenanceUtil {
 		return out;
 	}
 
+	// ───────────────────────────────── chat library ─────────────────────────────────
+
+	/// Check which shared /Library chat configs differ from the shipped templates in a repairable way
+	/// (ChatLibraryUtil.repairLibraryChatConfig: missing chatOptions; memory extraction on with interval 0).
+	/// Read-only. Returns {scope, total, organizations:[{id, path, count, needsRepair[], ok[], failed[],
+	/// library}]} where count = configs needing repair and library=false means the org has no chat library.
+	public static Map<String, Object> checkChatLibrary(BaseRecord user, boolean allOrganizations) {
+		return chatLibrary(user, allOrganizations, true);
+	}
+
+	/// Fill those gaps from the templates, per organization, as that organization's admin (the owner of its
+	/// /Library). Never overwrites a value someone set. Same result shape, count = configs repaired.
+	/// Future template-driven library fixes belong in ChatLibraryUtil.repairLibraryChatConfig so this
+	/// command (Admin panel, "Chat library") picks them up.
+	public static Map<String, Object> repairChatLibrary(BaseRecord user, boolean allOrganizations) {
+		return chatLibrary(user, allOrganizations, false);
+	}
+
+	private static Map<String, Object> chatLibrary(BaseRecord user, boolean allOrganizations, boolean dryRun) {
+		List<BaseRecord> orgs = resolveScope(user, allOrganizations);
+		IOContext ctx = IOSystem.getActiveContext();
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("scope", (allOrganizations ? SCOPE_ALL : SCOPE_ORGANIZATION));
+		out.put("dryRun", dryRun);
+		List<Map<String, Object>> rows = new ArrayList<>();
+		long total = 0L;
+		long failed = 0L;
+		for(BaseRecord org : orgs) {
+			Map<String, Object> row = orgSummary(org);
+			String path = (org.hasField(FieldNames.FIELD_PATH) ? org.get(FieldNames.FIELD_PATH) : null);
+			OrganizationContext octx = (path != null ? ctx.getOrganizationContext(path, null) : null);
+			BaseRecord admin = (octx != null ? octx.getAdminUser() : null);
+			boolean library = admin != null && ChatLibraryUtil.findLibraryDir(admin, ChatLibraryUtil.LIBRARY_CHAT_CONFIGS) != null;
+			row.put("library", library);
+			List<String> need = new ArrayList<>();
+			List<String> ok = new ArrayList<>();
+			List<String> bad = new ArrayList<>();
+			if(library) {
+				Map<String, List<String>> res = ChatLibraryUtil.repairLibraryChatConfigs(admin, dryRun);
+				need.addAll(res.get(ChatLibraryUtil.REPAIR_REPAIRED));
+				ok.addAll(res.get(ChatLibraryUtil.REPAIR_OK));
+				bad.addAll(res.get(ChatLibraryUtil.SEED_FAILED));
+			}
+			row.put("count", need.size());
+			row.put(dryRun ? "needsRepair" : "repaired", need);
+			row.put("ok", ok);
+			row.put("failed", bad);
+			total += need.size();
+			failed += bad.size();
+			rows.add(row);
+		}
+		out.put("total", total);
+		out.put("failed", failed);
+		out.put("organizations", rows);
+		if(!dryRun) {
+			CacheUtil.clearCacheByModel(OlioModelNames.MODEL_CHAT_CONFIG);
+			recordMaintenance(user, ActionEnumType.MODIFY, "Repaired " + total + " chat library config(s)" + (failed > 0 ? ", " + failed + " failed" : ""), allOrganizations, orgs);
+		}
+		return out;
+	}
+
 	// ───────────────────────────────── helpers ─────────────────────────────────
 
 	private interface OrgOp {
@@ -596,8 +659,12 @@ public class AdminMaintenanceUtil {
 
 	/// Journal the maintenance action itself as a PERMIT DELETE by the caller, via the normal queue.
 	private static void recordMaintenance(BaseRecord user, String what, boolean allOrganizations, List<BaseRecord> orgs) {
+		recordMaintenance(user, ActionEnumType.DELETE, what, allOrganizations, orgs);
+	}
+
+	private static void recordMaintenance(BaseRecord user, ActionEnumType action, String what, boolean allOrganizations, List<BaseRecord> orgs) {
 		try {
-			BaseRecord audit = AuditUtil.startAudit(user, ActionEnumType.DELETE, user, null);
+			BaseRecord audit = AuditUtil.startAudit(user, action, user, null);
 			if(audit == null) {
 				logger.warn("Could not open an audit for: " + what);
 				return;

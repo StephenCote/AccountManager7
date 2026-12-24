@@ -234,6 +234,12 @@ public class ChatLibraryUtil {
 	/// coding templates said 0, which disables extraction). Only those two gaps are filled — a value
 	/// someone set is never overwritten. Result maps outcome ("repaired" / "ok" / "failed") to names.
 	public static Map<String, List<String>> repairLibraryChatConfigs(BaseRecord user) {
+		return repairLibraryChatConfigs(user, false);
+	}
+
+	/// dryRun: report what WOULD be repaired (REPAIR_REPAIRED = "needs repair") without writing anything.
+	/// Used by the Admin panel's "Check" (AdminMaintenanceUtil.checkChatLibrary).
+	public static Map<String, List<String>> repairLibraryChatConfigs(BaseRecord user, boolean dryRun) {
 		Map<String, List<String>> result = new LinkedHashMap<>();
 		result.put(REPAIR_REPAIRED, new ArrayList<>());
 		result.put(REPAIR_OK, new ArrayList<>());
@@ -253,7 +259,7 @@ public class ChatLibraryUtil {
 			if (existing == null) {
 				continue;
 			}
-			result.get(repairLibraryChatConfig(octx.getAdminUser(), existing, e.getValue())).add(e.getKey());
+			result.get(repairLibraryChatConfig(octx.getAdminUser(), existing, e.getValue(), dryRun)).add(e.getKey());
 		}
 		return result;
 	}
@@ -265,6 +271,10 @@ public class ChatLibraryUtil {
 	/// of one as that user — ChatPersonaUtil.customizeOpenChat). Patches only the changed fields (identity + changed),
 	/// never the full record. Returns REPAIR_REPAIRED, REPAIR_OK (nothing to do) or SEED_FAILED.
 	static String repairLibraryChatConfig(BaseRecord writer, BaseRecord existing, String templateName) {
+		return repairLibraryChatConfig(writer, existing, templateName, false);
+	}
+
+	static String repairLibraryChatConfig(BaseRecord writer, BaseRecord existing, String templateName, boolean dryRun) {
 		BaseRecord template = ChatUtil.loadChatConfigTemplate(templateName);
 		if (template == null) {
 			return SEED_FAILED;
@@ -295,6 +305,9 @@ public class ChatLibraryUtil {
 			}
 			if (fields.size() == 2) {
 				return REPAIR_OK;
+			}
+			if (dryRun) {
+				return REPAIR_REPAIRED;
 			}
 			BaseRecord patch = org.cote.accountmanager.record.RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, fields.toArray(new String[0]));
 			patch.set(FieldNames.FIELD_ID, cur.get(FieldNames.FIELD_ID));

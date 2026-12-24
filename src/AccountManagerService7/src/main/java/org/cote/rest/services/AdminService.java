@@ -138,6 +138,29 @@ public class AdminService {
 		});
 	}
 
+	// ───────────────────────────────── chat library ─────────────────────────────────
+
+	/// Which shared /Library chat configs need a template repair (read-only).
+	@RolesAllowed({"admin"})
+	@GET
+	@Path("/chat/library/check")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response checkChatLibrary(@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations, @Context HttpServletRequest request) {
+		return run(request, user -> AdminMaintenanceUtil.checkChatLibrary(user, allOrganizations));
+	}
+
+	/// Fill template gaps on the shared /Library chat configs (never overwrites a set value).
+	@RolesAllowed({"admin"})
+	@POST
+	@Path("/chat/library/repair")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response repairChatLibrary(@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations, @Context HttpServletRequest request) {
+		return run(request, user -> {
+			logger.info("Chat library repair requested by " + user.get("name") + " (allOrganizations=" + allOrganizations + ")");
+			return AdminMaintenanceUtil.repairChatLibrary(user, allOrganizations);
+		});
+	}
+
 	// ───────────────────────────────── audit ─────────────────────────────────
 
 	@RolesAllowed({"admin"})

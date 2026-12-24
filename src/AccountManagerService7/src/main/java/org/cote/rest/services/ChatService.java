@@ -288,26 +288,6 @@ public class ChatService {
 		return Response.status(200).entity("{\"status\":\"ok\"}").build();
 	}
 
-	/// Fill the two gaps older library seeds left on the /Library chat configs (no chatOptions; memory
-	/// extraction on with interval 0). Never overwrites a value someone set. Same authorization as
-	/// /library/init, which performs the same repair as part of seeding.
-	@RolesAllowed({"admin","user"})
-	@POST
-	@Path("/library/repair")
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response repairLibrary(@Context HttpServletRequest request){
-		BaseRecord user = ServiceUtil.getPrincipalUser(request);
-		java.util.Map<String, java.util.List<String>> res = ChatLibraryUtil.repairLibraryChatConfigs(user);
-		java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
-		out.put("status", res.get(ChatLibraryUtil.SEED_FAILED).isEmpty() ? "ok" : "error");
-		out.putAll(res);
-		try {
-			return Response.status(200).entity(new ObjectMapper().writeValueAsString(out)).build();
-		} catch (Exception e) {
-			return Response.status(500).entity("{\"status\":\"error\"}").build();
-		}
-	}
-
 	/// Customize: give the caller a character pair (the system default character + their own) and a
 	/// personal ~/Chat "Open Chat" config carrying both, so memories can be created and recalled.
 	/// All writes are the caller's own, in their home (ChatPersonaUtil.customizeOpenChat).

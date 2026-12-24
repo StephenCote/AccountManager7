@@ -351,8 +351,15 @@ async function customize() {
     m.redraw();
 }
 
+function isAdmin() {
+    let ctx = page.context && page.context();
+    return !!(ctx && ctx.roles && ctx.roles.admin);
+}
+
 /// Fill the gaps (missing chatOptions, zero cadence) left on legacy shared library configs from the
-/// shipped templates. Never overwrites a set value (ChatLibraryUtil.repairLibraryChatConfigs).
+/// shipped templates. Never overwrites a set value. The library is owned by the org admin, so this is the
+/// admin command POST /rest/admin/chat/library/repair (also on Admin -> Chat library); the button is
+/// offered to administrators only (the server re-checks the role).
 async function repairLibrary() {
     if (_fixing) return;
     _fixing = true;
@@ -360,11 +367,11 @@ async function repairLibrary() {
     try {
         let result = await m.request({
             method: 'POST',
-            url: applicationPath + "/rest/chat/library/repair",
+            url: applicationPath + "/rest/admin/chat/library/repair?allOrganizations=false",
             withCredentials: true
         });
-        let n = result && result.repaired ? result.repaired.length : 0;
-        let failed = result && result.failed ? result.failed.length : 0;
+        let n = result && typeof result.total === "number" ? result.total : 0;
+        let failed = result && typeof result.failed === "number" ? result.failed : 0;
         page.toast(failed ? "warn" : "success", "Library configs repaired: " + n + (failed ? ", failed: " + failed : ""));
         await loadStatus(_statusOid);
     } catch (e) {
@@ -400,6 +407,9 @@ async function patchConfig(changes, label) {
 
 function issueAction(issue) {
     let lib = _status && _status.libraryConfig;
+    let repair = () => isAdmin()
+        ? btn("Repair library defaults", repairLibrary, "memory-fix-repair")
+        : m("span", { class: "ml-1 italic", "data-testid": "memory-fix-repair-admin" }, "An administrator can repair this under Admin \u2192 Chat library.");
     let btn = (label, fn, testid) => m("button", {
         class: "ml-1 text-[11px] px-1.5 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50",
         disabled: _fixing,
@@ -410,12 +420,12 @@ function issueAction(issue) {
         case "NO_CHARACTER_PAIR":
             return _status.canCustomize ? btn("Customize", customize, "memory-fix-customize") : null;
         case "CADENCE_ZERO":
-            return lib ? btn("Repair library defaults", repairLibrary, "memory-fix-repair")
+            return lib ? repair()
                 : btn("Extract every 5", () => patchConfig({ memoryExtractionEvery: 5 }, "Memory extraction every 5 messages"), "memory-fix-cadence");
         case "EXTRACT_DISABLED":
             return lib ? null : btn("Enable", () => patchConfig({ extractMemories: true, memoryExtractionEvery: 5 }, "Memory extraction enabled"), "memory-fix-enable");
         case "NO_CHAT_OPTIONS":
-            return lib ? btn("Repair library defaults", repairLibrary, "memory-fix-repair") : null;
+            return lib ? repair() : null;
         default:
             return null;
     }

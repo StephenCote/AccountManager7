@@ -36,6 +36,11 @@ export const systemAdminClient = {
     countThumbnails: (all) => req('GET', scoped(ADMIN + '/thumbnails/count', all)),
     cleanupThumbnails: (all) => req('DELETE', scoped(ADMIN + '/thumbnails', all)),
 
+    // Chat library: shared /Library chat configs vs the shipped templates. Both return
+    // {scope, dryRun, total, failed, organizations:[{id, path, library, count, needsRepair|repaired, ok, failed}]}.
+    checkChatLibrary: (all) => req('GET', scoped(ADMIN + '/chat/library/check', all)),
+    repairChatLibrary: (all) => req('POST', scoped(ADMIN + '/chat/library/repair', all)),
+
     countAudit: (all) => req('GET', scoped(ADMIN + '/audit/count', all)),
     // filter: {allOrganizations, startRecord, recordCount, action, response, resourceType, subjectType, text, since, until}
     // dates are epoch millis. Returns an io.queryResult: {results:[...], count, totalCount}.

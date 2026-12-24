@@ -29,8 +29,8 @@ import jakarta.ws.rs.core.Response;
 
 /**
  * Memory-extraction diagnostics routes (2026-12-24):
- * {@code GET /rest/memory/status/{chatConfigObjectId}}, {@code POST /rest/chat/customize} and
- * {@code POST /rest/chat/library/repair}.
+ * {@code GET /rest/memory/status/{chatConfigObjectId}} and {@code POST /rest/chat/customize}. The library repair is an
+ * admin command (TestAdminChatLibrary).
  *
  * H2 fixture, plain non-admin users. The status route must explain why extraction will not run (a config
  * with extraction on and no character pair silently never extracted) and must not reveal another user's
@@ -100,24 +100,6 @@ public class TestMemoryStatusAndCustomizeRoutes extends BaseTest {
 		assertEquals(200, again.getStatus());
 		assertEquals(cfgOid, body(again).get("chatConfigObjectId"));
 		assertEquals(404, memory.getMemoryStatus(cfgOid, as(other)).getStatus());
-	}
-
-	@Test
-	public void TestRepairReportsEachLibraryConfig() {
-		seedLibrary(owner);
-		Response r = chat.repairLibrary(as(owner));
-		assertEquals("" + r.getEntity(), 200, r.getStatus());
-		Map<String, Object> b = body(r);
-		assertEquals("ok", b.get("status"));
-		@SuppressWarnings("unchecked")
-		List<String> ok = (List<String>) b.get(ChatLibraryUtil.REPAIR_OK);
-		@SuppressWarnings("unchecked")
-		List<String> repaired = (List<String>) b.get(ChatLibraryUtil.REPAIR_REPAIRED);
-		assertNotNull(ok);
-		assertNotNull(repaired);
-		/// A fresh seed carries template options and a non-zero cadence, so every config is already fine.
-		assertTrue("Open Chat inspected: " + b, ok.contains(ChatLibraryUtil.OPEN_CHAT_NAME));
-		assertTrue("a fresh seed needs no repair: " + repaired, repaired.isEmpty());
 	}
 
 	private void seedLibrary(BaseRecord user) {
