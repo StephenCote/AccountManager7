@@ -343,6 +343,12 @@ public class ChatLibraryUtil {
 			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_CHAT_CONFIG, adminUser, null, plist);
 
 			ChatUtil.applyChatConfigTemplate(cfg, templateName);
+			/// Open Chat is the default chat (quick chat, new sessions) and the one people attach documents to,
+			/// so it uses a document's PageIndex when one has been built (ChatUtil.getDataCitations). It shares
+			/// the generalChat template, which keeps the off-by-default flag. Copies (Customize, ~/Chat) inherit it.
+			if (OPEN_CHAT_NAME.equals(name)) {
+				cfg.set("usePageIndex", true);
+			}
 
 			/// Connection info (serverUrl/apiKey/requestTimeout) lives on the connection sub-record now.
 			if (connection != null) {

@@ -310,3 +310,10 @@ Classes: **1** evidence (run logs, classify output, probe JSON) · **2** looked-
   `am72db` (Check only). Stack redeployed again (jar + classes + dist, one restart).
   **Deleted 2026-12-24** at Stephen's go-ahead: all of `scratch/memdiag/` (25 logs, 0.7 MB) and the session's edit scripts in
   the temp scratchpad. Nothing from this slice remains in `scratch/`.
+- 2026-12-24 (chat Context panel PageIndex indicator) — wrote `scratch/pageindex-ctx/` (vite-build, vitest 2123 green, pw-1 1 passed,
+  pw-2 4 passed; class 1) and **deleted it** at hand-back per Stephen's standing go-ahead. **Seed data:** `/Development` user
+  `e2ePageIndexCtx` (created by `chatPageIndexContext.spec.js`, which deletes its note, the note's PageIndex and its session).
+  **Deploy:** dist into `am7test-am7-1`; no jar.
+- 2026-12-24 (Open Chat seeds usePageIndex=true) — `scratch/openchat-pi/` (o7 test 6/6, install log; class 1) written and deleted at
+  hand-back. Test fixture deletes and reseeds the library Open Chat in `am7db` `/Development/ChatSeedPersona` and adds one
+  `chatSeedPageIdx<hex>` user per run. **Deploy:** Objects7 jar into `am7test-am7-1`, one restart.

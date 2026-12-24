@@ -94,6 +94,33 @@ public class TestChatLibrarySeedAndPersona extends BaseTest {
 		assertEquals("rpg memoryExtractionEvery", 5, num(rpg, "memoryExtractionEvery"));
 	}
 
+	/// Open Chat seeds with usePageIndex on (a built document PageIndex is used); generalChat, which shares
+	/// its template, keeps it off; a Customize copy inherits it.
+	@Test
+	public void openChatSeedsWithPageIndexOn() {
+		BaseRecord u = seededUser();
+		OrganizationContext ctx = org();
+		/// Fixture: this org's library predates the change and seeding never touches an existing config, so
+		/// remove Open Chat (as the org admin, the owner of /Library) and seed again to exercise the create path.
+		BaseRecord old = libraryConfig(u, ChatLibraryUtil.OPEN_CHAT_NAME);
+		assertTrue("fixture delete", IOSystem.getActiveContext().getAccessPoint().delete(ctx.getAdminUser(), old));
+		ChatLibraryUtil.populateDefaults(u, "http://127.0.0.1:11435", "qwen3:8b", "ollama");
+
+		BaseRecord open = libraryConfig(u, ChatLibraryUtil.OPEN_CHAT_NAME);
+		assertEquals("Open Chat uses PageIndex", Boolean.TRUE, open.get("usePageIndex"));
+		assertFalse("generalChat keeps the off default", Boolean.TRUE.equals(libraryConfig(u, "generalChat").get("usePageIndex")));
+
+		BaseRecord fresh = user(ctx, "chatSeedPageIdx" + UUID.randomUUID().toString().substring(0, 6));
+		ChatPersonaUtil.Result r = ChatPersonaUtil.customizeOpenChat(fresh);
+		assertTrue("customize: " + r.toMap(), r.isOk());
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_OBJECT_ID, r.getChatConfig().get(FieldNames.FIELD_OBJECT_ID));
+		q.planMost(false);
+		q.setCache(false);
+		BaseRecord copy = IOSystem.getActiveContext().getAccessPoint().find(fresh, q);
+		assertNotNull(copy);
+		assertEquals("the personal copy inherits it", Boolean.TRUE, copy.get("usePageIndex"));
+	}
+
 	@Test
 	public void repairFillsOnlyTheLegacyGaps() throws Exception {
 		BaseRecord u = seededUser();

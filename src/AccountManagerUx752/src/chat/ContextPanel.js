@@ -22,6 +22,90 @@ let _summarizePoller = null;
 let _summarizePollCount = 0;
 let _maxSummarizePollCount = 60;
 
+// ── PageIndex per attachment ─────────────────────────────────────────
+// Attaching a document only embeds it (and summarizes it); a PageIndex is a separate, LLM-built tree
+// (PageIndexUtil.createPageIndex) and is only used for a turn when the chat config's usePageIndex is on
+// (ChatUtil.getDataCitations). Each eligible attachment row shows whether it has one and offers Build.
+let _piCounts = {};      // objectId -> node count (0 = not built); absent = not loaded yet
+let _piLoading = {};     // objectId -> true while GET /pageIndex/count is in flight
+let _usePageIndex = null; // the session config's usePageIndex (null = not known yet)
+let _piWorkflow = null;  // workflows/pageIndex.js, loaded on first need (dynamic: avoids an import cycle)
+
+function pageIndexEligible(schema) {
+    let mdl = schema ? am7model.getModel(schema) : null;
+    return !!(mdl && mdl.pageIndex === true);
+}
+
+function piWorkflow() {
+    if (!_piWorkflow) {
+        import('../workflows/pageIndex.js').then(mod => { _piWorkflow = mod; m.redraw(); }).catch(() => {});
+    }
+    return _piWorkflow;
+}
+
+async function loadPageIndexCount(schema, objectId) {
+    if (!objectId || _piLoading[objectId]) return;
+    _piLoading[objectId] = true;
+    try {
+        let n = await m.request({
+            method: 'GET',
+            url: applicationPath + "/rest/pageIndex/count/" + schema + "/" + objectId,
+            withCredentials: true,
+            background: true
+        });
+        _piCounts[objectId] = (typeof n === "number") ? n : (parseInt(n, 10) || 0);
+    } catch (e) {
+        console.warn("[ContextPanel] PageIndex count failed for " + objectId, e);
+        _piCounts[objectId] = 0;
+    }
+    delete _piLoading[objectId];
+    m.redraw();
+}
+
+async function buildAttachmentPageIndex(schema, objectId, name) {
+    let wf = _piWorkflow || await import('../workflows/pageIndex.js');
+    _piWorkflow = wf;
+    if (wf.activeBuild(schema, objectId)) { wf.stopPageIndex(schema, objectId); return; }
+    let rebuild = (_piCounts[objectId] || 0) > 0;
+    let ok = await page.components.dialog.confirm({
+        title: (rebuild ? "Rebuild" : "Build") + " PageIndex",
+        message: (rebuild ? "Rebuild" : "Build") + " the PageIndex for \u201C" + (name || objectId) + "\u201D? It calls the LLM to outline and summarize the document, which can take minutes for a long one. You can stop it from the progress message; stopping keeps any existing index."
+            + (_usePageIndex === false ? " Note: this chat's config has \u201CUse PageIndex\u201D off, so the index is not used here until that is turned on." : ""),
+        confirmLabel: rebuild ? "Rebuild" : "Build",
+        confirmIcon: "account_tree"
+    });
+    if (!ok) return;
+    await wf.runWithToast(schema, objectId, "PageIndex built for " + (name || "the document"));
+    delete _piCounts[objectId];
+    loadPageIndexCount(schema, objectId);
+}
+
+/** Pure: how an attachment's PageIndex state reads (exported for tests). */
+function pageIndexState(count, usePageIndex, building) {
+    if (building) return { key: "building", icon: "progress_activity", cls: "text-blue-500 animate-spin", title: "Building PageIndex \u2014 click to stop" };
+    if (count === undefined) return { key: "loading", icon: "account_tree", cls: "text-gray-300 dark:text-gray-600", title: "Checking PageIndex\u2026" };
+    if (count > 0 && usePageIndex) return { key: "used", icon: "account_tree", cls: "text-green-600 dark:text-green-400", title: "PageIndex built (" + count + " nodes) and used by this chat. Click to rebuild." };
+    if (count > 0) return { key: "unused", icon: "account_tree", cls: "text-amber-500", title: "PageIndex built (" + count + " nodes) but not used: this chat's config has \u201CUse PageIndex\u201D off. Click to rebuild." };
+    return { key: "none", icon: "account_tree", cls: "text-gray-400 opacity-60 hover:opacity-100", title: "No PageIndex \u2014 this document is searched by embeddings only. Click to build one (uses the LLM)." };
+}
+
+function pageIndexButton(schema, ref, name) {
+    if (!pageIndexEligible(schema) || !ref.objectId) return "";
+    let oid = ref.objectId;
+    if (_piCounts[oid] === undefined) loadPageIndexCount(schema, oid);
+    let wf = piWorkflow();
+    let build = wf ? wf.activeBuild(schema, oid) : null;
+    let st = pageIndexState(_piCounts[oid], _usePageIndex === true, !!build);
+    let title = build ? wf.describeProgress(build.job) + " \u2014 click to stop" : st.title;
+    return m("button", {
+        class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-600 ml-1",
+        title: title,
+        "data-testid": "ctx-pageindex-" + oid,
+        "data-pageindex": st.key,
+        onclick: e => { e.stopPropagation(); buildAttachmentPageIndex(schema, oid, name); }
+    }, m("span", { class: "material-symbols-outlined " + st.cls, style: "font-size: 16px;" }, st.icon));
+}
+
 async function loadContext(sessionId) {
     if (!sessionId || _loading) return;
     _loading = true;
@@ -240,6 +324,7 @@ function contextRefRowView(ref) {
             label + ": " + displayName
         ]),
         m("span", { class: "flex items-center flex-shrink-0" }, [
+            pageIndexButton(rSchema, ref, ref.name),
             // Rebuild this attachment's embeddings (WORD/500, the same shape attach uses). Attach only
             // vectorizes an object with NO vectors, so an edited document needs this to stop answering
             // from its old content. Tags carry no text content, so they get no button.
@@ -418,13 +503,16 @@ const ContextPanel = {
     onContextChange: fn => { _onContextChange = fn; },
     attach,
     detach,
+    /** The session config's usePageIndex, so attachment rows can say whether a built index is used. */
+    setUsePageIndex: v => { _usePageIndex = (v === true); },
+    pageIndexState,
     /** Stop one summarization (objectId) or all for this session (null). Driven from the LLM Debug drawer. */
     cancelSummarize,
     /** Re-run summarization for one attached context object. Driven from the LLM Debug drawer. */
     retrySummarize,
     toggle: () => { _expanded = !_expanded; },
     isExpanded: () => _expanded,
-    clear: () => { _contextData = null; _sessionId = null; stopSummarizePoller(); },
+    clear: () => { _contextData = null; _sessionId = null; _piCounts = {}; _usePageIndex = null; stopSummarizePoller(); },
 
     PanelView: {
         view: function() {

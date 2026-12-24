@@ -232,6 +232,8 @@ async function doPeek() {
             let fullCc = await am7client.getFull("olio.llm.chatConfig", cc.objectId);
             if (fullCc) {
                 chatCfg.chat = fullCc;
+                // The Context panel's per-attachment PageIndex indicator says whether a built index is used.
+                ContextPanel.setUsePageIndex(fullCc.usePageIndex === true);
                 // Resolve characters fully — getFull may return stubs with only objectId
                 if (fullCc.systemCharacter && fullCc.systemCharacter.objectId) {
                     try {
