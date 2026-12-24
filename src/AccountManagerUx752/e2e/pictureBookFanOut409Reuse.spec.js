@@ -30,7 +30,7 @@
  * (two real chapters, ~50K chars, chunked).
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig, apiLogin } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, apiLogin, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -257,6 +257,7 @@ test.describe('PictureBook fan-out re-run reuses existing chapter books on 409 (
         });
         try {
             await ensureSharedTestUser(ctx);
+            await requireServices(test, ['llm']);
             const cfg = await ensureChatConfig(ctx, null, {
                 configName: CONFIG_NAME,
                 connectionName: CONNECTION_NAME,

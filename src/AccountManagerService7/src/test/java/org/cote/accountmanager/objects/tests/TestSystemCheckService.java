@@ -26,6 +26,7 @@ import org.cote.accountmanager.schema.type.OrganizationEnumType;
 import org.cote.accountmanager.schema.type.RoleEnumType;
 import org.cote.accountmanager.util.AdminMaintenanceUtil;
 import org.cote.accountmanager.util.JSONUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.SystemCheckUtil;
 import org.cote.rest.services.SystemCheckService;
 import org.cote.service.util.ServiceUtil;
@@ -146,18 +147,119 @@ public class TestSystemCheckService extends BaseTest {
 		return created;
 	}
 
+	/// Service switches default OFF. Tests that need a probe to run switch the service on as the /System
+	/// administrator (ssSvcSysAdmin, through the real PUT route) and restore the snapshot in finally.
+	private void setSwitch(String name, boolean enabled) {
+		Response r = service.setService(name, "{\"enabled\":" + enabled + "}", requestAs(sysAdmin));
+		assertEquals("PUT /service/" + name + " as the /System admin: " + r.getEntity(), 200, r.getStatus());
+	}
+
+	private void restoreSwitches(Map<String, Boolean> snapshot) {
+		Map<String, Boolean> now = ServerConfigUtil.listServiceSwitches();
+		for(Map.Entry<String, Boolean> e : snapshot.entrySet()) {
+			boolean want = Boolean.TRUE.equals(e.getValue());
+			if(want != Boolean.TRUE.equals(now.get(e.getKey()))) {
+				setSwitch(e.getKey(), want);
+			}
+		}
+		SystemCheckUtil.invalidate();
+	}
+
 	@Test
 	public void TestSummaryIsOpenAndNamesOnly() {
-		Response r = service.summary(requestAs(plain), context);
-		assertEquals(200, r.getStatus());
-		String raw = r.getEntity().toString();
-		Map<String, Object> m = body(r);
-		assertEquals("exactly status, degraded, checkedAt: " + raw, 3, m.size());
-		for(Object n : (List<?>) m.get("degraded")) {
-			assertTrue("names come only from the fixed set: " + n, SystemCheckUtil.SUMMARY_NAMES.contains(n));
+		Map<String, Boolean> snapshot = ServerConfigUtil.listServiceSwitches();
+		try {
+			/// sd OFF: listed in `disabled`, never in `degraded`, and no probe is made.
+			setSwitch(ServerConfigUtil.SERVER_SD, false);
+			SystemCheckUtil.invalidate();
+			Response r = service.summary(requestAs(plain), context);
+			assertEquals(200, r.getStatus());
+			String raw = r.getEntity().toString();
+			Map<String, Object> m = body(r);
+			assertEquals("exactly status, degraded, disabled, checkedAt: " + raw, 4, m.size());
+			for(Object n : (List<?>) m.get("degraded")) {
+				assertTrue("names come only from the fixed set: " + n, SystemCheckUtil.SUMMARY_NAMES.contains(n));
+			}
+			for(Object n : (List<?>) m.get("disabled")) {
+				assertTrue("disabled names come only from the switch set: " + n, ServerConfigUtil.isServiceName(String.valueOf(n)));
+			}
+			assertTrue("sd switched off is disabled: " + raw, ((List<?>) m.get("disabled")).contains("sd"));
+			assertFalse("a disabled service is not degraded: " + raw, ((List<?>) m.get("degraded")).contains("sd"));
+			assertFalse("no '://' in the summary: " + raw, raw.contains("://"));
+
+			/// sd ON against a closed port: probed and degraded.
+			setSwitch(ServerConfigUtil.SERVER_SD, true);
+			SystemCheckUtil.invalidate();
+			Response r2 = service.summary(requestAs(plain), context);
+			String raw2 = r2.getEntity().toString();
+			Map<String, Object> m2 = body(r2);
+			assertTrue("sd on a closed port is degraded: " + raw2, ((List<?>) m2.get("degraded")).contains("sd"));
+			assertFalse("sd is on: " + raw2, ((List<?>) m2.get("disabled")).contains("sd"));
+			assertFalse("no '://' in the summary: " + raw2, raw2.contains("://"));
 		}
-		assertTrue("sd on a closed port is degraded: " + raw, ((List<?>) m.get("degraded")).contains("sd"));
-		assertFalse("no '://' in the summary: " + raw, raw.contains("://"));
+		finally {
+			restoreSwitches(snapshot);
+		}
+	}
+
+	@Test
+	public void TestServiceSwitchRoutes() {
+		Map<String, Boolean> snapshot = ServerConfigUtil.listServiceSwitches();
+		try {
+			/// GET: administrators only; canEdit only for a /System administrator.
+			assertEquals(403, service.services(requestAs(plain)).getStatus());
+			assertEquals(401, service.services(new HttpServletRequestMock()).getStatus());
+			Map<String, Object> ga = body(service.services(requestAs(admin)));
+			assertEquals(Boolean.FALSE, ga.get("canEdit"));
+			assertEquals(ServerConfigUtil.SERVICE_NAMES.length, ((Map<?, ?>) ga.get("switches")).size());
+			Map<String, Object> gs = body(service.services(requestAs(sysAdmin)));
+			assertEquals(Boolean.TRUE, gs.get("canEdit"));
+
+			/// PUT: 403 for a non-/System admin and a plain user, 400 for an unknown name or a bad body.
+			assertEquals(403, service.setService("llm", "{\"enabled\":true}", requestAs(admin)).getStatus());
+			assertEquals(403, service.setService("llm", "{\"enabled\":true}", requestAs(plain)).getStatus());
+			assertEquals(400, service.setService("not-a-service", "{\"enabled\":true}", requestAs(sysAdmin)).getStatus());
+			assertEquals(400, service.setService("llm", "{\"enabled\":\"yes\"}", requestAs(sysAdmin)).getStatus());
+			assertEquals(400, service.setService("llm", "", requestAs(sysAdmin)).getStatus());
+
+			/// A real toggle round-trip, visible to isEnabled and the summary immediately in this JVM.
+			Response on = service.setService("llm", "{\"enabled\":true}", requestAs(sysAdmin));
+			assertEquals(200, on.getStatus());
+			Map<String, Object> ob = body(on);
+			assertEquals("llm", ob.get("name"));
+			assertEquals(Boolean.TRUE, ob.get("enabled"));
+			assertTrue(ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM));
+			assertFalse(((List<?>) body(service.summary(requestAs(plain), context)).get("disabled")).contains("llm"));
+			Response off = service.setService("llm", "{\"enabled\":false}", requestAs(sysAdmin));
+			assertEquals(200, off.getStatus());
+			assertEquals(Boolean.FALSE, body(off).get("enabled"));
+			assertFalse(ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM));
+			assertTrue(((List<?>) body(service.summary(requestAs(plain), context)).get("disabled")).contains("llm"));
+		}
+		finally {
+			restoreSwitches(snapshot);
+		}
+	}
+
+	@Test
+	public void TestConnectionRowDisabledWhenLlmOff() throws Exception {
+		Map<String, Boolean> snapshot = ServerConfigUtil.listServiceSwitches();
+		try {
+			setSwitch(ServerConfigUtil.SERVER_LLM, false);
+			BaseRecord closed = connection(admin, "ss-svc-closed", CLOSED_URL);
+			Response cr = service.testConnection(closed.get(FieldNames.FIELD_OBJECT_ID), false, requestAs(admin));
+			assertEquals(200, cr.getStatus());
+			Map<String, Object> row = body(cr);
+			assertEquals("llm off: no probe, the row is disabled: " + row, SystemCheckUtil.STATUS_DISABLED, row.get("status"));
+			assertEquals(SystemCheckUtil.REASON_DISABLED, row.get("reason"));
+			assertFalse("no deep test may be left running", SystemCheckUtil.isDeepChatBusy());
+			Response deep = service.testConnection(closed.get(FieldNames.FIELD_OBJECT_ID), true, requestAs(admin));
+			assertEquals(200, deep.getStatus());
+			assertFalse("a deep request with llm off acquires nothing", SystemCheckUtil.isDeepChatBusy());
+		}
+		finally {
+			restoreSwitches(snapshot);
+		}
 	}
 
 	@Test
@@ -172,6 +274,18 @@ public class TestSystemCheckService extends BaseTest {
 
 	@Test
 	public void TestStatusMapping() throws Exception {
+		Map<String, Boolean> snapshot = ServerConfigUtil.listServiceSwitches();
+		try {
+			/// The connection rows below are probed only with llm on.
+			setSwitch(ServerConfigUtil.SERVER_LLM, true);
+			statusMapping();
+		}
+		finally {
+			restoreSwitches(snapshot);
+		}
+	}
+
+	private void statusMapping() throws Exception {
 		Response r = service.last(requestAs(admin), context);
 		assertEquals(200, r.getStatus());
 		Map<String, Object> rep = body(r);
@@ -199,6 +313,18 @@ public class TestSystemCheckService extends BaseTest {
 
 	@Test
 	public void TestConcurrentDeepIs409() throws Exception {
+		Map<String, Boolean> snapshot = ServerConfigUtil.listServiceSwitches();
+		try {
+			/// Deep chat tests run (and hold DEEP_CHAT_BUSY) only with llm on.
+			setSwitch(ServerConfigUtil.SERVER_LLM, true);
+			concurrentDeep();
+		}
+		finally {
+			restoreSwitches(snapshot);
+		}
+	}
+
+	private void concurrentDeep() throws Exception {
 		BaseRecord hole = connection(admin, "ss-svc-black-hole", BLACKHOLE_URL);
 		BaseRecord closed = connection(admin, "ss-svc-closed", CLOSED_URL);
 		AtomicReference<Response> first = new AtomicReference<>();

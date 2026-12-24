@@ -36,7 +36,7 @@
  * ensureSharedTestUser only (never admin). Timings are logged, never asserted. Screenshots: test-results/p85-qa/.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { E2E_STYLE_DESCRIPTION, openReviewNode } from './helpers/pbReader.js';
 import { randomUUID } from 'crypto';
 import { mkdirSync } from 'fs';
@@ -410,6 +410,7 @@ test.describe('PictureBook V3 P8-5 — visual-QA verdicts on the canvas, the ins
 
     test('4. [SD] a real STANDARD render is judged by the stack\'s provider and the verdict shows on the canvas and the review row', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render');
+        await requireServices(test, ['sd']);
         await login(request);
         const ts = Date.now().toString(36);
         const slug = 'p85-qa-' + ts;

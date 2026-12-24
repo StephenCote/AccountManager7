@@ -32,7 +32,7 @@
  *     npx playwright test e2e/pictureBookCompose.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig, ensurePath, findPath } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, ensurePath, findPath, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -351,6 +351,7 @@ test.describe('create-from-scenes queues the compose job (default tier: unbound 
     test('an import bound to a V3 book writes its olio.pb.scene rows and queues the compose job to completion (PB_LLM_TESTS=1)', async ({ request }) => {
         test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set — live LLM compose job after import skipped (a skip, not a pass)');
         test.setTimeout(35 * 60 * 1000);
+        await requireServices(test, ['llm']);
         const cfg = await ensureChatConfig(request, null);
         expect(cfg, 'ensureChatConfig returned no config').toBeTruthy();
 
@@ -488,6 +489,7 @@ test.describe('compose job: story order, idempotent re-submit, compositions, per
 
     test('POST /compose is a 202 job; an immediate second submit reuses it; the result is in story order', async ({ request }) => {
         test.setTimeout(30 * 60 * 1000);
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null);
         expect(chatConfigName, 'ensureChatConfig returned no config').toBeTruthy();
 
@@ -658,6 +660,7 @@ test.describe('compose job: story order, idempotent re-submit, compositions, per
 // ────────────────────────────── SD tier ──────────────────────────────
 test.describe('Quick start: a DRAFT render per composed scene (PB_SD_TESTS=1)', () => {
     test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 not set — live SD Quick start skipped (a skip, not a pass)');
+    test.beforeAll(async () => { await requireServices(test, ['llm', 'sd']); });
     test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set — Quick start needs the LLM tier\'s scenes (a skip, not a pass)');
 
     test('POST /compose {quickStart, force} renders every composed scene once; the bytes are a real image', async () => {
@@ -768,6 +771,7 @@ test.describe('P4-12: per-scene compose migrates a locked legacy prompt first; a
 
     test('a forced re-compose of a scene whose render node is linked marks it STALE; GET /pages shows it (PB_SD_TESTS=1)', async () => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 not set — needs the Quick start render above (a skip, not a pass)');
+        await requireServices(test, ['sd']);
         test.setTimeout(15 * 60 * 1000);
         // As built (P2-5, asserted in pictureBookV3RenderPlan.spec.js): the Quick start DRAFT render executes the
         // scene's RENDER_PLAN node but never links it as scene.sceneNode - that pointer is written by the ChapBook

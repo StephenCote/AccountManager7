@@ -152,6 +152,8 @@ public class OlioService {
 	@Path("/sdModels")
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response listSDModels(@Context HttpServletRequest request, @Context HttpServletResponse response){
+		/// No record to resolve: the role check is the authorization, so the sd switch is the first statement.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
 		SDUtil sdu = new SDUtil(
 			SDAPIEnumType.valueOf(context.getInitParameter("sd.server.apiType")),
 			ServerConfigUtil.getServerUrl(ServerConfigUtil.SERVER_SD, context.getInitParameter("sd.server"))
@@ -165,6 +167,7 @@ public class OlioService {
 	@Path("/sdLoras")
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response listSDLoras(@Context HttpServletRequest request, @Context HttpServletResponse response){
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
 		SDUtil sdu = new SDUtil(
 			SDAPIEnumType.valueOf(context.getInitParameter("sd.server.apiType")),
 			ServerConfigUtil.getServerUrl(ServerConfigUtil.SERVER_SD, context.getInitParameter("sd.server"))
@@ -198,7 +201,6 @@ public class OlioService {
 		sdu.setImageAccessUser(user);
 
 		if(type.equals(ModelNames.MODEL_DATA)) {
-			PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.LOCATION, imp, clientModel, sdu.getApiType(), sdu.getServer(), false);
 			Query q = QueryUtil.createQuery(ModelNames.MODEL_DATA, FieldNames.FIELD_OBJECT_ID, objectId);
 			q.planMost(true);
 			BaseRecord sourceData = IOSystem.getActiveContext().getAccessPoint().find(user, q);
@@ -206,6 +208,9 @@ public class OlioService {
 				logger.error("Data record not found: " + objectId);
 				return Response.status(404).entity(null).build();
 			}
+			/// sd switch after the 404, before the model policy (which reads the SwarmUI inventory) and the render.
+			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
+			PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.LOCATION, imp, clientModel, sdu.getApiType(), sdu.getServer(), false);
 			String groupPath = sourceData.get(FieldNames.FIELD_GROUP_PATH);
 			if(groupPath == null) {
 				long groupId = sourceData.get(FieldNames.FIELD_GROUP_ID);
@@ -228,6 +233,16 @@ public class OlioService {
 			return Response.status(200).entity(null).build();
 		}
 
+		/// The character is resolved FIRST (moved up from below the landscape block) so a missing or unreadable
+		/// character is a 404 before the sd switch and before any landscape render.
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_PERSON, FieldNames.FIELD_OBJECT_ID, objectId);
+		q.planMost(true);
+		BaseRecord a1 = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		if(a1 == null) {
+			return Response.status(404).entity("{\"error\":\"Character not found or not readable\"}").build();
+		}
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
+
 		/// If landscapeSetting is provided and no referenceImageId exists,
 		/// generate or retrieve a cached landscape to use as the image reference.
 		String landscapeSetting = imp.get("landscapeSetting");
@@ -244,12 +259,6 @@ public class OlioService {
 			}
 		}
 
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_PERSON, FieldNames.FIELD_OBJECT_ID, objectId);
-		q.planMost(true);
-		BaseRecord a1 = IOSystem.getActiveContext().getAccessPoint().find(user, q);
-		if(a1 == null) {
-			return Response.status(404).entity("{\"error\":\"Character not found or not readable\"}").build();
-		}
 		OlioContext octx = resolveOlioContext(user, request);
 		String verb = imp.get("imageAction");
 		String bodyStyle = imp.get("bodyStyle");
@@ -305,9 +314,6 @@ public class OlioService {
 		SDUtil sdu = new SDUtil(SDAPIEnumType.valueOf(context.getInitParameter("sd.server.apiType")), ServerConfigUtil.getServerUrl(ServerConfigUtil.SERVER_SD, context.getInitParameter("sd.server")));
 		sdu.setDeferRemote(Boolean.parseBoolean(context.getInitParameter("task.defer.remote")));
 		sdu.setImageAccessUser(user);
-		/// P2-3 one model policy: mannequin renders are PORTRAIT-task; the client's explicit model is the override.
-		PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.PORTRAIT, imp,
-			IllustrationModelPolicy.currentModel(imp, PbModelTaskEnumType.PORTRAIT), sdu.getApiType(), sdu.getServer(), false);
 
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_APPAREL, FieldNames.FIELD_OBJECT_ID, objectId);
 		q.planMost(true);
@@ -321,6 +327,11 @@ public class OlioService {
 			logger.error("Apparel has no wearables: " + objectId);
 			return Response.status(400).entity("{\"error\":\"Apparel has no wearables\"}").build();
 		}
+		/// sd switch after the 404 / 400, before the model policy (moved below the lookup) and the render.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
+		/// P2-3 one model policy: mannequin renders are PORTRAIT-task; the client's explicit model is the override.
+		PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.PORTRAIT, imp,
+			IllustrationModelPolicy.currentModel(imp, PbModelTaskEnumType.PORTRAIT), sdu.getApiType(), sdu.getServer(), false);
 
 		String apparelName = apparel.get(FieldNames.FIELD_NAME);
 		String groupPath = "~/Gallery/Apparel/" + apparelName;
@@ -490,9 +501,6 @@ public class OlioService {
 		}
 
 		SDUtil sdu = new SDUtil(SDAPIEnumType.valueOf(context.getInitParameter("sd.server.apiType")), ServerConfigUtil.getServerUrl(ServerConfigUtil.SERVER_SD, context.getInitParameter("sd.server")));
-		/// P2-3 one model policy: a landscape is LOCATION-task; the client's explicit model is the override.
-		PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.LOCATION, imp,
-			IllustrationModelPolicy.currentModel(imp, PbModelTaskEnumType.LOCATION), sdu.getApiType(), sdu.getServer(), false);
 
 		// Try to find location as geoLocation or location model
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_GEO_LOCATION, FieldNames.FIELD_OBJECT_ID, locationId);
@@ -503,6 +511,11 @@ public class OlioService {
 			logger.error("Location not found: " + locationId);
 			return Response.status(404).entity("{\"error\":\"Location not found\"}").build();
 		}
+		/// sd switch after the 404, before the model policy (moved below the lookup) and the render.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
+		/// P2-3 one model policy: a landscape is LOCATION-task; the client's explicit model is the override.
+		PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.LOCATION, imp,
+			IllustrationModelPolicy.currentModel(imp, PbModelTaskEnumType.LOCATION), sdu.getApiType(), sdu.getServer(), false);
 
 		// Get adjacent terrain types if this is a cell
 		java.util.Set<String> adjacentTerrains = new java.util.HashSet<>();
@@ -564,9 +577,6 @@ public class OlioService {
 		}
 
 		SDUtil sdu = new SDUtil(SDAPIEnumType.valueOf(context.getInitParameter("sd.server.apiType")), ServerConfigUtil.getServerUrl(ServerConfigUtil.SERVER_SD, context.getInitParameter("sd.server")));
-		/// P2-3 one model policy: an animal render is PORTRAIT-task; the client's explicit model is the override.
-		PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.PORTRAIT, imp,
-			IllustrationModelPolicy.currentModel(imp, PbModelTaskEnumType.PORTRAIT), sdu.getApiType(), sdu.getServer(), false);
 
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_ANIMAL, FieldNames.FIELD_OBJECT_ID, objectId);
 		q.planMost(true);
@@ -575,6 +585,11 @@ public class OlioService {
 			logger.error("Animal not found: " + objectId);
 			return Response.status(404).entity("{\"error\":\"Animal not found\"}").build();
 		}
+		/// sd switch after the 404, before the model policy (moved below the lookup) and the render.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
+		/// P2-3 one model policy: an animal render is PORTRAIT-task; the client's explicit model is the override.
+		PbModelPolicy.applyWithoutBook(PbModelTaskEnumType.PORTRAIT, imp,
+			IllustrationModelPolicy.currentModel(imp, PbModelTaskEnumType.PORTRAIT), sdu.getApiType(), sdu.getServer(), false);
 
 		// Get animal's current location if available
 		BaseRecord location = animal.get(OlioFieldNames.FIELD_STATE + ".currentLocation");
@@ -642,6 +657,8 @@ public class OlioService {
 		if(imageName == null || imageName.isEmpty()) {
 			imageName = "card-art-" + System.currentTimeMillis() + ".png";
 		}
+		/// No source record: after the 400s, before the render.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
 
 		try {
 			SDUtil sdu = new SDUtil(SDAPIEnumType.valueOf(context.getInitParameter("sd.server.apiType")), ServerConfigUtil.getServerUrl(ServerConfigUtil.SERVER_SD, context.getInitParameter("sd.server")));

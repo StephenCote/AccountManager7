@@ -15,7 +15,7 @@
 import { test as base, expect } from '@playwright/test';
 import { login } from './helpers/auth.js';
 import { captureConsole, assertNoConsoleErrors } from './helpers/console.js';
-import { ensureSharedTestUser, ensureChatConfig, resolveChatRoute } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, resolveChatRoute, requireServices } from './helpers/api.js';
 
 const test = base;
 const E2E_CONN_NAME = 'e2e-chapbook-conn';   // the ~/Chat system.connection ensureChatConfig reconciles
@@ -28,6 +28,7 @@ test.describe('Chat connection migration (Magic8 / makeChat)', () => {
         testInfo = await ensureSharedTestUser(request);
         // Reconciles ~/Chat/e2e-chapbook-conn (serverUrl + dialect + apiKey) to the resolved LLM route
         // so the round-trip test below has a connection that actually authenticates.
+        await requireServices(test, ['llm']);
         await ensureChatConfig(request, undefined);
         llmRoute = await resolveChatRoute();
     });

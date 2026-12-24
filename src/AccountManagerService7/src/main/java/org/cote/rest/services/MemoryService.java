@@ -12,6 +12,7 @@ import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.MemoryDiagnostics;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
@@ -137,6 +138,8 @@ public class MemoryService {
 		if (query == null || query.trim().isEmpty()) {
 			return Response.status(404).entity(null).build();
 		}
+		/// An explicit memory search embeds the query: 503 while embedding is off (not an empty list).
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
 		List<BaseRecord> memories = MemoryUtil.searchMemories(user, query, limit, threshold);
 		return Response.status(200).entity(serializeList(memories)).build();
 	}
@@ -279,6 +282,9 @@ public class MemoryService {
 			return Response.status(400).entity("{\"error\":\"No conversation session found\"}").build();
 		}
 
+		/// llm switch after the 404 / 400 checks, before the Chat is built and the extraction LLM call.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+
 		/// Create a Chat instance from the ChatRequest's config
 		Chat chat = ChatUtil.getChat(user, chatReq, false);
 		if (chat == null) {
@@ -297,6 +303,8 @@ public class MemoryService {
 				return Response.status(409).entity(JSONUtil.exportObject(body)).build();
 			}
 			return Response.status(200).entity(serializeList(memories)).build();
+		} catch (org.cote.accountmanager.exceptions.ServiceDisabledException e) {
+			throw e;
 		} catch (Exception e) {
 			logger.error("Force extract failed", e);
 			return Response.status(500).entity("{\"error\":\"" + e.getMessage() + "\"}").build();
@@ -343,9 +351,13 @@ public class MemoryService {
 				}
 			}
 
+			/// An explicit memory search: 503 while embedding is off, after the person 404.
+			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
 			List<BaseRecord> memories = MemoryUtil.searchCrossCharacterMemories(
 				user, personId, excludeId, query, limit, threshold);
 			return Response.status(200).entity(serializeList(memories)).build();
+		} catch (org.cote.accountmanager.exceptions.ServiceDisabledException e) {
+			throw e;
 		} catch (Exception e) {
 			logger.error("Gossip search failed", e);
 			return Response.status(500).entity("{\"error\":\"" + e.getMessage() + "\"}").build();

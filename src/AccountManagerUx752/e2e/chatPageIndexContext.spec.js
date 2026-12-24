@@ -11,7 +11,7 @@
  * Calls the stack's embedding service and, depending on the note's structure, the LLM — run with --workers=1.
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensurePath, deleteObject } from './helpers/api.js';
+import { ensureSharedTestUser, ensurePath, deleteObject, requireServices } from './helpers/api.js';
 import { login } from './helpers/auth.js';
 import { openChatPanelTab } from './helpers/nav.js';
 
@@ -51,6 +51,7 @@ test.describe('Chat Context panel — PageIndex', () => {
     });
 
     test('an attached note shows no PageIndex, Build creates one, and the row reflects the config flag', async ({ page }) => {
+        await requireServices(test, ['llm', 'embedding']);
         test.setTimeout(600000);
         let stamp = Date.now();
         let ndir = await ensurePath(api, 'auth.group', 'data', '~/Notes');

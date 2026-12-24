@@ -63,7 +63,12 @@ public class TestSetupPostCheckEmbeddingUrl extends BaseTest {
 		BaseRecord existing = findRecord(sysAdmin, sys.getOrganizationId());
 		String priorUrl = (existing != null ? existing.get("serverUrl") : null);
 		VectorUtil priorVu = ioContext.getVectorUtil();
+		/// Service switches default OFF; with embedding off the check is `disabled` and never probes. This
+		/// test is about the URL the probe uses, so it switches embedding ON as the /System admin (the
+		/// only principal allowed to) and restores the snapshot in finally.
+		Map<String, Boolean> switches = ServerConfigUtil.listServiceSwitches();
 		try {
+			assertTrue("could not switch embedding on", ServerConfigUtil.setEnabled(sysAdmin, ServerConfigUtil.SERVER_EMBEDDING, true));
 			/// Boot state: the live client holds the web.xml value.
 			ioContext.setVectorUtil(new VectorUtil(LLMServiceEnumType.LOCAL, BOOT_URL, null));
 			ServerConfigUtil.invalidate(ServerConfigUtil.SERVER_EMBEDDING);
@@ -82,16 +87,58 @@ public class TestSetupPostCheckEmbeddingUrl extends BaseTest {
 			Map<String, Object> target = (Map<String, Object>) emb.get("target");
 			logger.info("embedding check url=" + target.get("url") + " status=" + emb.get("status") + " reason=" + emb.get("reason"));
 			assertEquals("the report probed the stale boot URL, not the one setup stored", ENTERED_URL, target.get("url"));
+			assertTrue("embedding is on, so the check must have probed (not be disabled): " + emb,
+				!SystemCheckUtil.STATUS_DISABLED.equals(emb.get("status")));
 			/// voice.stt is no longer a deployment check (STT is the browser's Web Speech API).
 			assertTrue("voice.stt is still checked: " + checks, checks.stream().noneMatch(c -> "voice.stt".equals(c.get("name"))));
 			assertTrue("voice.tts check missing", checks.stream().anyMatch(c -> "voice.tts".equals(c.get("name"))));
 		}
 		finally {
 			ioContext.setVectorUtil(priorVu);
+			ServerConfigUtil.setEnabled(sysAdmin, ServerConfigUtil.SERVER_EMBEDDING, Boolean.TRUE.equals(switches.get(ServerConfigUtil.SERVER_EMBEDDING)));
 			if(priorUrl != null) {
 				ServerConfigUtil.putConnection(sysAdmin, ServerConfigUtil.SERVER_EMBEDDING, priorUrl, null);
 			}
 			else {
+				BaseRecord created = findRecord(sysAdmin, sys.getOrganizationId());
+				if(created != null) {
+					ioContext.getRecordUtil().deleteRecord(created);
+				}
+			}
+			ServerConfigUtil.invalidate(null);
+			SystemCheckUtil.invalidate();
+		}
+	}
+
+	/// New default (service switches, 2026-12-24): with embedding OFF the post-setup report shows the
+	/// embedding check as `disabled` with zero latency, and no probe is made.
+	@Test
+	public void TestPostSetupCheckReportsEmbeddingDisabledWhenOff() {
+		OrganizationContext sys = ioContext.getOrganizationContext(OrganizationContext.SYSTEM_ORGANIZATION, OrganizationEnumType.SYSTEM);
+		assertTrue(sys.isInitialized());
+		BaseRecord sysAdmin = sys.getAdminUser();
+		assertNotNull(sysAdmin);
+		Map<String, Boolean> switches = ServerConfigUtil.listServiceSwitches();
+		boolean hadRecord = (findRecord(sysAdmin, sys.getOrganizationId()) != null);
+		try {
+			assertTrue("could not switch embedding off", ServerConfigUtil.setEnabled(sysAdmin, ServerConfigUtil.SERVER_EMBEDDING, false));
+			assertTrue(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING));
+			Map<String, Object> rep = SetupUtil.postSetupSystemCheck(null, Arrays.asList(OrganizationContext.PUBLIC_ORGANIZATION));
+			assertNotNull("post-setup check returned null - see the log", rep);
+			@SuppressWarnings("unchecked")
+			List<Map<String, Object>> checks = (List<Map<String, Object>>) rep.get("checks");
+			Map<String, Object> emb = checks.stream().filter(c -> "embedding".equals(c.get("name"))).findFirst().orElse(null);
+			assertNotNull("no embedding check in " + checks, emb);
+			logger.info("embedding check (off) status=" + emb.get("status") + " reason=" + emb.get("reason"));
+			assertEquals(SystemCheckUtil.STATUS_DISABLED, emb.get("status"));
+			assertEquals(SystemCheckUtil.REASON_DISABLED, emb.get("reason"));
+		}
+		finally {
+			if(hadRecord) {
+				ServerConfigUtil.setEnabled(sysAdmin, ServerConfigUtil.SERVER_EMBEDDING, Boolean.TRUE.equals(switches.get(ServerConfigUtil.SERVER_EMBEDDING)));
+			}
+			else {
+				/// setEnabled created a URL-less record; remove it so the fixture is left as found.
 				BaseRecord created = findRecord(sysAdmin, sys.getOrganizationId());
 				if(created != null) {
 					ioContext.getRecordUtil().deleteRecord(created);

@@ -17,7 +17,7 @@
 import { test, expect } from '@playwright/test';
 import { login, screenshot } from './helpers/auth.js';
 import { completeWizardStyleStep } from './helpers/pbReader.js';
-import { setupWorkflowTestData, cleanupTestUser, apiLogin, apiLogout, ensurePath, createNote, resolveChatRoute } from './helpers/api.js';
+import { setupWorkflowTestData, cleanupTestUser, apiLogin, apiLogout, ensurePath, createNote, resolveChatRoute, requireServices } from './helpers/api.js';
 
 const REST = '/AccountManagerService7/rest';
 const LLM_ENABLED = process.env.PB_ASYNC_TESTS === '1';
@@ -84,6 +84,7 @@ test.describe('Picture Book Wizard — real UX flow', () => {
         // This used to hardcode .42 + qwen3-vl:8b-instruct + requestTimeout 120: the identical
         // request measured 81s against an idle .42 (1793 tokens at ~24 tok/s), so with .42 shared
         // across concurrent test lanes the 120s deadline fired the same way.
+        await requireServices(test, ['llm']);
         const route = await resolveChatRoute();
         let chatDir = await ensurePath(request, 'auth.group', 'data', '~/Chat');
         if (!chatDir || !chatDir.id) {

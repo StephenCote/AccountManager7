@@ -7,7 +7,7 @@ import { test as base, expect } from '@playwright/test';
 import { openChat } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 
 const test = base;
 
@@ -19,6 +19,7 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
     });
 
     test('audio: /rest/voice/{name} synthesizes and returns audio data', async ({ page }) => {
+        await requireServices(test, ['voice.tts']);
         test.setTimeout(60000);
         await login(page, { user: testInfo.testUserName, password: testInfo.testPassword });
 
@@ -59,6 +60,7 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
     });
 
     test('audio: clicking ${audio} button in DOM calls /rest/voice/', async ({ page }) => {
+        await requireServices(test, ['voice.tts']);
         test.setTimeout(60000);
         await login(page, { user: testInfo.testUserName, password: testInfo.testPassword });
 

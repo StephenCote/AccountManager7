@@ -30,6 +30,7 @@ import org.cote.accountmanager.schema.type.PbNodeStatusEnumType;
 import org.cote.accountmanager.schema.type.PbNodeTypeEnumType;
 import org.cote.accountmanager.thread.AsyncJob;
 import org.cote.accountmanager.util.ByteModelUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.DocumentUtil;
 import org.cote.accountmanager.util.JSONUtil;
 
@@ -456,6 +457,8 @@ public class ChapBookUtil {
 			logger.warn("analyzePoemTheme: poem has no text content — skipping");
 			return;
 		}
+		/// The caller resolved the poem as the user; the llm switch is checked before the LLM call.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
 		try {
 			Map<String, String> analysis = analyzeThemeMoodKeywords(user, chatConfig, poemText);
 			if (analysis == null) {
@@ -582,6 +585,7 @@ public class ChapBookUtil {
 		if (stanza == null || stanza.isBlank()) {
 			throw new PictureBookException(400, "Scene has no poemStanza to analyze: " + sceneObjectId);
 		}
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
 		Map<String, String> analysis = analyzeThemeMoodKeywords(user, chatConfig, stanza);
 		String mood = (analysis != null) ? analysis.get("mood") : null;
 		if (mood == null || mood.isBlank()) {
@@ -719,6 +723,27 @@ public class ChapBookUtil {
 	 * as it is created, so stopping early leaves a real book with fewer scenes rather than losing
 	 * the work. The book record is returned either way.
 	 */
+	/**
+	 * Admission for ChapBook creation (sync and async): every requested poem is read AS THE CALLER and at
+	 * least one must be readable (404 otherwise - a stranger's poem ids never yield a 503), then the {@code llm}
+	 * switch is required (503). Read-only. The transport calls it after chatConfig resolution and before
+	 * {@code AsyncJobRegistry.submit} and before the synchronous call; nothing is gated in the job body.
+	 */
+	public static void checkCreateAdmission(BaseRecord user, List<String> poemObjectIds) {
+		if (user == null) throw new PictureBookException(401, "Unauthorized");
+		if (poemObjectIds == null || poemObjectIds.isEmpty()) throw new PictureBookException(400, "at least one poem is required");
+		long orgId = ((Number) user.get(FieldNames.FIELD_ORGANIZATION_ID)).longValue();
+		boolean anyReadable = false;
+		for (String poemObjectId : poemObjectIds) {
+			if (poemObjectId != null && loadPoem(user, poemObjectId, orgId) != null) {
+				anyReadable = true;
+				break;
+			}
+		}
+		if (!anyReadable) throw new PictureBookException(404, "No requested poem was found");
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+	}
+
 	public static BaseRecord createChapBook(BaseRecord user, String dataPath, String slug, String title,
 			List<String> poemObjectIds, int maxLinesPerPage, BaseRecord chatConfig,
 			SummarizeProgress cancelToken) {
@@ -1719,6 +1744,9 @@ public class ChapBookUtil {
 		if (bookType == null || !"CHAPBOOK".equalsIgnoreCase(bookType)) {
 			throw new PictureBookException(400, "Book " + bookObjectId + " is not a CHAPBOOK");
 		}
+		/// Service gate after the book is resolved as the caller, before anything is submitted (both the
+		/// sync path and submitChapBookRender pass here before their own submit; never inside the job body).
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 
 		List<BaseRecord> scenes = PbBookUtil.listScenes(user, book);
 		if (scenes.isEmpty()) {
@@ -1855,6 +1883,8 @@ public class ChapBookUtil {
 		// of the book on each per-scene call). The continuity context is derived from THIS scene's mood.
 		// DESIGN FORK: cross-scene continuity for the per-scene path would need an ordered scene load;
 		// left minimal by design — the bulk renderChapBook path carries the full running thread.
+		/// Service gate after the scene and its book are resolved as the caller, before the override write and submit.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		String sceneMood = scene.get(OlioFieldNames.FIELD_PB_MOOD);
 		String priorContext = assemblePriorContext(null, null, sceneMood, null);
 
@@ -2848,6 +2878,7 @@ public class ChapBookUtil {
 		if (stanza == null || stanza.isBlank()) {
 			throw new PictureBookException(400, "Scene has no poemStanza to regenerate a prompt from: " + sceneObjectId);
 		}
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
 		String mood = scene.get(OlioFieldNames.FIELD_PB_MOOD);
 		String title = scene.get(OlioFieldNames.FIELD_PB_TITLE);
 		// priorContext is not threaded on an explicit single-scene regenerate — the "none" sentinel keeps

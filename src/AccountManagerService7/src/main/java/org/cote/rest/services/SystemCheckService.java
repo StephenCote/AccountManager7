@@ -22,6 +22,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -167,5 +169,41 @@ public class SystemCheckService {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response testPageIndex(@Context HttpServletRequest request) {
 		return run(request, user -> SystemCheckUtil.testPageIndex(user));
+	}
+
+	/// Deployment-level service switches (llm, sd, face, tag, voice.tts, voice.stt, embedding).
+	/// Readable by any administrator; `canEdit` is true only for a /System organization administrator.
+	@RolesAllowed({"admin"})
+	@GET
+	@Path("/services")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response services(@Context HttpServletRequest request) {
+		return run(request, user -> SystemCheckUtil.serviceSwitches(user));
+	}
+
+	/// Body: `{"enabled": true|false}`. Only a /System organization administrator may change a switch (403 otherwise).
+	@RolesAllowed({"admin"})
+	@PUT
+	@Path("/service/{name:[a-z\\.]+}")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response setService(@PathParam("name") String name, String json, @Context HttpServletRequest request) {
+		Boolean enabled = null;
+		try {
+			if(json != null && !json.isBlank()) {
+				com.fasterxml.jackson.databind.JsonNode node = MAPPER.readTree(json);
+				if(node != null && node.has("enabled") && node.get("enabled").isBoolean()) {
+					enabled = node.get("enabled").asBoolean();
+				}
+			}
+		}
+		catch(JsonProcessingException e) {
+			enabled = null;
+		}
+		if(enabled == null) {
+			return errorResponse(400, "Body must be {\"enabled\": true|false}");
+		}
+		final boolean en = enabled;
+		return run(request, user -> SystemCheckUtil.setServiceEnabled(user, name, en));
 	}
 }

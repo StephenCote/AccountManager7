@@ -289,7 +289,11 @@ public class PageIndexUtil {
 	 * Structural split strategy. Chooses, in order:
 	 * <ol>
 	 *   <li><b>Markdown headers present</b> — the deterministic, free/fast ATX-header split (unchanged).</li>
-	 *   <li><b>No markdown headers (prose)</b> — the LLM-TOC builder ({@link #buildLlmTocTree}) drives the
+	 *   <li><b>No markdown headers, but standalone plain-text heading lines</b> ({@link #selectPlainHeadings}:
+	 *       "Chapter 3", "PART TWO", "IV", "Epilogue", at least three, spread across the document) — the
+	 *       document's own headings become sections ({@link #buildHeadingTree}); the LLM TOC only adds
+	 *       sub-sections inside each heading span.</li>
+	 *   <li><b>No headings of either kind (prose)</b> — the LLM-TOC builder ({@link #buildLlmTocTree}) drives the
 	 *       Chat client to produce a hierarchical table of contents and nests real SECTION nodes.</li>
 	 *   <li><b>LLM-TOC unavailable / fails</b> (no chatConfig, chat error, unparseable output, no locatable
 	 *       markers) — the flat ROOT + sentence-chunked-leaves fallback. A build NEVER hard-fails on LLM issues.</li>
@@ -316,9 +320,19 @@ public class PageIndexUtil {
 		List<String> headerTitles = extractHeaderTitles(content); // parallel titles
 
 		if(headers.isEmpty()) {
-			/// No markdown structure (prose). Strategy 2: try the LLM-TOC builder to synthesize a real
-			/// section hierarchy. Strategy 3: if that is unavailable or fails, degrade to the flat
-			/// ROOT + sentence-chunked leaves. A build must NEVER hard-fail on LLM issues.
+			/// No markdown structure. Strategy 2a: a deterministic plain-text heading pre-pass (docx/pdf
+			/// extraction never yields '#'), which turns the document's OWN standalone heading lines
+			/// ("Chapter 3", "PART TWO", "IV", "Epilogue") into level-1 sections and asks the LLM only for
+			/// sub-sections inside each heading span. Strategy 2b: no usable headings -> the LLM-only TOC.
+			/// Strategy 3: if that is unavailable or fails, degrade to the flat ROOT + sentence-chunked
+			/// leaves. A build must NEVER hard-fail on LLM issues.
+			List<HeadingLine> plain = selectPlainHeadings(content);
+			if(!plain.isEmpty()) {
+				logger.info("Plain-text heading pre-pass found " + plain.size() + " heading(s) for " + model.getSchema()
+					+ "; using them as top-level sections");
+				buildHeadingTree(root, model, orgId, groupId, ownerId, content, plain, user, chatConfig, seq);
+				return root;
+			}
 			if(buildLlmTocTree(root, model, orgId, groupId, ownerId, content, user, chatConfig, seq)) {
 				return root;
 			}
@@ -328,54 +342,80 @@ public class PageIndexUtil {
 			return root;
 		}
 
-		/// Preamble (content before the first header) becomes leaf chunks on the root.
-		int[] ord = new int[] {0};
-		if(headers.get(0)[0] > 0) {
-			String preamble = content.substring(0, headers.get(0)[0]);
+		/// Markdown: each ATX header is a section whose body (after the header line) runs to the next header.
+		List<SectionSpec> specs = new ArrayList<>();
+		for(int i = 0; i < headers.size(); i++) {
+			int start = headers.get(i)[0];
+			int end = (i + 1 < headers.size() ? headers.get(i + 1)[0] : content.length());
+			int nl = content.indexOf('\n', start);
+			int bodyStart = (nl >= 0 && nl < end ? nl + 1 : end);
+			specs.add(new SectionSpec(start, headers.get(i)[1], headerTitles.get(i), bodyStart));
+		}
+		attachSections(root, model, orgId, groupId, ownerId, content, specs, seq);
+		return root;
+	}
+
+	/// One section to attach: where it starts, its nesting level, its title, and where its own body text
+	/// begins (after a heading line, or == start when the section is located by a prose marker).
+	private static final class SectionSpec {
+		private final int start;
+		private final int level;
+		private final String title;
+		private final int bodyStart;
+		private SectionSpec(int start, int level, String title, int bodyStart) {
+			this.start = start;
+			this.level = level;
+			this.title = title;
+			this.bodyStart = bodyStart;
+		}
+	}
+
+	/// The single section-tree builder shared by the markdown, plain-heading and LLM-TOC paths (ports
+	/// build_tree_from_nodes). `specs` must be in ascending start order. Each section ends at the next
+	/// spec's start (flat document order) or end-of-text; content before the first spec becomes leaf chunks
+	/// on the root; sections nest under the nearest preceding section with a shallower level (level stack);
+	/// each section's own body [bodyStart, end) becomes its leaf chunks.
+	private static void attachSections(PINode root, BaseRecord model, long orgId, long groupId, long ownerId, String content, List<SectionSpec> specs, AtomicInteger seq) throws FieldException {
+		if(specs.isEmpty()) {
+			return;
+		}
+		if(specs.get(0).start > 0) {
+			String preamble = content.substring(0, specs.get(0).start);
 			if(preamble.trim().length() > 0) {
+				int[] ord = new int[] {0};
 				addLeafChunks(root, model, orgId, groupId, ownerId, preamble, 0, ord, seq);
 			}
 		}
-
-		/// Build the section tree via a level stack (ports build_tree_from_nodes).
 		List<PINode> stack = new ArrayList<>();
 		stack.add(root);
-		for(int i = 0; i < headers.size(); i++) {
-			int start = headers.get(i)[0];
-			int level = headers.get(i)[1];
-			int end = (i + 1 < headers.size() ? headers.get(i + 1)[0] : content.length());
-			String localText = content.substring(start, end);
-			String title = headerTitles.get(i);
+		for(int i = 0; i < specs.size(); i++) {
+			SectionSpec s = specs.get(i);
+			int start = s.start;
+			int end = (i + 1 < specs.size() ? specs.get(i + 1).start : content.length());
+			int level = Math.max(1, s.level);
+			int bodyStart = Math.max(start, Math.min(s.bodyStart, end));
 
 			PINode section = new PINode();
 			section.nodeType = PageIndexNodeEnumType.SECTION;
 			section.level = level;
-			section.text = localText;
+			section.text = content.substring(start, end);
 
-			/// Pop the stack to the parent whose level is shallower than this header.
+			/// Pop the stack to the parent whose level is shallower than this section.
 			while(stack.size() > 1 && stack.get(stack.size() - 1).level >= level) {
 				stack.remove(stack.size() - 1);
 			}
 			PINode parent = stack.get(stack.size() - 1);
 			int ordinal = parent.children.size();
-			section.record = newNode(model, orgId, groupId, ownerId, PageIndexNodeEnumType.SECTION, title, null, start, end, level, ordinal, seq);
+			section.record = newNode(model, orgId, groupId, ownerId, PageIndexNodeEnumType.SECTION, s.title, null, start, end, level, ordinal, seq);
 			parent.children.add(section);
 			stack.add(section);
 
-			/// The section's own local body (header line + text up to the next header) becomes leaf chunks.
-			int bodyStart = start;
-			int nl = localText.indexOf('\n');
-			String body = (nl >= 0 ? localText.substring(nl + 1) : "");
-			if(nl >= 0) {
-				bodyStart = start + nl + 1;
-			}
+			String body = content.substring(bodyStart, end);
 			if(body.trim().length() > 0) {
 				int[] leafOrd = new int[] {0};
 				addLeafChunks(section, model, orgId, groupId, ownerId, body, bodyStart, leafOrd, seq);
 			}
 		}
-
-		return root;
 	}
 
 	/// Split a block of text into leaf CHUNK nodes (sentence grouping; blank-line paragraph pre-split for
@@ -474,131 +514,184 @@ public class PageIndexUtil {
 	/* --------------------------------------------------------------- LLM table-of-contents (prose split) --------------------------------------------------------------- */
 
 	/// A parsed LLM-TOC entry: an invented section title, a nesting level (1 = top), and a VERBATIM
-	/// startMarker copied from the source text used to locate the section's char offset.
-	private static final class TocEntry {
+	/// startMarker copied from the source text used to locate the section's char offset. Public (read-only
+	/// accessors) only so TestPageIndexStructure can assert on {@link #parseTocEntries(String)}; the mutable
+	/// location state stays private to this class.
+	public static final class TocEntry {
 		private final String title;
 		private final int level;
 		private final String startMarker;
 		private int startOffset = -1;
-		private int endOffset = -1;
+		/// The TOC window (char span of the source) this entry was produced from. The marker search for the
+		/// entry is confined to [windowStart, windowEnd) so one false far-ahead match cannot strand every
+		/// later entry behind a runaway forward cursor.
+		private int windowStart = 0;
+		private int windowEnd = Integer.MAX_VALUE;
+		/// Level offset added to the LLM's level: 0 on the LLM-only path, the enclosing heading's level when
+		/// the TOC was produced for one plain-text heading span (so LLM level 1 nests under the heading).
+		private int levelBase = 0;
 		private TocEntry(String title, int level, String startMarker) {
 			this.title = title;
 			this.level = level;
 			this.startMarker = startMarker;
 		}
+		public String getTitle() {
+			return title;
+		}
+		public int getLevel() {
+			return level;
+		}
+		public String getStartMarker() {
+			return startMarker;
+		}
 	}
 
+	/// Minimum heading-span body length (chars) worth an LLM sub-section TOC call; shorter spans are simply
+	/// chunked under their heading.
+	public static final int PAGEINDEX_SUBTOC_MIN_CHARS = 2000;
+	/// How far back from a target window boundary to look for a paragraph / sentence / word break.
+	public static final int PAGEINDEX_TOC_ALIGN_LOOKBACK = 1500;
+
 	/**
-	 * Prose split strategy: ask the Chat client for a hierarchical table of contents, map each entry to a
-	 * char span via its verbatim startMarker, and nest SECTION nodes by level (mirroring the markdown stack
-	 * builder). Returns true on success (real hierarchy attached to root); false when the LLM path is
-	 * unavailable or unusable so the caller degrades to the flat fallback. Never throws on LLM issues.
+	 * Prose split strategy (no markdown headers and no usable plain-text headings): ask the Chat client for a
+	 * hierarchical table of contents, map each entry to a char span via its verbatim startMarker, and nest
+	 * SECTION nodes by level via {@link #attachSections}. Returns true on success (real hierarchy attached to
+	 * root); false when the LLM path is unavailable or unusable so the caller degrades to the flat fallback.
+	 * Never throws on LLM issues.
 	 *
-	 * <p><b>Offset mapping:</b> section titles are LLM-invented and do not appear verbatim, so each section
-	 * is located by its startMarker via {@link String#indexOf(String,int)} searching forward from the
-	 * previous section's start. Markers that cannot be located are dropped (never fabricated). endOffset is
-	 * the next located section's start (flat order), or end-of-text for the last.
+	 * <p><b>Offset mapping:</b> each section is located by its startMarker ({@link #locateMarker}), searching
+	 * forward from the previous located start but never outside the TOC window the entry came from. Markers
+	 * that cannot be located are dropped (never fabricated). endOffset is the next located section's start
+	 * (flat order), or end-of-text for the last.
 	 *
-	 * <p><b>Multi-group:</b> option (a) — groups are processed independently and their entries appended in
-	 * document order under ROOT. The forward-only marker search naturally de-duplicates the overlap region
-	 * and preserves order. Levels are per-group (a later group's level-1 becomes a new top-level section);
-	 * true cross-group outline continuation (reference generate_toc_continue, option (b)) is deferred.
+	 * <p><b>Multi-group:</b> option (a) — windows ({@link #computeTocWindows}) are processed independently and
+	 * their entries appended in document order. Windows are aligned to paragraph/sentence breaks, and an entry
+	 * located exactly at a (non-first) window's first character is dropped unless that line is a real heading:
+	 * it is the LLM labelling the window's opening fragment, not a section start.
 	 */
 	private static boolean buildLlmTocTree(PINode root, BaseRecord model, long orgId, long groupId, long ownerId, String content, BaseRecord user, BaseRecord chatConfig, AtomicInteger seq) throws FieldException {
 		if(user == null || chatConfig == null) {
 			return false;
 		}
-		List<TocEntry> entries = generateToc(content, user, chatConfig);
+		List<int[]> windows = new ArrayList<>();
+		for(int[] w : computeTocWindows(content, 0, content.length())) {
+			windows.add(new int[] {w[0], w[1], 0});
+		}
+		List<TocEntry> entries = generateToc(content, windows, user, chatConfig);
 		if(entries == null || entries.isEmpty()) {
 			return false;
 		}
+		List<TocEntry> located = locateEntries(content, entries);
+		if(located.isEmpty()) {
+			return false;
+		}
+		List<SectionSpec> specs = new ArrayList<>();
+		for(TocEntry e : located) {
+			/// No heading line to skip: the marker is prose, so the body starts at the located start.
+			specs.add(new SectionSpec(e.startOffset, e.levelBase + Math.max(1, e.level), e.title, e.startOffset));
+		}
+		attachSections(root, model, orgId, groupId, ownerId, content, specs, seq);
+		return true;
+	}
 
-		/// Locate each entry's verbatim startMarker, searching forward from the previous located start.
-		/// locateMarker() tries an exact match first, then a tolerant fallback (see its javadoc) before
-		/// giving up - so a marker is only dropped when it genuinely cannot be found even loosely, not
-		/// merely because the LLM's "verbatim" echo normalized a curly quote/dash or a whitespace run.
-		int searchFrom = 0;
+	/**
+	 * Plain-text heading split: the detected heading lines become sections at their own levels (body after
+	 * the heading line), and each heading span long enough to be worth it is sent through the LLM TOC to add
+	 * sub-sections, with every marker search confined to that span's windows. LLM failure only means fewer
+	 * sub-sections: the heading structure is deterministic and always attached.
+	 */
+	private static void buildHeadingTree(PINode root, BaseRecord model, long orgId, long groupId, long ownerId, String content, List<HeadingLine> headings, BaseRecord user, BaseRecord chatConfig, AtomicInteger seq) throws FieldException {
+		List<SectionSpec> specs = new ArrayList<>();
+		List<int[]> windows = new ArrayList<>();
+		for(int i = 0; i < headings.size(); i++) {
+			HeadingLine h = headings.get(i);
+			int spanEnd = (i + 1 < headings.size() ? headings.get(i + 1).start : content.length());
+			int bodyStart = Math.min(h.lineEnd, spanEnd);
+			specs.add(new SectionSpec(h.start, h.level, h.title, bodyStart));
+			if(user != null && chatConfig != null && spanEnd - bodyStart >= PAGEINDEX_SUBTOC_MIN_CHARS) {
+				for(int[] w : computeTocWindows(content, bodyStart, spanEnd)) {
+					windows.add(new int[] {w[0], w[1], h.level});
+				}
+			}
+		}
+		if(!windows.isEmpty()) {
+			List<TocEntry> entries = generateToc(content, windows, user, chatConfig);
+			List<TocEntry> located = locateEntries(content, entries);
+			for(TocEntry e : located) {
+				specs.add(new SectionSpec(e.startOffset, e.levelBase + Math.max(1, e.level), e.title, e.startOffset));
+			}
+			logger.info("Plain-text heading path: " + headings.size() + " heading section(s), " + located.size()
+				+ " LLM sub-section(s) located from " + windows.size() + " TOC window(s)");
+		}
+		/// Stable sort: a sub-entry is always strictly inside its heading's body, so starts never tie with a heading.
+		specs.sort(java.util.Comparator.comparingInt(s -> s.start));
+		attachSections(root, model, orgId, groupId, ownerId, content, specs, seq);
+	}
+
+	/// Locate each entry's startMarker in document order. The forward cursor only moves past accepted
+	/// entries, and each search is bounded by the entry's own window so a false far-ahead match is rejected
+	/// instead of stranding every later entry. An entry located exactly at the first non-blank character of
+	/// a window that does not start the document is the LLM labelling the window's opening fragment; it is
+	/// dropped unless the line there is a real heading.
+	private static List<TocEntry> locateEntries(String content, List<TocEntry> entries) {
 		List<TocEntry> located = new ArrayList<>();
+		if(entries == null) {
+			return located;
+		}
+		int searchFrom = 0;
+		int dropped = 0;
+		int windowStartDrops = 0;
 		for(TocEntry e : entries) {
-			int[] hit = locateMarker(content, e.startMarker, searchFrom);
+			int from = Math.max(searchFrom, e.windowStart);
+			int[] hit = locateMarker(content, e.startMarker, from, e.windowEnd);
 			if(hit == null) {
-				logger.warn("Dropping TOC entry; startMarker not located: \"" + snippet(e.startMarker) + "\"");
+				dropped++;
+				logger.warn("Dropping TOC entry; startMarker not located in window [" + e.windowStart + "," + Math.min(e.windowEnd, content.length())
+					+ ") from " + from + ": \"" + snippet(e.startMarker) + "\"");
+				continue;
+			}
+			if(content.substring(0, Math.min(e.windowStart, content.length())).trim().length() > 0 && content.substring(e.windowStart, hit[0]).trim().length() == 0 && !isHeadingLineAt(content, hit[0])) {
+				windowStartDrops++;
+				logger.info("Dropping TOC entry \"" + snippet(e.title) + "\" located at its window's first character (" + hit[0]
+					+ "); not a heading, so it labels the window's opening fragment rather than a section start");
 				continue;
 			}
 			e.startOffset = hit[0];
 			searchFrom = hit[0] + hit[1];
 			located.add(e);
 		}
-		if(located.isEmpty()) {
-			return false;
-		}
-
-		/// endOffset = next located entry's start (flat document order), or end-of-text for the last.
-		for(int i = 0; i < located.size(); i++) {
-			located.get(i).endOffset = (i + 1 < located.size() ? located.get(i + 1).startOffset : content.length());
-		}
-
-		/// Preamble before the first section becomes leaf chunks on the root (parallels the markdown builder).
-		if(located.get(0).startOffset > 0) {
-			String preamble = content.substring(0, located.get(0).startOffset);
-			if(preamble.trim().length() > 0) {
-				int[] ord = new int[] {0};
-				addLeafChunks(root, model, orgId, groupId, ownerId, preamble, 0, ord, seq);
-			}
-		}
-
-		/// Nest SECTION nodes by level using the same stack algorithm as the markdown builder.
-		List<PINode> stack = new ArrayList<>();
-		stack.add(root);
-		for(TocEntry e : located) {
-			int level = Math.max(1, e.level);
-			String body = content.substring(e.startOffset, e.endOffset);
-
-			PINode section = new PINode();
-			section.nodeType = PageIndexNodeEnumType.SECTION;
-			section.level = level;
-			section.text = body;
-
-			while(stack.size() > 1 && stack.get(stack.size() - 1).level >= level) {
-				stack.remove(stack.size() - 1);
-			}
-			PINode parent = stack.get(stack.size() - 1);
-			int ordinal = parent.children.size();
-			section.record = newNode(model, orgId, groupId, ownerId, PageIndexNodeEnumType.SECTION, e.title, null, e.startOffset, e.endOffset, level, ordinal, seq);
-			parent.children.add(section);
-			stack.add(section);
-
-			/// The section's own local body (its span up to the next flat entry) becomes leaf chunks. Unlike
-			/// markdown there is no header line to skip — the marker is prose, so the body starts at startOffset.
-			if(body.trim().length() > 0) {
-				int[] leafOrd = new int[] {0};
-				addLeafChunks(section, model, orgId, groupId, ownerId, body, e.startOffset, leafOrd, seq);
-			}
-		}
-		return true;
+		logger.info("LLM-TOC marker location: entries=" + entries.size() + " located=" + located.size()
+			+ " notLocated=" + dropped + " windowStartFragments=" + windowStartDrops);
+		return located;
 	}
 
-	/// Locate `marker` in `content` starting at `searchFrom`. Tries an exact substring match first (the
-	/// fast path that handles the overwhelming majority of cases); if that fails, falls back to a
-	/// tolerant regex match that treats common typographic variants (apostrophe/quote style, dash style)
-	/// as equivalent and collapses whitespace runs to a single boundary, so a marker that differs from
-	/// the source only in "cosmetic" punctuation/whitespace is still located rather than dropped. This
-	/// matters because docx/PDF extraction and LLM "verbatim" echoing don't reliably agree on curly vs.
-	/// straight quotes, en/em dash vs. hyphen, or double-vs-single internal spacing, even though
-	/// DocumentUtil.replaceSmartQuotes now normalizes the most common of these at extraction time (see
-	/// its javadoc) - this is defense in depth for whatever it doesn't cover (e.g. an LLM that emits an
-	/// en dash where the source has a plain hyphen, the reverse direction). Never fabricates a location:
-	/// if no tolerant match exists either, returns null - callers still drop the entry, they just drop
-	/// fewer of them. Returns {startOffset, matchedLength}; callers must advance their forward search
-	/// cursor by matchedLength (not marker.length()), since the tolerant path's actual match span can
-	/// differ in length from the marker (e.g. a collapsed double-space in the source vs. a single space
-	/// in the marker).
+	/// Unbounded overload kept for TestPageIndexMarkerLocation (invoked reflectively).
 	private static int[] locateMarker(String content, String marker, int searchFrom) {
+		return locateMarker(content, marker, searchFrom, Integer.MAX_VALUE);
+	}
+
+	/**
+	 * Locate {@code marker} in {@code content} within [searchFrom, searchLimit). Tries an exact substring match
+	 * first, then a tolerant regex match ({@link #buildTolerantMarkerPattern}) that treats every quote style as
+	 * one class, makes quote characters wrapping the marker optional, treats the dash family as one class and
+	 * collapses whitespace runs. docx/PDF extraction and LLM "verbatim" echoing don't reliably agree on any of
+	 * these (measured: source <code>"Aye," Ivor said</code>, marker <code>'Aye,' Ivor said</code>; source
+	 * <code>She whispered an enticement. "</code>, marker <code>'She whispered an enticement.'</code>). Never
+	 * fabricates a location: a paraphrased marker has no tolerant match either and returns null. A match that
+	 * would extend past {@code searchLimit} is rejected. Returns {startOffset, matchedLength}; callers advance
+	 * their cursor by matchedLength (the tolerant span can differ in length from the marker).
+	 */
+	public static int[] locateMarker(String content, String marker, int searchFrom, int searchLimit) {
 		if(marker == null || marker.length() == 0 || content == null) {
 			return null;
 		}
-		int idx = content.indexOf(marker, searchFrom);
-		if(idx >= 0) {
+		int limit = Math.min(searchLimit, content.length());
+		int from = Math.max(0, searchFrom);
+		if(from >= limit) {
+			return null;
+		}
+		int idx = content.indexOf(marker, from);
+		if(idx >= 0 && idx + marker.length() <= limit) {
 			return new int[] {idx, marker.length()};
 		}
 		Pattern tolerant = buildTolerantMarkerPattern(marker);
@@ -607,7 +700,8 @@ public class PageIndexUtil {
 		}
 		try {
 			Matcher m = tolerant.matcher(content);
-			if(m.find(searchFrom)) {
+			m.region(from, limit);
+			if(m.find()) {
 				return new int[] {m.start(), m.end() - m.start()};
 			}
 		}
@@ -617,16 +711,36 @@ public class PageIndexUtil {
 		return null;
 	}
 
-	/// Builds a regex that matches `marker` literally except: any run of whitespace becomes `\s+`
-	/// (tolerates single-vs-double space, straight vs. wrapped lines), and apostrophe/quote/dash
-	/// characters are widened to a character class covering their common Unicode look-alikes. Every
-	/// other character is matched literally via Pattern.quote. Returns null if the marker fails to
-	/// compile as a pattern for any reason (defensive - this must never throw into the caller).
+	/// Every quote-like character, single and double alike: an LLM routinely swaps ' for " (and drops or
+	/// adds curly forms), so quote style must never decide whether a marker is found.
+	private static final String QUOTE_CHARS = "'\"‘’“”`´«»‹›";
+	private static final String QUOTE_CLASS = "['\"‘’“”`´«»‹›]";
+
+	private static boolean isQuoteChar(char c) {
+		return QUOTE_CHARS.indexOf(c) >= 0;
+	}
+
+	/// Builds a regex that matches `marker` literally except: whitespace runs become `\s+`; every quote
+	/// character becomes one unified quote class; quote characters at either end of the marker (after trimming)
+	/// become optional, so a marker the LLM wrapped in quotes the source lacks, or stripped quotes the source
+	/// has, still matches; the dash family is one class; "…" matches "...". Every other character is literal.
+	/// Returns null if nothing literal is left or the pattern fails to compile (never throws into the caller).
 	private static Pattern buildTolerantMarkerPattern(String marker) {
+		String core = marker.trim();
+		while(core.length() > 0 && (isQuoteChar(core.charAt(0)) || Character.isWhitespace(core.charAt(0)))) {
+			core = core.substring(1);
+		}
+		while(core.length() > 0 && (isQuoteChar(core.charAt(core.length() - 1)) || Character.isWhitespace(core.charAt(core.length() - 1)))) {
+			core = core.substring(0, core.length() - 1);
+		}
+		if(core.length() == 0) {
+			return null;
+		}
 		StringBuilder re = new StringBuilder();
+		re.append("(?:").append(QUOTE_CLASS).append(")?");
 		boolean lastWasSpace = false;
-		for(int i = 0; i < marker.length(); i++) {
-			char c = marker.charAt(i);
+		for(int i = 0; i < core.length(); i++) {
+			char c = core.charAt(i);
 			if(Character.isWhitespace(c)) {
 				if(!lastWasSpace) {
 					re.append("\\s+");
@@ -635,19 +749,25 @@ public class PageIndexUtil {
 				continue;
 			}
 			lastWasSpace = false;
-			if(c == '\'' || c == '‘' || c == '’' || c == '`' || c == '´') {
-				re.append("['‘’`´]");
+			if(isQuoteChar(c)) {
+				re.append(QUOTE_CLASS);
 			}
-			else if(c == '"' || c == '“' || c == '”') {
-				re.append("[\"“”]");
+			else if(c == '-' || c == '‐' || c == '‑' || c == '‒' || c == '–' || c == '—' || c == '―' || c == '−') {
+				re.append("[-‐‑‒–—―−]");
 			}
-			else if(c == '-' || c == '‐' || c == '‑' || c == '‒' || c == '–' || c == '—') {
-				re.append("[-‐‑‒–—]");
+			else if(c == '…') {
+				re.append("(?:…|\\.\\.\\.)");
+			}
+			else if(c == '\uFFFD') {
+				/// U+FFFD is an encoding loss in the LLM's echo (measured: "Duña" came back as "Du\uFFFDa"); it
+				/// stands for exactly one source character (two for a decomposed accent), never for a word.
+				re.append("\\S{1,2}?");
 			}
 			else {
 				re.append(Pattern.quote(String.valueOf(c)));
 			}
 		}
+		re.append("(?:").append(QUOTE_CLASS).append(")?");
 		try {
 			return Pattern.compile(re.toString());
 		}
@@ -657,109 +777,702 @@ public class PageIndexUtil {
 		}
 	}
 
-	/// Split prose into ordered char-length groups (with overlap) and call the Chat client per group for a
-	/// TOC. Entries are concatenated in document order (multi-group option (a)). Returns null/empty if no
-	/// group produced usable structure so the caller falls back.
-	private static List<TocEntry> generateToc(String content, BaseRecord user, BaseRecord chatConfig) throws PageIndexCancelledException {
-		List<String> groups = splitIntoGroups(content);
+	/// Call the Chat client once per TOC window ({start, end, levelBase}) and concatenate the entries in
+	/// document order, tagging each with its window so location stays inside it. A window whose output cannot
+	/// be used even after salvage ({@link #parseTocEntries}) is retried once; if the retry is unusable too, the
+	/// window contributes nothing (logged). A window whose chat call returned no text at all is not retried
+	/// (dead connection / timeout; retrying only doubles the wait).
+	private static List<TocEntry> generateToc(String content, List<int[]> windows, BaseRecord user, BaseRecord chatConfig) throws PageIndexCancelledException {
 		List<TocEntry> all = new ArrayList<>();
-		setPhase("toc", 0, groups.size());
-		for(String group : groups) {
+		setPhase("toc", 0, windows.size());
+		int wi = 0;
+		for(int[] w : windows) {
+			wi++;
 			checkCancelled("table of contents");
 			advance();
-			String raw = callChat(user, chatConfig, TOC_SYSTEM_PROMPT, TOC_USER_PROMPT + group + TOC_USER_SUFFIX);
+			String text = content.substring(w[0], w[1]);
+			String prompt = TOC_USER_PROMPT + text + TOC_USER_SUFFIX;
+			String raw = callChat(user, chatConfig, TOC_SYSTEM_PROMPT, prompt);
 			if(raw == null || raw.trim().length() == 0) {
-				logger.warn("LLM-TOC: chat returned no text for a group; skipping it");
+				logger.warn("LLM-TOC: chat returned no text for window " + wi + "/" + windows.size() + " [" + w[0] + "," + w[1] + "); skipping it");
 				continue;
 			}
-			List<TocEntry> entries = parseToc(raw);
-			if(entries != null) {
-				all.addAll(entries);
+			List<TocEntry> entries = parseTocEntries(raw);
+			if(entries == null) {
+				checkCancelled("table of contents");
+				logger.warn("LLM-TOC: window " + wi + "/" + windows.size() + " [" + w[0] + "," + w[1] + ") output unusable; retrying the chat call once");
+				String retry = callChat(user, chatConfig, TOC_SYSTEM_PROMPT, prompt);
+				entries = (retry != null && retry.trim().length() > 0 ? parseTocEntries(retry) : null);
+				if(entries == null) {
+					logger.warn("LLM-TOC: window " + wi + "/" + windows.size() + " [" + w[0] + "," + w[1] + ") still unusable after retry; "
+						+ "it contributes no sections (its text stays in the enclosing section)");
+					continue;
+				}
+				logger.info("LLM-TOC: window " + wi + "/" + windows.size() + " retry produced " + entries.size() + " entries");
 			}
+			for(TocEntry e : entries) {
+				e.windowStart = w[0];
+				e.windowEnd = w[1];
+				e.levelBase = (w.length > 2 ? w[2] : 0);
+			}
+			all.addAll(entries);
 		}
 		return all;
 	}
 
-	/// Char-based grouping analogue of the reference page_list_to_group_text: single group if it fits,
-	/// otherwise fixed-size windows with PAGEINDEX_TOC_GROUP_OVERLAP carried into the next window.
-	private static List<String> splitIntoGroups(String content) {
-		List<String> groups = new ArrayList<>();
-		if(content.length() <= PAGEINDEX_TOC_GROUP_CHARS) {
-			groups.add(content);
-			return groups;
+	/**
+	 * Char windows over [spanStart, spanEnd) for LLM-TOC calls: one window when the span fits
+	 * {@link #PAGEINDEX_TOC_GROUP_CHARS}, otherwise windows of about that size whose ends are aligned back to a
+	 * paragraph break (else sentence end, else word break) within {@link #PAGEINDEX_TOC_ALIGN_LOOKBACK}, and
+	 * whose successors start about {@link #PAGEINDEX_TOC_GROUP_OVERLAP} chars before the previous end, also
+	 * aligned to a paragraph/sentence/word start, so no window opens mid-word or (normally) mid-sentence.
+	 * Every window starts on a non-whitespace character; consecutive windows overlap and strictly advance;
+	 * the union covers the span. A remainder shorter than the overlap is folded into the last window.
+	 * Returns {start, end} pairs.
+	 */
+	public static List<int[]> computeTocWindows(String content, int spanStart, int spanEnd) {
+		List<int[]> out = new ArrayList<>();
+		int s0 = Math.max(0, spanStart);
+		int e0 = Math.min(content.length(), spanEnd);
+		if(e0 <= s0) {
+			return out;
 		}
-		int pos = 0;
-		while(pos < content.length()) {
-			int end = Math.min(pos + PAGEINDEX_TOC_GROUP_CHARS, content.length());
-			groups.add(content.substring(pos, end));
-			if(end >= content.length()) {
+		s0 = skipWhitespace(content, s0, e0);
+		if(e0 - s0 <= PAGEINDEX_TOC_GROUP_CHARS) {
+			out.add(new int[] {s0, e0});
+			return out;
+		}
+		int pos = s0;
+		while(pos < e0) {
+			int target = pos + PAGEINDEX_TOC_GROUP_CHARS;
+			if(target >= e0) {
+				out.add(new int[] {pos, e0});
 				break;
 			}
-			int nextPos = end - PAGEINDEX_TOC_GROUP_OVERLAP;
-			pos = (nextPos > pos ? nextPos : end);
+			int end = alignBoundary(content, target, pos + PAGEINDEX_TOC_GROUP_CHARS / 2);
+			if(e0 - end < PAGEINDEX_TOC_GROUP_OVERLAP) {
+				out.add(new int[] {pos, e0});
+				break;
+			}
+			out.add(new int[] {pos, end});
+			int next = alignBoundary(content, end - PAGEINDEX_TOC_GROUP_OVERLAP, pos + 1);
+			next = skipWhitespace(content, next, end);
+			if(next <= pos || next >= end) {
+				next = skipWhitespace(content, end, e0);
+			}
+			pos = next;
 		}
-		return groups;
+		return out;
 	}
 
-	/// Parse the LLM's TOC JSON into ordered entries. Robust to ```json fences (ports utils.py extract_json)
-	/// and to a wrapping object ({"table_of_contents":[...]}). Returns null on unparseable/empty output so
-	/// the caller falls back. Entries without a usable startMarker are skipped.
-	private static List<TocEntry> parseToc(String raw) {
-		String json = stripJsonFences(raw);
-		JsonNode node = readJsonLenient(json);
-		if(node == null) {
-			logger.warn("LLM-TOC: could not parse JSON from chat output. rawLen=" + (raw != null ? raw.length() : -1)
-				+ " rawHead=" + debugHead(raw) + " rawTail=" + debugTail(raw) + " strippedHead=" + debugHead(json));
-			return null;
+	private static int skipWhitespace(String content, int from, int limit) {
+		int i = from;
+		while(i < limit && Character.isWhitespace(content.charAt(i))) {
+			i++;
 		}
-		JsonNode arr = node;
-		if(node.isObject()) {
-			/// Tolerate a wrapping object: use the first array-valued field (e.g. table_of_contents).
-			arr = null;
-			java.util.Iterator<JsonNode> it = node.elements();
-			while(it.hasNext()) {
-				JsonNode v = it.next();
-				if(v.isArray()) {
-					arr = v;
-					break;
+		return i;
+	}
+
+	/// Best boundary b in (floor, target] (also no further back than the lookback) such that b starts a new
+	/// paragraph (char before is '\n'); failing that, a new sentence (whitespace preceded by . ! ? optionally
+	/// followed by a closing quote); failing that, a new word. Returns target when none exists.
+	private static int alignBoundary(String content, int target, int floor) {
+		int lo = Math.max(Math.max(floor, target - PAGEINDEX_TOC_ALIGN_LOOKBACK), 1);
+		if(target >= content.length()) {
+			return content.length();
+		}
+		for(int b = target; b > lo; b--) {
+			if(content.charAt(b - 1) == '\n') {
+				return b;
+			}
+		}
+		for(int b = target; b > lo; b--) {
+			if(Character.isWhitespace(content.charAt(b - 1)) && !Character.isWhitespace(content.charAt(b))) {
+				int k = b - 1;
+				while(k > 0 && Character.isWhitespace(content.charAt(k))) {
+					k--;
+				}
+				char c = content.charAt(k);
+				if(isQuoteChar(c) && k > 0) {
+					c = content.charAt(k - 1);
+				}
+				if(c == '.' || c == '!' || c == '?') {
+					return b;
 				}
 			}
 		}
-		if(arr == null || !arr.isArray()) {
-			logger.warn("LLM-TOC: parsed JSON is not an array");
-			return null;
-		}
-		List<TocEntry> entries = new ArrayList<>();
-		for(JsonNode e : arr) {
-			String marker = textOrNull(e, "startMarker");
-			if(marker == null || marker.trim().length() == 0) {
-				continue;
+		for(int b = target; b > lo; b--) {
+			if(Character.isWhitespace(content.charAt(b - 1)) && !Character.isWhitespace(content.charAt(b))) {
+				return b;
 			}
-			String title = textOrNull(e, "title");
-			int level = (e.has("level") && e.get("level").canConvertToInt() ? e.get("level").asInt() : 1);
-			if(title == null || title.trim().length() == 0) {
-				title = "Section";
-			}
-			entries.add(new TocEntry(title.trim(), level, marker.trim()));
 		}
-		/// A syntactically valid but EMPTY (or all-unusable-marker) array is a real, silent failure mode
-		/// distinct from unparseable JSON: the model responded, produced valid JSON, but that group
-		/// contributed zero usable structure. Previously this fell through with no log at all, making a
-		/// whole group's content silently collapse into the flat preamble with no diagnostic trail (see
-		/// the catatone.docx investigation notes on buildLlmTocTree). Log it so a future large-document
-		/// "most content ended up in one section" report is diagnosable from logs alone.
-		if(entries.isEmpty()) {
-			logger.warn("LLM-TOC: parsed JSON array had zero usable entries (all missing startMarker, or "
-				+ "a genuinely empty array) for this group. rawLen=" + (raw != null ? raw.length() : -1)
-				+ " rawHead=" + debugHead(raw));
+		return target;
+	}
+
+	/**
+	 * Parse the LLM's TOC output into ordered entries. Robust to ```json fences, prose around the JSON, a
+	 * wrapping object ({"table_of_contents":[...]}), key variants ("start Marker", "startmarker",
+	 * "start_marker") and, when the JSON is still invalid, salvages each {...} object independently
+	 * ({@link #salvageTocEntries}) so one mangled entry does not discard the whole window. Returns null when
+	 * nothing usable is found (caller retries/falls back). Entries without a usable startMarker are skipped.
+	 */
+	public static List<TocEntry> parseTocEntries(String raw) {
+		String json = stripJsonFences(raw);
+		List<TocEntry> entries = null;
+		JsonNode node = readJsonLenient(json);
+		if(node == null) {
+			/// Prose before/after the JSON: retry on the outermost [...] slice.
+			int a = json.indexOf('[');
+			int b = json.lastIndexOf(']');
+			if(a >= 0 && b > a) {
+				node = readJsonLenient(json.substring(a, b + 1));
+			}
+		}
+		if(node != null) {
+			JsonNode arr = node;
+			if(node.isObject()) {
+				/// Tolerate a wrapping object: use the first array-valued field (e.g. table_of_contents).
+				arr = null;
+				java.util.Iterator<JsonNode> it = node.elements();
+				while(it.hasNext()) {
+					JsonNode v = it.next();
+					if(v.isArray()) {
+						arr = v;
+						break;
+					}
+				}
+			}
+			if(arr != null && arr.isArray()) {
+				entries = entriesFromArray(arr);
+			}
+		}
+		if(entries == null || entries.isEmpty()) {
+			List<TocEntry> salvaged = salvageTocEntries(json);
+			if(!salvaged.isEmpty()) {
+				logger.info("LLM-TOC: " + (node == null ? "invalid JSON" : "JSON without usable entries") + "; salvaged "
+					+ salvaged.size() + " entr" + (salvaged.size() == 1 ? "y" : "ies") + " object-by-object. rawLen=" + (raw != null ? raw.length() : -1));
+				return salvaged;
+			}
+			if(node == null) {
+				logger.warn("LLM-TOC: could not parse JSON from chat output and no entry could be salvaged. rawLen=" + (raw != null ? raw.length() : -1)
+					+ " rawHead=" + debugHead(raw) + " rawTail=" + debugTail(raw) + " strippedHead=" + debugHead(json));
+			}
+			else {
+				/// A syntactically valid but EMPTY (or all-unusable-marker) result is a real, silent failure mode
+				/// distinct from unparseable JSON; log it so "most content ended up in one section" is
+				/// diagnosable from logs alone (see the catatone.docx investigation notes).
+				logger.warn("LLM-TOC: parsed JSON had zero usable entries (all missing startMarker, not an array, or "
+					+ "a genuinely empty array) for this window. rawLen=" + (raw != null ? raw.length() : -1)
+					+ " rawHead=" + debugHead(raw));
+			}
 			return null;
 		}
 		return entries;
 	}
 
-	private static String textOrNull(JsonNode e, String field) {
-		JsonNode v = e.get(field);
-		return (v != null && !v.isNull() ? v.asText(null) : null);
+	private static List<TocEntry> entriesFromArray(JsonNode arr) {
+		List<TocEntry> entries = new ArrayList<>();
+		for(JsonNode e : arr) {
+			if(e == null || !e.isObject()) {
+				continue;
+			}
+			String marker = textByLooseKey(e, "startmarker");
+			if(marker == null || marker.trim().length() == 0) {
+				continue;
+			}
+			String title = textByLooseKey(e, "title");
+			JsonNode lv = nodeByLooseKey(e, "level");
+			int level = 1;
+			if(lv != null && lv.canConvertToInt()) {
+				level = lv.asInt();
+			}
+			else if(lv != null && lv.isTextual() && lv.asText().trim().matches("\\d{1,2}")) {
+				level = Integer.parseInt(lv.asText().trim());
+			}
+			if(title == null || title.trim().length() == 0) {
+				title = "Section";
+			}
+			entries.add(new TocEntry(title.trim(), Math.max(1, level), marker.trim()));
+		}
+		return entries;
+	}
+
+	/// Field lookup ignoring case and any non-letter characters in the key ("start Marker", "start_marker").
+	private static JsonNode nodeByLooseKey(JsonNode obj, String normalizedKey) {
+		JsonNode direct = obj.get(normalizedKey);
+		if(direct != null) {
+			return direct;
+		}
+		java.util.Iterator<String> names = obj.fieldNames();
+		while(names.hasNext()) {
+			String n = names.next();
+			if(n.replaceAll("[^A-Za-z]", "").equalsIgnoreCase(normalizedKey)) {
+				return obj.get(n);
+			}
+		}
+		return null;
+	}
+
+	private static String textByLooseKey(JsonNode obj, String normalizedKey) {
+		JsonNode v = nodeByLooseKey(obj, normalizedKey);
+		return (v != null && !v.isNull() && v.isValueNode() ? v.asText(null) : null);
+	}
+
+	/// One flat {...} object (no nested braces) - the innermost objects of whatever the LLM produced.
+	private static final Pattern SALVAGE_OBJECT = Pattern.compile("\\{[^{}]*\\}");
+	/// A string value under a (possibly mangled) startMarker key. The value ends at the quote that is followed
+	/// by ',' or '}', so a value with stray unescaped quotes inside (<code>""Aye," Ivor said"</code>) survives.
+	private static final Pattern SALVAGE_MARKER = Pattern.compile("(?is)\"?\\s*start[\\s_-]*marker\\s*\"?\\s*:\\s*\"(.*?)\"\\s*(?=,|\\})");
+	private static final Pattern SALVAGE_TITLE = Pattern.compile("(?is)\"?\\s*title\\s*\"?\\s*:\\s*\"(.*?)\"\\s*(?=,|\\})");
+	/// "level": 2, "level":"2", and the mangled "level:3" string form.
+	private static final Pattern SALVAGE_LEVEL = Pattern.compile("(?i)\\blevel\\b[^0-9{}\\n]{0,4}(\\d{1,2})");
+
+	/**
+	 * Entry-level salvage for TOC output that is not valid JSON: extract every flat {...} object independently
+	 * and read title / level / startMarker from it with tolerant patterns (key variants "start Marker",
+	 * "startmarker", "start_marker"; mangled level forms like <code>"level:3"</code>; stray quotes in values).
+	 * Objects without a startMarker (e.g. nested junk objects) are skipped; the valid ones are kept in order.
+	 * Never invents a marker: every returned marker is text the LLM actually emitted (offsets are still only
+	 * assigned when the marker is found in the source).
+	 */
+	public static List<TocEntry> salvageTocEntries(String text) {
+		List<TocEntry> out = new ArrayList<>();
+		if(text == null) {
+			return out;
+		}
+		Matcher om = SALVAGE_OBJECT.matcher(text);
+		while(om.find()) {
+			String obj = om.group();
+			Matcher mm = SALVAGE_MARKER.matcher(obj);
+			if(!mm.find()) {
+				continue;
+			}
+			String marker = unescapeJsonish(mm.group(1));
+			if(marker.trim().length() == 0) {
+				continue;
+			}
+			String title = null;
+			Matcher tm = SALVAGE_TITLE.matcher(obj);
+			if(tm.find()) {
+				title = unescapeJsonish(tm.group(1));
+			}
+			int level = 1;
+			Matcher lm = SALVAGE_LEVEL.matcher(obj);
+			if(lm.find()) {
+				level = Math.max(1, Integer.parseInt(lm.group(1)));
+			}
+			if(title == null || title.trim().length() == 0) {
+				title = "Section";
+			}
+			out.add(new TocEntry(title.trim(), level, marker.trim()));
+		}
+		return out;
+	}
+
+	private static String unescapeJsonish(String s) {
+		StringBuilder sb = new StringBuilder();
+		for(int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			if(c == '\\' && i + 1 < s.length()) {
+				char n = s.charAt(++i);
+				switch(n) {
+					case 'n': case 'r': case 't': sb.append(' '); break;
+					case 'u':
+						if(i + 4 < s.length()) {
+							try {
+								sb.append((char)Integer.parseInt(s.substring(i + 1, i + 5), 16));
+								i += 4;
+								break;
+							}
+							catch(NumberFormatException nfe) {
+								/// not a valid escape; keep it literally
+							}
+						}
+						sb.append('\\').append(n);
+						break;
+					default: sb.append(n);
+				}
+			}
+			else {
+				sb.append(c);
+			}
+		}
+		return sb.toString();
+	}
+
+	/* ------------------------------------------------------------- plain-text heading pre-pass ------------------------------------------------------------- */
+
+	/// A detected standalone heading line: its char offset, the offset just past its line break, the
+	/// trimmed text, its kind and (after selection) its nesting level.
+	public static final class HeadingLine {
+		private final int start;
+		private final int lineEnd;
+		private final String title;
+		private final int kind;
+		private final String keyword;
+		private int level = 1;
+		private HeadingLine(int start, int lineEnd, String title, int kind, String keyword) {
+			this.start = start;
+			this.lineEnd = lineEnd;
+			this.title = title;
+			this.kind = kind;
+			this.keyword = keyword;
+		}
+		public int getStart() {
+			return start;
+		}
+		public int getLineEnd() {
+			return lineEnd;
+		}
+		public String getTitle() {
+			return title;
+		}
+		public int getKind() {
+			return kind;
+		}
+		public int getLevel() {
+			return level;
+		}
+	}
+
+	public static final int HEADING_KIND_KEYWORD = 1;
+	public static final int HEADING_KIND_NUMERAL = 2;
+	public static final int HEADING_KIND_CAPS = 3;
+
+	/// Minimum number of headings (of the chosen kind) before the plain-text heading path is used.
+	public static final int PAGEINDEX_MIN_PLAIN_HEADINGS = 3;
+	/// Headings must be spread across the document: no gap between consecutive boundaries (document start,
+	/// each heading, document end) may exceed this fraction of the document length.
+	public static final double PAGEINDEX_MAX_HEADING_GAP_FRACTION = 0.6;
+	private static final int HEADING_MAX_LINE = 80;
+	private static final int HEADING_MAX_TAIL = 60;
+
+	private static final String NUM_WORD = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
+		+ "|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?";
+	private static final Pattern HEADING_KEYWORD = Pattern.compile(
+		"^(book|part|chapter|act|section|scene|prologue|epilogue|interlude|afterword|foreword|introduction|preface|appendix|conclusion)\\b(.*)$",
+		Pattern.CASE_INSENSITIVE);
+	private static final Pattern HEADING_LABEL = Pattern.compile(
+		"^\\s+(" + NUM_WORD + "|\\d{1,4}[a-z]?|[ivxlcdm]{1,8}|[a-z])(?=$|[\\s\\-–—:.)])", Pattern.CASE_INSENSITIVE);
+	private static final Pattern ROMAN = Pattern.compile("^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern HEADING_NUMERAL = Pattern.compile("^(\\d{1,3}|[IVXLCDM]{1,8})[.)]?$");
+	private static final String HEADING_SEPARATORS = "-–—:.)";
+	/// Keywords that are a complete heading on their own ("Prologue"); the others need a label ("Chapter 3").
+	private static final java.util.Set<String> STANDALONE_KEYWORDS = java.util.Set.of(
+		"prologue", "epilogue", "interlude", "afterword", "foreword", "introduction", "preface", "appendix", "conclusion");
+
+	/// Classify one trimmed line. blankBefore/blankAfter say whether the neighbouring lines are blank (or the
+	/// document edge). Returns 0 when it is not a heading. Guards: bounded length and word count; never a line
+	/// opening with a quote (dialogue); keyword headings need a number / roman numeral / number word / single
+	/// letter label unless the keyword stands alone (Prologue), and any trailing annotation must follow a
+	/// separator or start non-lowercase and must not read as a long sentence; all-caps and bare numeral
+	/// headings additionally need a blank neighbouring line and must not end in sentence punctuation.
+	private static int classifyHeadingLine(String t, boolean blankBefore, boolean blankAfter) {
+		if(t.length() == 0 || t.length() > HEADING_MAX_LINE || isQuoteChar(t.charAt(0))) {
+			return 0;
+		}
+		char last = t.charAt(t.length() - 1);
+		if(last == ',' || last == ';') {
+			return 0;
+		}
+		String[] words = t.split("\\s+");
+		if(words.length > 12) {
+			return 0;
+		}
+		Matcher km = HEADING_KEYWORD.matcher(t);
+		if(km.matches()) {
+			String kw = km.group(1).toLowerCase();
+			String rest = km.group(2);
+			String tail;
+			Matcher lm = HEADING_LABEL.matcher(rest);
+			if(lm.find()) {
+				String label = lm.group(1);
+				if(label.length() > 1 && label.matches("(?i)[ivxlcdm]+") && !ROMAN.matcher(label).matches()) {
+					return 0;
+				}
+				String after = rest.substring(lm.end());
+				String at = after.trim();
+				if(at.length() == 0) {
+					return HEADING_KIND_KEYWORD;
+				}
+				if(HEADING_SEPARATORS.indexOf(at.charAt(0)) >= 0) {
+					tail = at.substring(1).trim();
+				}
+				else if(after.length() > 0 && Character.isWhitespace(after.charAt(0)) && !Character.isLowerCase(at.charAt(0))) {
+					tail = at;
+				}
+				else {
+					return 0;
+				}
+			}
+			else {
+				if(!STANDALONE_KEYWORDS.contains(kw)) {
+					return 0;
+				}
+				String at = rest.trim();
+				if(at.length() == 0) {
+					return HEADING_KIND_KEYWORD;
+				}
+				if(HEADING_SEPARATORS.indexOf(at.charAt(0)) < 0 || rest.length() == 0 || Character.isLetterOrDigit(rest.charAt(0))) {
+					return 0;
+				}
+				tail = at.substring(1).trim();
+			}
+			if(tail.length() > HEADING_MAX_TAIL) {
+				return 0;
+			}
+			if(tail.endsWith(".") && tail.split("\\s+").length > 5) {
+				return 0;
+			}
+			return HEADING_KIND_KEYWORD;
+		}
+		if(!(blankBefore || blankAfter)) {
+			return 0;
+		}
+		Matcher nm = HEADING_NUMERAL.matcher(t);
+		if(nm.matches()) {
+			String g = nm.group(1);
+			if(Character.isDigit(g.charAt(0)) || ROMAN.matcher(g).matches()) {
+				return HEADING_KIND_NUMERAL;
+			}
+			return 0;
+		}
+		if(t.length() > HEADING_MAX_TAIL || words.length > 8 || ".,;:!?".indexOf(last) >= 0) {
+			return 0;
+		}
+		int letters = 0;
+		int nonSpace = 0;
+		for(int i = 0; i < t.length(); i++) {
+			char c = t.charAt(i);
+			if(Character.isLowerCase(c)) {
+				return 0;
+			}
+			if(!Character.isWhitespace(c)) {
+				nonSpace++;
+			}
+			if(Character.isLetter(c)) {
+				letters++;
+			}
+		}
+		if(letters >= 3 && letters >= 0.6 * nonSpace) {
+			return HEADING_KIND_CAPS;
+		}
+		return 0;
+	}
+
+	/// Every heading-looking line in the text, in order, unfiltered by kind or count. Lines are split on
+	/// '\n' (a trailing '\r' is ignored): docx extraction emits one line per paragraph, with empty
+	/// paragraphs as blank lines, so a heading paragraph is a line on its own.
+	public static List<HeadingLine> detectPlainHeadingCandidates(String content) {
+		List<HeadingLine> out = new ArrayList<>();
+		if(content == null || content.length() == 0) {
+			return out;
+		}
+		List<int[]> lines = new ArrayList<>();
+		int s = 0;
+		int len = content.length();
+		while(s <= len) {
+			int nl = content.indexOf('\n', s);
+			int e = (nl < 0 ? len : nl);
+			lines.add(new int[] {s, e});
+			if(nl < 0) {
+				break;
+			}
+			s = nl + 1;
+		}
+		for(int i = 0; i < lines.size(); i++) {
+			String raw = content.substring(lines.get(i)[0], lines.get(i)[1]);
+			String t = raw.trim();
+			if(t.length() == 0) {
+				continue;
+			}
+			boolean blankBefore = (i == 0 || content.substring(lines.get(i - 1)[0], lines.get(i - 1)[1]).trim().length() == 0);
+			boolean blankAfter = (i == lines.size() - 1 || content.substring(lines.get(i + 1)[0], lines.get(i + 1)[1]).trim().length() == 0);
+			int kind = classifyHeadingLine(t, blankBefore, blankAfter);
+			if(kind == 0) {
+				continue;
+			}
+			int lead = 0;
+			while(lead < raw.length() && Character.isWhitespace(raw.charAt(lead))) {
+				lead++;
+			}
+			int lineEnd = (lines.get(i)[1] < len ? lines.get(i)[1] + 1 : len);
+			String keyword = null;
+			if(kind == HEADING_KIND_KEYWORD) {
+				Matcher km = HEADING_KEYWORD.matcher(t);
+				if(km.matches()) {
+					keyword = km.group(1).toLowerCase();
+				}
+			}
+			out.add(new HeadingLine(lines.get(i)[0] + lead, lineEnd, t, kind, keyword));
+		}
+		return out;
+	}
+
+	/// True when `offset` is the first non-blank character of a line that classifies as a heading.
+	public static boolean isHeadingLineAt(String content, int offset) {
+		if(content == null || offset < 0 || offset >= content.length()) {
+			return false;
+		}
+		int ls = content.lastIndexOf('\n', offset - 1) + 1;
+		if(content.substring(ls, offset).trim().length() > 0) {
+			return false;
+		}
+		int le = content.indexOf('\n', offset);
+		if(le < 0) {
+			le = content.length();
+		}
+		int pe = ls - 1;
+		boolean blankBefore = true;
+		if(pe >= 0) {
+			int ps = content.lastIndexOf('\n', pe - 1) + 1;
+			blankBefore = content.substring(ps, pe).trim().length() == 0;
+		}
+		boolean blankAfter = true;
+		if(le < content.length()) {
+			int ne = content.indexOf('\n', le + 1);
+			blankAfter = content.substring(le + 1, ne < 0 ? content.length() : ne).trim().length() == 0;
+		}
+		return classifyHeadingLine(content.substring(offset, le).trim(), blankBefore, blankAfter) != 0;
+	}
+
+	/// Structural tier of a labelled keyword heading (lower = outer). Front/back-matter keywords return -1.
+	private static int keywordTier(String kw) {
+		if(kw == null) {
+			return -1;
+		}
+		switch(kw) {
+			case "book": return 0;
+			case "part": return 1;
+			case "chapter": case "act": return 2;
+			case "section": case "scene": return 3;
+			default: return -1;
+		}
+	}
+
+	/**
+	 * The headings to use as the document's own top-level structure, or an empty list when there are not
+	 * enough. Picks one dominant kind — keyword headings first ("Chapter 3"), then bare numerals ("IV", "12"),
+	 * then all-caps lines — so an incidental all-caps line in a chaptered book is never promoted; for numeral
+	 * or caps documents, keyword headings ("Prologue") are kept alongside. Levels: labelled keywords nest by
+	 * tier (Book &gt; Part &gt; Chapter/Act &gt; Section/Scene, counting only tiers present), front/back matter is
+	 * level 1, numeral/caps headings sit one below the deepest keyword tier present. A heading with no body
+	 * that is immediately followed by a heading at the same or a shallower level (a printed table of contents,
+	 * or an empty section) is dropped. Requires at least {@link #PAGEINDEX_MIN_PLAIN_HEADINGS} headings spread
+	 * so that no gap exceeds {@link #PAGEINDEX_MAX_HEADING_GAP_FRACTION} of the document.
+	 */
+	public static List<HeadingLine> selectPlainHeadings(String content) {
+		List<HeadingLine> none = new ArrayList<>();
+		List<HeadingLine> all = detectPlainHeadingCandidates(content);
+		if(all.size() < PAGEINDEX_MIN_PLAIN_HEADINGS) {
+			return none;
+		}
+		int[] kinds = new int[] {HEADING_KIND_KEYWORD, HEADING_KIND_NUMERAL, HEADING_KIND_CAPS};
+		for(int kind : kinds) {
+			List<HeadingLine> chosen = new ArrayList<>();
+			int ofKind = 0;
+			for(HeadingLine h : all) {
+				if(h.kind == kind) {
+					ofKind++;
+					chosen.add(h);
+				}
+				else if(h.kind == HEADING_KIND_KEYWORD) {
+					chosen.add(h);
+				}
+			}
+			if(ofKind < PAGEINDEX_MIN_PLAIN_HEADINGS) {
+				continue;
+			}
+			assignHeadingLevels(chosen);
+			List<HeadingLine> kept = dropEmptyHeadings(content, chosen, all);
+			if(kept.size() >= PAGEINDEX_MIN_PLAIN_HEADINGS && headingsSpread(content, kept)) {
+				return kept;
+			}
+		}
+		return none;
+	}
+
+	private static void assignHeadingLevels(List<HeadingLine> hs) {
+		java.util.TreeSet<Integer> tiers = new java.util.TreeSet<>();
+		for(HeadingLine h : hs) {
+			int t = (h.kind == HEADING_KIND_KEYWORD ? keywordTier(h.keyword) : -1);
+			if(t >= 0) {
+				tiers.add(t);
+			}
+		}
+		List<Integer> order = new ArrayList<>(tiers);
+		for(HeadingLine h : hs) {
+			if(h.kind == HEADING_KIND_KEYWORD) {
+				int t = keywordTier(h.keyword);
+				h.level = (t >= 0 ? order.indexOf(t) + 1 : 1);
+			}
+			else {
+				h.level = order.size() + 1;
+			}
+		}
+	}
+
+	/// Repeatedly drops headings whose body holds no prose (only blank lines or other heading-looking lines,
+	/// as in a printed table of contents) and whose next kept heading is at the same or a shallower level.
+	/// Repeats until stable, because dropping a listing line can expose the listing's outer entry ("Part One"
+	/// followed only by listed chapters) as empty too.
+	private static List<HeadingLine> dropEmptyHeadings(String content, List<HeadingLine> hs, List<HeadingLine> candidates) {
+		java.util.Set<Integer> candidateStarts = new java.util.HashSet<>();
+		for(HeadingLine c : candidates) {
+			candidateStarts.add(c.start);
+		}
+		List<HeadingLine> kept = new ArrayList<>(hs);
+		boolean changed = true;
+		while(changed) {
+			changed = false;
+			List<HeadingLine> next = new ArrayList<>();
+			for(int i = 0; i < kept.size(); i++) {
+				HeadingLine h = kept.get(i);
+				int end = (i + 1 < kept.size() ? kept.get(i + 1).start : content.length());
+				boolean empty = !hasProse(content, Math.min(h.lineEnd, end), end, candidateStarts);
+				boolean nextSameOrOuter = (i + 1 >= kept.size() || kept.get(i + 1).level <= h.level);
+				if(empty && nextSameOrOuter) {
+					changed = true;
+					continue;
+				}
+				next.add(h);
+			}
+			kept = next;
+		}
+		return kept;
+	}
+
+	/// True when [from, to) contains a non-blank line that is not itself a heading candidate.
+	private static boolean hasProse(String content, int from, int to, java.util.Set<Integer> candidateStarts) {
+		int s = from;
+		while(s < to) {
+			int nl = content.indexOf('\n', s);
+			int e = (nl < 0 || nl > to ? to : nl);
+			int lead = s;
+			while(lead < e && Character.isWhitespace(content.charAt(lead))) {
+				lead++;
+			}
+			if(lead < e && !candidateStarts.contains(lead)) {
+				return true;
+			}
+			s = e + 1;
+		}
+		return false;
+	}
+
+	private static boolean headingsSpread(String content, List<HeadingLine> hs) {
+		int len = content.length();
+		if(len == 0) {
+			return false;
+		}
+		int prev = 0;
+		int maxGap = 0;
+		for(HeadingLine h : hs) {
+			maxGap = Math.max(maxGap, h.start - prev);
+			prev = h.start;
+		}
+		maxGap = Math.max(maxGap, len - prev);
+		return maxGap <= PAGEINDEX_MAX_HEADING_GAP_FRACTION * len;
 	}
 
 	/// Lenient JSON read: try as-is, then retry after stripping trailing commas (ports the extract_json
@@ -895,6 +1608,8 @@ public class PageIndexUtil {
 		+ "where this section begins. Copy the words exactly as they appear, including punctuation and casing. "
 		+ "Do not paraphrase. The snippet MUST be findable by an exact substring search of the document." + System.lineSeparator()
 		+ System.lineSeparator()
+		+ "If the text does contain a heading line of its own (a short line such as a chapter or part title), use that "
+		+ "heading's text as the title and start the section at the heading line." + System.lineSeparator()
 		+ "Order the entries in the order the sections appear in the document. Produce a genuine hierarchy with "
 		+ "subsections where the content supports it, not a flat list." + System.lineSeparator()
 		+ System.lineSeparator() + "Document text:" + System.lineSeparator();
@@ -1278,7 +1993,11 @@ public class PageIndexUtil {
 		s = System.currentTimeMillis();
 		boolean tocOk = false;
 		try {
-			List<TocEntry> entries = generateToc(DRY_RUN_SAMPLE, user, chatConfig);
+			List<int[]> dryWindows = new ArrayList<>();
+			for(int[] w : computeTocWindows(DRY_RUN_SAMPLE, 0, DRY_RUN_SAMPLE.length())) {
+				dryWindows.add(new int[] {w[0], w[1], 0});
+			}
+			List<TocEntry> entries = generateToc(DRY_RUN_SAMPLE, dryWindows, user, chatConfig);
 			int located = 0;
 			int from = 0;
 			if(entries != null) {

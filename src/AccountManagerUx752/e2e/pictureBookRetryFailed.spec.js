@@ -28,7 +28,7 @@
  * runs as e2etest_shared.
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -215,6 +215,7 @@ test.describe('PictureBook failed-passage retry', () => {
             // Two configs on the SAME resolved route (LiteLLM-first, see resolveChatRoute): the
             // "slow" one differs only in its connection's requestTimeout, so its failures are real
             // timeouts against the real model server, not a mis-addressed host.
+            await requireServices(test, ['llm']);
             const slowConfig = await ensureChatConfig(request, null, {
                 configName: SLOW_CONFIG, connectionName: SLOW_CONN, requestTimeout: RETRY_SLOW_TIMEOUT_S
             });

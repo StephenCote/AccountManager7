@@ -30,7 +30,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, resolveChatRoute, ensureChatConfig, ensurePath } from './helpers/api.js';
+import { ensureSharedTestUser, resolveChatRoute, ensureChatConfig, ensurePath, requireServices } from './helpers/api.js';
 import { REST, PB_REST, restLoginShared, loginAsSharedUser } from './helpers/chapbook.js';
 import { completeWizardStyleStep, openEditSection, openPageInEdit, openActivityDock } from './helpers/pbReader.js';
 
@@ -169,6 +169,7 @@ test.describe('PictureBook V3 P10-B — a new book renders end to end, as a user
         fs.mkdirSync(OUT_DIR, { recursive: true });
         const shared = await ensureSharedTestUser(request);
         expect(shared && shared.testUserName, 'shared test user').toBeTruthy();
+        await requireServices(test, ['llm']);
         fx.route = resolveChatRoute();   // prints the authoritative `[e2e-llm] route=…` line itself
         fx.chatConfig = await ensureChatConfig(request, null, { configName: CONFIG_NAME, connectionName: CONN_NAME, requestTimeout: 900 });
         expect(fx.chatConfig, 'chat config ' + CONFIG_NAME + ' provisioned on the resolved LLM tier').toBe(CONFIG_NAME);
@@ -191,6 +192,7 @@ test.describe('PictureBook V3 P10-B — a new book renders end to end, as a user
     test('new book: wizard → reader Render → Render all → canvas', async ({ page, request }) => {
         test.setTimeout(5 * 60 * 60 * 1000);
         test.skip(!SD_ENABLED || !LLM_ENABLED, 'PB_SD_TESTS=1 and PB_LLM_TESTS=1 are both required: the walk renders on the SD server and extracts on the LLM');
+        await requireServices(test, ['llm', 'sd']);
         page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300)); });
         page.on('pageerror', err => consoleErrors.push('pageerror: ' + String(err && err.message).slice(0, 300)));
         // "Failed to load resource: 404" in the console carries no URL; run 1 saw ten of them. Record which

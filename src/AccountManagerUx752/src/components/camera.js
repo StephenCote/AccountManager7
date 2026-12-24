@@ -5,6 +5,7 @@
 import m from 'mithril';
 import { page } from '../core/pageClient.js';
 import { applicationPath } from '../core/config.js';
+import { serviceDisabledInfo } from '../core/serviceSwitches.js';
 
 let isCapturing = false;
 let isInitialized = false;
@@ -146,6 +147,10 @@ async function captureAndSend(fCaptureHandler) {
             fCaptureHandler(resp);
         }
     } catch (err) {
+        // Face analysis switched off (503 service_disabled): say so once (identical toasts collapse) instead of
+        // failing silently on every capture interval.
+        let off = (err && err.code === 503) ? serviceDisabledInfo(err) : null;
+        if (off) page.toast("warn", off.message, 8000);
         console.warn("Face analysis request failed:", err?.message || err);
     } finally {
         capturing = false;

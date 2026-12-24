@@ -6,7 +6,7 @@ import { test as base, expect } from '@playwright/test';
 import { openChat, ensureChatSessionsSidebar, openChatMenu, openChatPanelTab, chatSidePanel } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 
 const test = base;
 
@@ -122,6 +122,7 @@ test.describe('Image viewer (page.imageView)', () => {
 test.describe('Audio TTS synthesize', () => {
 
     test('synthesize endpoint called with text', async ({ page }) => {
+        await requireServices(test, ['voice.tts']);
         test.setTimeout(60000);
         await testLogin(page);
 

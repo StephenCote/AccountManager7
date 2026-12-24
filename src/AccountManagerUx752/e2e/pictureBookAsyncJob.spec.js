@@ -22,7 +22,7 @@
  * every assertion runs as e2etest_shared.
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -172,6 +172,7 @@ test.describe('PictureBook async extraction jobs (LLM, gated)', () => {
             // server fell back to resolving "generalChat" (which this user is DENIED), and every
             // LLM call returned nothing — so the extraction "completed" with zero scenes while
             // A1/A2 still passed. Fail loudly here instead of testing against a broken config.
+            await requireServices(test, ['llm']);
             chatConfigName = await ensureChatConfig(ctx, null);
             if (!chatConfigName || typeof chatConfigName !== 'string') {
                 throw new Error('ensureChatConfig did not yield a usable chat config name: '

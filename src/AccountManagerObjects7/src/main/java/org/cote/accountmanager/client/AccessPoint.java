@@ -761,6 +761,12 @@ public class AccessPoint {
 			AuditUtil.closeAudit(audit, prt, "Not authorized to modify object");
 			return false;
 		}
+		/// An explicit vectorize is an embedding operation: refused (503) when the embedding switch is off,
+		/// after the record is resolved and the caller authorized.
+		if(!org.cote.accountmanager.util.ServerConfigUtil.isEnabled(org.cote.accountmanager.util.ServerConfigUtil.SERVER_EMBEDDING)) {
+			AuditUtil.closeAudit(audit, ResponseEnumType.INVALID, "The embedding service is turned off for this deployment");
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(org.cote.accountmanager.util.ServerConfigUtil.SERVER_EMBEDDING);
+		}
 		
 		boolean outBool = false;
 		try {
@@ -784,6 +790,41 @@ public class AccessPoint {
 
 	public boolean pageIndex(BaseRecord user, String model, String objectId) {
 		return pageIndex(user, model, objectId, null);
+	}
+
+	/// Read-only service admission for a transport entry point whose own authorization runs later (e.g. inside
+	/// an async job): resolves the record AS THE CALLER and checks canUpdate (forUpdate) or canRead. When the
+	/// record is missing or the caller is not permitted it returns false and refuses NOTHING, so the caller's
+	/// existing path produces its existing not-found / denied answer (a stranger never learns from a 503 that the
+	/// record exists). Only for an authorized caller does it require the named deployment service switches
+	/// (ServiceDisabledException, 503). Writes nothing and opens no audit.
+	public boolean checkServiceAdmission(BaseRecord user, String model, String objectId, boolean forUpdate, String... services) {
+		if(user == null || model == null || objectId == null) {
+			return false;
+		}
+		Query q = QueryUtil.createQuery(model, FieldNames.FIELD_OBJECT_ID, objectId);
+		/// The same query shape pageIndex()/vectorize() resolve with, so admission and the worker agree.
+		q.planMost(false, Arrays.asList(new String[] {FieldNames.FIELD_CONTACT_INFORMATION}));
+		BaseRecord rec = null;
+		try {
+			rec = find(user, q);
+		}
+		catch(Exception e) {
+			/// A model without one of the projected fields, etc.: leave the decision to the normal path.
+			logger.warn("Service admission could not resolve " + model + " " + objectId + ": " + e.getMessage());
+			return false;
+		}
+		if(rec == null) {
+			return false;
+		}
+		PolicyResponseType prt = (forUpdate
+			? IOSystem.getActiveContext().getAuthorizationUtil().canUpdate(user, user, rec)
+			: IOSystem.getActiveContext().getAuthorizationUtil().canRead(user, user, rec));
+		if(prt == null || prt.getType() != PolicyResponseEnumType.PERMIT) {
+			return false;
+		}
+		org.cote.accountmanager.util.ServerConfigUtil.requireEnabled(services);
+		return true;
 	}
 
 	/// Cancellable form: {@code progress} (nullable) is the async job's token — see

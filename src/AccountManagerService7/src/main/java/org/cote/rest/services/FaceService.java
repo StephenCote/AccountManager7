@@ -52,6 +52,9 @@ public class FaceService {
 	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
 	public Response analyzeFace(String json, @Context HttpServletRequest request){
 		// logger.info("Received face request");
+		/// No record to resolve (the role check is the authorization): the face switch comes first, before the
+		/// direct call and before a deferred task is queued.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_FACE);
 		FaceRequest req = JSONUtil.importObject(json, FaceRequest.class);
 		FaceResponse fr = null;
 		boolean defer = Boolean.parseBoolean(context.getInitParameter("task.defer.remote"));

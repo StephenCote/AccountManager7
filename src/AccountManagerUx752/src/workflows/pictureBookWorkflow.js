@@ -124,18 +124,26 @@ async function throwNon2xx(resp, fallback) {
     let raw = '';
     try { raw = await resp.text(); } catch (_) {}
     let msg = raw;
+    let reason = null;
+    let service = null;
     if (raw) {
         try {
             let j = JSON.parse(raw);
             if (j && typeof j === 'object') {
                 if (typeof j.error === 'string') msg = j.error;
                 else if (typeof j.message === 'string') msg = j.message;
+                if (typeof j.reason === 'string') reason = j.reason;
+                if (typeof j.service === 'string') service = j.service;
             }
         } catch (_) {}
     }
-    let err = new Error('(' + resp.status + ') ' + (msg || fallback));
+    // A switched-off service (503 reason 'service_disabled') reads as the server's own sentence, without the
+    // "(503) " status prefix — it is an operator setting, not a fault.
+    let err = new Error(reason === 'service_disabled' && msg ? msg : '(' + resp.status + ') ' + (msg || fallback));
     err.status = resp.status;
     err.body = raw;
+    err.reason = reason;
+    err.service = service;
     throw err;
 }
 

@@ -30,7 +30,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { ensureSharedTestUser, ensureChatConfig, ensurePath } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, ensurePath, requireServices } from './helpers/api.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -160,6 +160,7 @@ test.describe.serial('PictureBook Workflow Overhaul (W-series) — live LLM end-
         const req = await (await import('@playwright/test')).request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
         try {
             sharedCreds = await ensureSharedTestUser(req);
+            await requireServices(test, ['llm']);
             chatConfigName = await ensureChatConfig(req, null);
         } finally {
             await req.dispose();

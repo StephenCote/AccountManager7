@@ -28,7 +28,7 @@ import {
     ensurePoemsGroup, ensurePoem, createChapBook, bookPages, sceneByObjectId,
     REST, POEM_1, POEM_2
 } from './helpers/chapbook.js';
-import { ensureChatConfig } from './helpers/api.js';
+import { ensureChatConfig, requireServices } from './helpers/api.js';
 
 const PANEL = '[data-testid="cb-config-panel"]';
 const TOGGLE = '[data-testid="cb-config-toggle"]';
@@ -153,6 +153,7 @@ test.describe('ChapBook shared config panel', () => {
             test.skip(true, 'set CHAPBOOK_LLM_TESTS=1 (single-threaded) to run the live-LLM ChapBook tests');
             return;
         }
+        await requireServices(test, ['llm']);
         // The DB-change poll below waits up to 180s for the live LLM; Playwright's default 60s
         // per-test timeout would otherwise cap the poll. Give the whole test room for one qwen3:8b
         // round-trip plus UI navigation.
@@ -219,6 +220,7 @@ test.describe('ChapBook shared config panel', () => {
             test.skip(true, 'set CHAPBOOK_LLM_TESTS=1 (single-threaded) to run the live-LLM ChapBook tests');
             return;
         }
+        await requireServices(test, ['llm']);
         // See the regen test: the 180s LLM poll needs a per-test timeout above Playwright's 60s default.
         test.setTimeout(300000);
         const { bookOid, organizationId } = await seedBook(request, 'e2e-cb-analyze');

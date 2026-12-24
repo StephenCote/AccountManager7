@@ -20,7 +20,7 @@
  * Never uses the admin user — provisioning and every assertion run as e2etest_shared.
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig, apiLogin, createNote, deleteObject } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, apiLogin, createNote, deleteObject, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -78,6 +78,7 @@ test.describe('PictureBook extraction via LiteLLM → Azure (OPENAI_COMPAT, gate
         });
         try {
             await ensureSharedTestUser(ctx);
+            await requireServices(test, ['llm']);
             chatConfigName = await ensureChatConfig(ctx, null, {
                 configName: CONFIG_NAME,
                 connectionName: CONNECTION_NAME,

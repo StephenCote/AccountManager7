@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.cote.accountmanager.exceptions.ServiceDisabledException;
 import org.cote.accountmanager.io.IOContext;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.OrganizationContext;
@@ -58,8 +59,26 @@ public class ServerConfigUtil {
 
 	public static final long CACHE_TTL_MS = 30000L;
 
+	/// The seventh deployment record: the LLM service switch. It carries NO URL - LLM endpoints are
+	/// per-org/user chatConfig -> connection - so it is a switch-only record. It is deliberately NOT in
+	/// SERVER_NAMES: getServerUrl, applyToBoundUtils, putConnection, listServerUrls,
+	/// getInitParameterName and SERVER_INIT_PARAMS stay six-only.
+	public static final String SERVER_LLM = "llm";
+
+	/// The seven deployment service-switch names (the six server records plus llm). Each switch is the
+	/// boolean `enabled` on the /System /Library/Connections system.connection record of that name.
+	/// FAIL-CLOSED: a missing record, a record never switched on, or an unconfigured/orphan /System all
+	/// read as OFF.
+	public static final String[] SERVICE_NAMES = new String[] {
+		SERVER_LLM, SERVER_SD, SERVER_FACE, SERVER_TAG, SERVER_VOICE_TTS, SERVER_VOICE_STT, SERVER_EMBEDDING
+	};
+
 	public static boolean isServerName(String name) {
 		return name != null && Arrays.asList(SERVER_NAMES).contains(name);
+	}
+
+	public static boolean isServiceName(String name) {
+		return name != null && Arrays.asList(SERVICE_NAMES).contains(name);
 	}
 
 	public static String getInitParameterName(String name) {
@@ -73,15 +92,24 @@ public class ServerConfigUtil {
 
 	/// Immutable resolved value. `present` distinguishes "no record" (leave the caller's default and
 	/// the live singletons alone) from "record with an empty URL".
+	///
+	/// `enabled` is the deployment service switch; false whenever the record is absent.
+	/// `failed` marks a read that hit an error (IO not open, DB error): such an entry is returned for
+	/// that one call only and is NEVER cached, so one DB hiccup does not turn every service off for
+	/// the whole TTL.
 	private static final class Entry {
 		private final boolean present;
 		private final String serverUrl;
 		private final String authorizationToken;
+		private final boolean enabled;
+		private final boolean failed;
 		private final long expires;
-		Entry(boolean present, String serverUrl, String authorizationToken, long expires) {
+		Entry(boolean present, String serverUrl, String authorizationToken, boolean enabled, boolean failed, long expires) {
 			this.present = present;
 			this.serverUrl = serverUrl;
 			this.authorizationToken = authorizationToken;
+			this.enabled = enabled;
+			this.failed = failed;
 			this.expires = expires;
 		}
 	}
@@ -96,6 +124,10 @@ public class ServerConfigUtil {
 	/// token rather than failing the request. This is a hot path — SD/face/tag/voice/embedding calls
 	/// go through it.
 	public static String getServerUrl(String name, String defaultUrl) {
+		if(!isServerName(name)) {
+			/// Six-only: llm is a switch-only record with no URL.
+			return defaultUrl;
+		}
 		Entry e = resolve(name);
 		if(e != null && e.present && e.serverUrl != null && e.serverUrl.trim().length() > 0) {
 			return e.serverUrl.trim();
@@ -108,6 +140,9 @@ public class ServerConfigUtil {
 	/// The value is decrypted IN PROCESS by EncryptFieldProvider. It is for internal consumption
 	/// only. The resolved system.connection record must NEVER be serialized back to a REST caller.
 	public static String getAuthorizationToken(String name, String defaultToken) {
+		if(!isServerName(name)) {
+			return defaultToken;
+		}
 		Entry e = resolve(name);
 		if(e != null && e.present && e.authorizationToken != null && e.authorizationToken.trim().length() > 0) {
 			return e.authorizationToken.trim();
@@ -125,7 +160,7 @@ public class ServerConfigUtil {
 	}
 
 	private static Entry resolve(String name) {
-		if(!isServerName(name)) {
+		if(!isServiceName(name)) {
 			logger.warn("Not a deployment server config name: " + name);
 			return null;
 		}
@@ -135,6 +170,10 @@ public class ServerConfigUtil {
 			return cached;
 		}
 		Entry fresh = load(name, now + CACHE_TTL_MS);
+		if(fresh.failed) {
+			/// Not cached: off for this call only (and the caller's URL default applies).
+			return fresh;
+		}
 		cache.put(name, fresh);
 		/// Cross-JVM propagation: Console7 writes these records from a SEPARATE JVM, so in-process
 		/// invalidation from the CLI can never reach the running WAR. Re-applying the resolved
@@ -190,11 +229,12 @@ public class ServerConfigUtil {
 	/// (the boot listener, background threads) have no principal user at all. Nothing read here is
 	/// ever returned to a REST caller.
 	private static Entry load(String name, long expires) {
-		Entry absent = new Entry(false, null, null, expires);
+		Entry absent = new Entry(false, null, null, false, false, expires);
 		try {
 			IOContext ctx = IOSystem.getActiveContext();
 			if(ctx == null) {
-				return absent;
+				/// IO is not open: not a successful read, so not cached.
+				return new Entry(false, null, null, false, true, expires);
 			}
 			OrganizationContext octx = ctx.getOrganizationContext(OrganizationContext.SYSTEM_ORGANIZATION, OrganizationEnumType.SYSTEM);
 			if(octx == null || octx.getOrganizationId() <= 0L || octx.getAdminUser() == null) {
@@ -214,7 +254,8 @@ public class ServerConfigUtil {
 			/// required for authZ, and apiKey MUST be requested or EncryptFieldProvider never runs
 			/// and the token silently comes back null.
 			q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_GROUP_ID,
-				FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_NAME, "serverUrl", "requestTimeout", "apiKey" });
+				FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_NAME, "serverUrl", "requestTimeout", "apiKey",
+				FieldNames.FIELD_ENABLED });
 			BaseRecord conn = ctx.getSearch().findRecord(q);
 			if(conn == null) {
 				return absent;
@@ -228,12 +269,22 @@ public class ServerConfigUtil {
 				/// Vault unavailable / decrypt failed (the orphan state). Degrade to a null token.
 				logger.warn("Failed to resolve apiKey for server config '" + name + "': " + e.getMessage());
 			}
-			return new Entry(true, url, key, expires);
+			boolean enabled = false;
+			try {
+				Object en = conn.get(FieldNames.FIELD_ENABLED);
+				enabled = (en instanceof Boolean && (Boolean) en);
+			}
+			catch(Exception e) {
+				/// Field not materialised (pre-restart schema): fail closed.
+				enabled = false;
+			}
+			return new Entry(true, url, key, enabled, false, expires);
 		}
 		catch(Exception e) {
-			/// NEVER throw on the hot path.
+			/// NEVER throw on the hot path. A DB error is not a successful read: it is returned for this
+			/// call only (off, caller's URL default) and NOT cached.
 			logger.warn("Failed to resolve server config '" + name + "': " + e.getMessage());
-			return absent;
+			return new Entry(false, null, null, false, true, expires);
 		}
 	}
 
@@ -401,9 +452,122 @@ public class ServerConfigUtil {
 		}
 	}
 
+	// ───────────────────────────── deployment service switches ─────────────────────────────
+
+	/// True when the named deployment service is switched on. FAIL-CLOSED and NEVER throws: an unknown
+	/// name, a missing record, an unconfigured /System, or any error reads as false.
+	///
+	/// PROPAGATION: an in-JVM setEnabled invalidates at once; an edit from another JVM (Console7, a
+	/// second Service7) or via generic PATCH /rest/model is seen within CACHE_TTL_MS (30 s).
+	public static boolean isEnabled(String name) {
+		try {
+			if(!isServiceName(name)) {
+				return false;
+			}
+			Entry e = resolve(name);
+			return (e != null && e.present && e.enabled);
+		}
+		catch(Exception ex) {
+			logger.warn("Failed to read the service switch '" + name + "': " + ex.getMessage());
+			return false;
+		}
+	}
+
+	/// Refuse with ServiceDisabledException (Service7 maps it to 503 reason=service_disabled) when the
+	/// named service is off. Call this AFTER the caller has been authorized and the target record
+	/// resolved (architecture.md "Feature / product gates sit after authorization and existence
+	/// checks"), and never inside a job body or node executor.
+	public static void requireEnabled(String name) {
+		if(!isEnabled(name)) {
+			throw new ServiceDisabledException(name);
+		}
+	}
+
+	/// Refuse when ANY of the named services is off (the first one found off is reported).
+	public static void requireEnabled(String... names) {
+		if(names == null) {
+			return;
+		}
+		for(String n : names) {
+			requireEnabled(n);
+		}
+	}
+
+	/// Switch one deployment service on or off. adminUser must be the /System organization admin user
+	/// (callers authorize the REAL caller first and audit it - SystemCheckUtil.setServiceEnabled).
+	///
+	/// Get/create the library, then the idempotent createLibraryConnection with an EMPTY serverUrl.
+	/// The "" is load-bearing: createLibraryConnection only sets serverUrl when it is non-null, so a
+	/// null would leave the model default (the .42 Ollama URL) on a freshly created record - which for
+	/// the six server records would then win over the web.xml default in getServerUrl. An empty URL
+	/// reads as "no record URL" and keeps the web.xml fallback.
+	///
+	/// The patch materialises exactly id/objectId/groupId/organizationId/name/enabled (never the bare
+	/// newInstance overload), with `name` from the argument (a create return carries identity only).
+	public static boolean setEnabled(BaseRecord adminUser, String name, boolean enabled) {
+		if(!isServiceName(name)) {
+			logger.error("Not a deployment service name: " + name);
+			return false;
+		}
+		if(adminUser == null) {
+			logger.error("Admin user is required to write a service switch");
+			return false;
+		}
+		try {
+			BaseRecord dir = ChatLibraryUtil.getCreateConnectionLibrary(adminUser);
+			if(dir == null) {
+				logger.error("Failed to resolve the connection library");
+				return false;
+			}
+			BaseRecord conn = ChatLibraryUtil.createLibraryConnection(adminUser, dir, name, "", 120);
+			if(conn == null) {
+				logger.error("Failed to get or create the service switch record '" + name + "'");
+				return false;
+			}
+			BaseRecord patch = org.cote.accountmanager.record.RecordFactory.newInstance(ModelNames.MODEL_CONNECTION,
+				new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID,
+					FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_ENABLED });
+			patch.set(FieldNames.FIELD_ID, conn.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, conn.get(FieldNames.FIELD_OBJECT_ID));
+			patch.set(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_ORGANIZATION_ID, adminUser.get(FieldNames.FIELD_ORGANIZATION_ID));
+			patch.set(FieldNames.FIELD_NAME, name);
+			patch.set(FieldNames.FIELD_ENABLED, enabled);
+			BaseRecord updated = IOSystem.getActiveContext().getAccessPoint().update(adminUser, patch);
+			boolean ok = (updated != null);
+			if(!ok) {
+				logger.error("Failed to persist the service switch '" + name + "': the update was rejected"
+					+ " (check the audit log for a validation or authorization failure)");
+			}
+			invalidate(name);
+			SystemCheckUtil.invalidate();
+			return ok;
+		}
+		catch(Exception e) {
+			logger.error("Failed to write the service switch '" + name + "': " + e.getMessage());
+			return false;
+		}
+	}
+
+	/// All seven switches, in SERVICE_NAMES order. Read-only (never creates a record).
+	public static Map<String, Boolean> listServiceSwitches() {
+		Map<String, Boolean> out = new java.util.LinkedHashMap<>();
+		for(String name : SERVICE_NAMES) {
+			out.put(name, isEnabled(name));
+		}
+		return out;
+	}
+
+	public static List<String> serviceNames() {
+		return Arrays.asList(SERVICE_NAMES);
+	}
+
 	/// True when the named connection carries an apiKey. This — never the record — is the only
 	/// client-safe signal about a stored key.
 	public static boolean hasApiKey(String name) {
+		if(!isServerName(name)) {
+			return false;
+		}
 		Entry e = resolve(name);
 		return (e != null && e.present && e.authorizationToken != null && e.authorizationToken.trim().length() > 0);
 	}

@@ -36,7 +36,7 @@
  *     npx playwright test e2e/pictureBookLocations.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import { loginAsSharedUser } from './helpers/chapbook.js';
 import { clickReaderTool, openActivityDock } from './helpers/pbReader.js';
 import fs from 'fs';
@@ -445,6 +445,7 @@ test.describe('location pass: propose / accept / reject (PB_LLM_TESTS=1)', () =>
 
     test('POST /locations/propose clusters the settings through the live LLM', async ({ request }) => {
         test.setTimeout(25 * 60 * 1000);
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null);
         expect(chatConfigName, 'ensureChatConfig returned no config').toBeTruthy();
 
@@ -525,6 +526,7 @@ test.describe('location pass: propose / accept / reject (PB_LLM_TESTS=1)', () =>
 // ────────────────────────────── SD tier ──────────────────────────────
 test.describe('LOCATION node render, approve pins, lock (PB_SD_TESTS=1)', () => {
     test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 not set — live SD location render skipped (a skip, not a pass)');
+    test.beforeAll(async () => { await requireServices(test, ['sd']); });
 
     async function fetchImage(dataObjectId, fileName) {
         const dataResp = await api.get(REST + '/model/data.data/' + dataObjectId + '/full');
@@ -1007,6 +1009,7 @@ test.describe('location library Ux (default tier)', () => {
 
 test.describe('location library Ux: Render from the card (PB_SD_TESTS=1)', () => {
     test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 not set — live SD render through the Locations tab skipped (a skip, not a pass)');
+    test.beforeAll(async () => { await requireServices(test, ['sd']); });
 
     test('Render on the pinned tavern is refused in place; Unpin and render runs the job to a new artifact in the chain', async ({ page }) => {
         test.setTimeout(35 * 60 * 1000);

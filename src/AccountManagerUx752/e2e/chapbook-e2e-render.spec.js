@@ -17,7 +17,7 @@
  * Never uses the admin user — ensureSharedTestUser + ensureChatConfig throughout.
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 
 const REST = '/AccountManagerService7/rest';
 const CB_REST = REST + '/olio/chap-book';
@@ -120,6 +120,7 @@ test.describe('ChapBook E2E Render — SD + LLM (CHAPBOOK_RENDER_TEST=1)', () =>
 
         // Ensure chatConfig so the render endpoint can resolve LLM prompts
         // (ensureChatConfig logs in as shared user internally — idempotent)
+        await requireServices(test, ['llm']);
         let cfgName = await ensureChatConfig(request, orgId);
         console.log('[render-e2e] chatConfig: ' + (cfgName || 'NOT provisioned (render will use stored sdPrompt)'));
 

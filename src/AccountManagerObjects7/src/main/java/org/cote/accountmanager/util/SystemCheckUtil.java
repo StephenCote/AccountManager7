@@ -31,6 +31,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.cote.accountmanager.io.IOContext;
 import org.cote.accountmanager.io.IOSystem;
+import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryResult;
 import org.cote.accountmanager.io.QueryUtil;
@@ -48,7 +49,10 @@ import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.ModelSchema;
+import org.cote.accountmanager.schema.type.ActionEnumType;
 import org.cote.accountmanager.schema.type.OrderEnumType;
+import org.cote.accountmanager.schema.type.OrganizationEnumType;
+import org.cote.accountmanager.schema.type.ResponseEnumType;
 import org.cote.accountmanager.schema.type.PolicyResponseEnumType;
 import org.cote.accountmanager.tools.EmbeddingUtil;
 
@@ -126,6 +130,9 @@ public final class SystemCheckUtil {
 	public static final String STATUS_WARN = "warn";
 	public static final String STATUS_FAIL = "fail";
 	public static final String STATUS_SKIP = "skip";
+	/// The deployment service switch for this check's service is off: no probe is made (latency 0),
+	/// and neither overall() nor summary() counts it as degraded.
+	public static final String STATUS_DISABLED = "disabled";
 	public static final String OVERALL_OK = "ok";
 	public static final String OVERALL_DEGRADED = "degraded";
 	public static final String OVERALL_FAIL = "fail";
@@ -152,9 +159,11 @@ public final class SystemCheckUtil {
 	public static final String REASON_WIDTH_MISMATCH = "width_mismatch";
 	public static final String REASON_IN_PROGRESS = "in_progress";
 	public static final String REASON_UNREADABLE = "unreadable";
+	public static final String REASON_DISABLED = "disabled";
 
-	public static final String PROPAGATION = "Edits made through the generic model API, the console or another server instance"
-		+ " appear here after at most 30 s (server configuration cache) + 60 s (this report), or on the next Run.";
+	public static final String PROPAGATION = "Edits (server URLs and the service on/off switches) made through the generic model API,"
+		+ " the console or another server instance take effect in the running server within 30 s (server configuration cache)"
+		+ " and appear here after at most 30 s + 60 s (this report), or on the next Run. A switch toggled here takes effect at once.";
 
 	private static final String DETAIL_NO_DEEP_FORM = " This check has no deep form; the standard probe was run.";
 
@@ -360,9 +369,18 @@ public final class SystemCheckUtil {
 				degraded.add(name);
 			}
 		}
+		/// The switched-off services, by switch name (all seven, including the switch-only llm and voice.stt).
+		/// Names only - the same disclosure class as `degraded`. Never counted as degraded.
+		List<String> disabled = new ArrayList<>();
+		for(Map.Entry<String, Boolean> e : ServerConfigUtil.listServiceSwitches().entrySet()) {
+			if(!Boolean.TRUE.equals(e.getValue())) {
+				disabled.add(e.getKey());
+			}
+		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("status", overall(dep.checks, Collections.emptyList()));
 		out.put("degraded", degraded);
+		out.put("disabled", disabled);
 		out.put("checkedAt", dep.checkedAt);
 		return out;
 	}
@@ -462,10 +480,15 @@ public final class SystemCheckUtil {
 				refs.add(cfg);
 			}
 		}
+		Map<String, Object> row = connectionRow(conn, refs, systemAdmin);
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
+			/// The llm switch is off: no probe, no deep chat, no flag acquired.
+			row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE));
+			return row;
+		}
 		if(deep) {
 			acquire(DEEP_CHAT_BUSY);
 		}
-		Map<String, Object> row = connectionRow(conn, refs, systemAdmin);
 		Map<String, Object> result;
 		if(deep) {
 			result = waitDeepChat(user, connId, refs);
@@ -491,7 +514,12 @@ public final class SystemCheckUtil {
 			throw new AdminMaintenanceException(403, "The vectors check is shown to /System administrators only");
 		}
 		Map<String, Object> check;
-		if(deep && CHECK_EMBEDDING.equals(name)) {
+		String svc = serviceFor(name);
+		if(svc != null && !ServerConfigUtil.isEnabled(svc)) {
+			/// Switched off: report disabled, probe nothing, acquire no deep flag.
+			check = disabledCheck(name, defaults, deep ? DEPTH_DEEP : DEPTH_PROBE);
+		}
+		else if(deep && CHECK_EMBEDDING.equals(name)) {
 			acquire(DEEP_EMBED_BUSY);
 			check = awaitDeepEmbedding(liveEmbedding());
 		}
@@ -521,6 +549,15 @@ public final class SystemCheckUtil {
 	 */
 	public static Map<String, Object> testPageIndex(BaseRecord user) {
 		AdminMaintenanceUtil.requireAdministrator(user);
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM) || !ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			/// The dry run needs both an LLM (TOC + summary) and an embedding; either one off means disabled.
+			Map<String, Object> r = new LinkedHashMap<>();
+			r.put("status", STATUS_DISABLED);
+			r.put("reason", REASON_DISABLED);
+			r.put("detail", "The page index test needs the llm and embedding services; at least one is turned off for this deployment");
+			r.put("steps", new ArrayList<>());
+			return r;
+		}
 		acquire(DEEP_CHAT_BUSY);
 		Future<Map<String, Object>> f = submitAcquired(DEEP_CHAT_BUSY, deepChatExec(), () -> PageIndexUtil.dryRun(user));
 		try {
@@ -616,6 +653,10 @@ public final class SystemCheckUtil {
 
 	/// Exactly one deployment check, by name (fast form). Runs on the probe pool.
 	private static Map<String, Object> runCheck(String name, Map<String, String> defaults) {
+		String svc = serviceFor(name);
+		if(svc != null && !ServerConfigUtil.isEnabled(svc)) {
+			return disabledCheck(name, defaults, DEPTH_PROBE);
+		}
 		switch(name) {
 			case CHECK_DB:
 				return checkDb();
@@ -947,6 +988,11 @@ public final class SystemCheckUtil {
 	/// Deep embedding for the LIVE singleton: scratch EmbeddingUtil, URL/token from ServerConfigUtil (the
 	/// live values as the fallback). The caller holds DEEP_EMBED_BUSY; it is handed to the worker.
 	private static Map<String, Object> awaitDeepEmbedding(EmbeddingUtil live) {
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			/// Switched off: release the flag the caller handed us and probe nothing.
+			DEEP_EMBED_BUSY.set(false);
+			return disabledCheck(CHECK_EMBEDDING, null, DEPTH_DEEP);
+		}
 		if(live == null) {
 			DEEP_EMBED_BUSY.set(false);
 			Map<String, Object> c = newCheck(CHECK_EMBEDDING, DEPTH_DEEP, SOURCE_NONE);
@@ -967,6 +1013,9 @@ public final class SystemCheckUtil {
 	public static Map<String, Object> deepEmbedding(BaseRecord user, EmbeddingUtil live, String url, String token) {
 		long orgId = AdminMaintenanceUtil.requireAdministrator(user);
 		boolean systemAdmin = AdminMaintenanceUtil.isSystemOrganizationAdministrator(user, orgId);
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			return shape(disabledCheck(CHECK_EMBEDDING, null, DEPTH_DEEP), systemAdmin);
+		}
 		acquire(DEEP_EMBED_BUSY);
 		return shape(awaitDeep(DEEP_EMBED_BUSY, deepEmbedExec(), () -> runDeepEmbedding(live, url, token), CHECK_EMBEDDING, false), systemAdmin);
 	}
@@ -1307,11 +1356,14 @@ public final class SystemCheckUtil {
 		List<Map<String, Object>> rows = new ArrayList<>();
 		List<Future<Map<String, Object>>> futures = new ArrayList<>();
 		long start = System.currentTimeMillis();
+		/// The llm switch off: connection rows report disabled and nothing is probed (hasApiKey is still read).
+		final boolean llmOn = ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM);
+		final boolean doProbe = probe && llmOn;
 		for(Map.Entry<Long, BaseRecord> e : byId.entrySet()) {
 			List<BaseRecord> r = refs.getOrDefault(e.getKey(), Collections.emptyList());
 			rows.add(connectionRow(e.getValue(), r, systemAdmin));
 			final long cid = e.getKey();
-			futures.add(probePool().submit(() -> probe ? probeConnection(user, cid, r) : secretFacts(user, cid)));
+			futures.add(probePool().submit(() -> doProbe ? probeConnection(user, cid, r) : secretFacts(user, cid)));
 		}
 		long deadline = start + (ConnectionProbeUtil.TIMEOUT_SECONDS + 1) * 1000L;
 		for(int i = 0; i < rows.size(); i++) {
@@ -1319,12 +1371,15 @@ public final class SystemCheckUtil {
 			Map<String, Object> res = awaitMillis(futures.get(i), remaining, STATUS_FAIL);
 			Map<String, Object> row = rows.get(i);
 			applySecretFacts(row, res);
-			if(probe) {
+			if(doProbe) {
 				row.putAll(res);
+			}
+			else if(probe) {
+				row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE));
 			}
 		}
 
-		if(deep) {
+		if(deep && llmOn) {
 			/// One deep-chat worker task runs every connection whose fast probe came back ok/warn, one at a
 			/// time (LiteLLM local parallelism is 1). A connection the fast probe already failed keeps its
 			/// fast result: a deep request to an unreachable server proves nothing more.
@@ -1370,7 +1425,7 @@ public final class SystemCheckUtil {
 	private static boolean isDeploymentRecord(BaseRecord c) {
 		String name = c.get(FieldNames.FIELD_NAME);
 		String path = c.hasField(FieldNames.FIELD_GROUP_PATH) ? c.get(FieldNames.FIELD_GROUP_PATH) : null;
-		return ServerConfigUtil.isServerName(name) && ChatLibraryUtil.LIBRARY_PATH_CONNECTION.equals(path);
+		return ServerConfigUtil.isServiceName(name) && ChatLibraryUtil.LIBRARY_PATH_CONNECTION.equals(path);
 	}
 
 	private static Map<String, Object> connectionRow(BaseRecord c, List<BaseRecord> refs, boolean systemAdmin) {
@@ -1558,6 +1613,116 @@ public final class SystemCheckUtil {
 		return sp;
 	}
 
+	// ───────────────────────────────── service switches ─────────────────────────────────
+
+	/// The deployment service switch a deployment check depends on, or null for db / vectors.
+	static String serviceFor(String checkName) {
+		if(checkName == null) {
+			return null;
+		}
+		switch(checkName) {
+			case CHECK_EMBEDDING:
+			case CHECK_EMBEDDING_CONFIG:
+				return ServerConfigUtil.SERVER_EMBEDDING;
+			case ServerConfigUtil.SERVER_SD:
+			case ServerConfigUtil.SERVER_FACE:
+			case ServerConfigUtil.SERVER_TAG:
+			case ServerConfigUtil.SERVER_VOICE_TTS:
+			case ServerConfigUtil.SERVER_VOICE_STT:
+				return checkName;
+			default:
+				return null;
+		}
+	}
+
+	/// A deployment check whose service is switched off. Carries the configured target (so an admin can
+	/// still see where it would point) but makes no network call; latency 0.
+	private static Map<String, Object> disabledCheck(String name, Map<String, String> defaults, String depth) {
+		Map<String, Object> c;
+		if(ServerConfigUtil.isServerName(name) && !CHECK_EMBEDDING.equals(name)) {
+			c = resolveServer(name, defaults);
+			c.put("depth", depth);
+		}
+		else {
+			c = newCheck(name, depth, SOURCE_LIVE);
+			EmbeddingUtil live = liveEmbedding();
+			if(live != null) {
+				target(c).put("url", live.getServerUrl());
+				target(c).put("type", lower(live.getServiceType()));
+			}
+			else {
+				c.put("source", SOURCE_NONE);
+			}
+		}
+		outcome(c, STATUS_DISABLED, REASON_DISABLED, null, 0L);
+		return c;
+	}
+
+	private static Map<String, Object> disabledResult(String depth) {
+		Map<String, Object> r = probeResult(depth);
+		result(r, STATUS_DISABLED, REASON_DISABLED, "The llm service is turned off for this deployment", 0L);
+		return r;
+	}
+
+	/// GET /system/check/services: the seven switches. READ-ONLY - never reaches setEnabled or
+	/// getCreateConnectionLibrary. Administrators only; `canEdit` is true for /System administrators,
+	/// the only principals setServiceEnabled accepts.
+	public static Map<String, Object> serviceSwitches(BaseRecord user) {
+		long orgId = AdminMaintenanceUtil.requireAdministrator(user);
+		boolean systemAdmin = AdminMaintenanceUtil.isSystemOrganizationAdministrator(user, orgId);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("switches", ServerConfigUtil.listServiceSwitches());
+		out.put("names", ServerConfigUtil.serviceNames());
+		out.put("canEdit", systemAdmin);
+		out.put("propagation", PROPAGATION);
+		return out;
+	}
+
+	/// PUT /system/check/service/{name} {"enabled":bool}. 401/403 via requireAdministrator; 403 unless a
+	/// /System administrator; 400 for a name outside SERVICE_NAMES; 500 when the write fails. The write
+	/// runs as the /System admin user (the record's owner), and an audit line names the REAL caller.
+	public static Map<String, Object> setServiceEnabled(BaseRecord user, String name, boolean enabled) {
+		long orgId = AdminMaintenanceUtil.requireAdministrator(user);
+		if(!AdminMaintenanceUtil.isSystemOrganizationAdministrator(user, orgId)) {
+			throw new AdminMaintenanceException(403, "Service switches can be changed by /System administrators only");
+		}
+		if(!ServerConfigUtil.isServiceName(name)) {
+			throw new AdminMaintenanceException(400, "Unknown service name");
+		}
+		OrganizationContext sysOctx = IOSystem.getActiveContext().getOrganizationContext(OrganizationContext.SYSTEM_ORGANIZATION, OrganizationEnumType.SYSTEM);
+		if(sysOctx == null || sysOctx.getAdminUser() == null) {
+			throw new AdminMaintenanceException(500, "The /System organization is not available");
+		}
+		boolean ok = ServerConfigUtil.setEnabled(sysOctx.getAdminUser(), name, enabled);
+		String caller = user.get(FieldNames.FIELD_NAME) + " (#" + idOf(user) + ", org #" + orgId + ")";
+		logger.info("[SERVICE-SWITCH] " + caller + " set " + name + "=" + (enabled ? "on" : "off") + (ok ? "" : " - FAILED"));
+		auditSwitch(user, name, enabled, ok);
+		if(!ok) {
+			throw new AdminMaintenanceException(500, "The service switch could not be saved");
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("name", name);
+		out.put("enabled", ServerConfigUtil.isEnabled(name));
+		out.put("switches", ServerConfigUtil.listServiceSwitches());
+		return out;
+	}
+
+	private static void auditSwitch(BaseRecord user, String name, boolean enabled, boolean ok) {
+		try {
+			BaseRecord audit = AuditUtil.startAudit(user, ActionEnumType.MODIFY, user, null);
+			if(audit == null) {
+				logger.warn("Could not open an audit for the service switch " + name);
+				return;
+			}
+			AuditUtil.closeAudit(audit, ok ? ResponseEnumType.PERMIT : ResponseEnumType.INVALID,
+				"Service switch: " + name + " set " + (enabled ? "on" : "off") + (ok ? "" : " (write failed)"));
+		}
+		catch(Exception e) {
+			/// Never let the journal entry fail the toggle that already ran.
+			logger.error("Failed to record the service switch audit: " + e.getMessage());
+		}
+	}
+
 	// ───────────────────────────────── shaping ─────────────────────────────────
 
 	/// Per-caller copy of a deployment check: a non-/System administrator never sees a URL (D5).
@@ -1596,6 +1761,8 @@ public final class SystemCheckUtil {
 		out.put("propagation", PROPAGATION);
 		out.put("checks", checks);
 		out.put("connections", cs.rows);
+		/// Named `switches`, never `services` (the Ux falls back to report.services for other data).
+		out.put("switches", ServerConfigUtil.listServiceSwitches());
 		return out;
 	}
 
@@ -1644,6 +1811,7 @@ public final class SystemCheckUtil {
 			case REASON_EMPTY_RESPONSE: return "The server answered without the expected content";
 			case REASON_IN_PROGRESS: return "A deep test is already running";
 			case REASON_UNREADABLE: return "Not readable by you";
+			case REASON_DISABLED: return "Turned off for this deployment";
 			default: return "";
 		}
 	}

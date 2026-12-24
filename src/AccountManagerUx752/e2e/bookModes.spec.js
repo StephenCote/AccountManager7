@@ -11,7 +11,7 @@
  * whether the server then reports the page stale (design §9-2 — measured, not assumed), and restores the original text.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { ensureBookStyleDescription } from './helpers/pbReader.js';
 
 const SD_ENABLED = process.env.PB_SD_TESTS === '1';
@@ -324,6 +324,7 @@ test.describe.serial('PictureBook Read | Edit modes', () => {
 
     test('[SD] a render started in Edit shows in the Read header pill and does not move the page', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 renders through SwarmUI');
+        await requireServices(test, ['sd']);
         test.skip(!book, 'no PictureBook with scene rows');
         test.setTimeout(900000);
         // The render gate needs a style description; give the fixture one only if its effective style has none.

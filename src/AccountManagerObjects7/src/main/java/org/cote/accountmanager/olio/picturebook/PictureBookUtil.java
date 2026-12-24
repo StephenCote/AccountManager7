@@ -1841,6 +1841,26 @@ public class PictureBookUtil {
     /**
      * Resolve the work record (source document) from its objectId.
      */
+    /**
+     * Admission for the extraction entry points (extract-scenes-only, extract-chunked, extract-retry-failed):
+     * the work is resolved AS THE CALLER first (404 "Work not found" for a missing or unreadable work, so a
+     * stranger never learns from a 503 that it exists), and only then are the named deployment service
+     * switches required ({@link org.cote.accountmanager.exceptions.ServiceDisabledException}, 503). Read-only.
+     * Shaped like {@link PbServiceFacade#checkChapBookPageRender}. The transport calls it BEFORE the
+     * {@code fresh} checkpoint clear, before any job submit and before the synchronous call; nothing is
+     * gated inside a job body.
+     *
+     * @return the resolved work
+     */
+    public static BaseRecord checkExtractAdmission(BaseRecord user, String workObjectId, String... services) {
+        if (user == null) throw new PictureBookException(401, "Not authenticated");
+        if (workObjectId == null || workObjectId.isBlank()) throw new PictureBookException(404, "Work not found");
+        BaseRecord work = findWork(user, workObjectId);
+        if (work == null) throw new PictureBookException(404, "Work not found");
+        org.cote.accountmanager.util.ServerConfigUtil.requireEnabled(services);
+        return work;
+    }
+
     public static BaseRecord findWork(BaseRecord user, String workObjectId) {
         Query q = QueryUtil.createQuery(ModelNames.MODEL_DATA, FieldNames.FIELD_OBJECT_ID, workObjectId);
         q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
@@ -9726,6 +9746,8 @@ public class PictureBookUtil {
         /// Resolves the scene AND authorizes the caller against the book that owns it, before any
         /// LLM call is made.
         BaseRecord scene = authorizeSceneAccess(user, sceneObjectId, SceneAccessType.WRITE);
+        /// Service gate AFTER the scene is resolved and the caller authorized, before the LLM call.
+        org.cote.accountmanager.util.ServerConfigUtil.requireEnabled(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 
         String sceneText = scene.get("text");
         Map<String, Object> sceneData = sceneText != null ? parseLlmJsonObject(sceneText) : new LinkedHashMap<>();

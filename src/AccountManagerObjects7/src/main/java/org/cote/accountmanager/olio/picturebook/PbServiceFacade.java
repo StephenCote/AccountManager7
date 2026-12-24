@@ -53,6 +53,7 @@ import org.cote.accountmanager.schema.type.PbCompositionPurposeEnumType;
 import org.cote.accountmanager.schema.type.PbModelTaskEnumType;
 import org.cote.accountmanager.schema.type.PbNodeStatusEnumType;
 import org.cote.accountmanager.schema.type.PbNodeTypeEnumType;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.schema.type.PbPageFormatEnumType;
 import org.cote.accountmanager.schema.type.PbProposalStatusEnumType;
 import org.cote.accountmanager.schema.type.PbQualityPresetEnumType;
@@ -184,6 +185,8 @@ public class PbServiceFacade {
 		DeploymentModelDefaults.Defaults defaults = DeploymentModelDefaults.current();
 		req.deploymentModel(defaults.getModel()).deploymentFlux2Model(defaults.getFlux2Model());
 
+		/// After the 400 task / style 404 checks, before the SwarmUI inventory request.
+		requireService(ServerConfigUtil.SERVER_SD);
 		ModelInventory inventory = SwarmModelInventory.forServer(apiType, sdServer);
 		ModelResolver.Resolution resolution = ModelResolver.resolve(req.build(), inventory);
 
@@ -668,12 +671,51 @@ public class PbServiceFacade {
 	 *
 	 * @return the executor's artifact + run DTO, plus {@code executed=true}
 	 */
+	// ─── deployment service gates ───────────────────────────────────────────────
+
+	/**
+	 * Refuse with {@link org.cote.accountmanager.exceptions.ServiceDisabledException} (503) when any named
+	 * deployment service switch is off. Each facade entry calls it with its OWN explicit service set, AFTER
+	 * requireBook / requireBookUpdate / requireSceneOfBook / config resolution / requireRenderableStyle and
+	 * BEFORE ensureWorkflow or any submit (architecture.md "gates sit after authorization and existence
+	 * checks"); never inside a job body or node executor, so a switch flipped mid-run does not abort admitted work.
+	 */
+	static void requireService(String... services) {
+		ServerConfigUtil.requireEnabled(services);
+	}
+
+	/**
+	 * The services one node kind needs when it is executed on its own (requestRegenerate, testNode): the prompt
+	 * nodes are LLM calls; the image nodes are SD renders. Any other kind is refused later by the executor's
+	 * own 501, so it needs no service here.
+	 */
+	static String[] servicesForNode(BaseRecord node) {
+		PbNodeTypeEnumType t = (node != null && node.hasField(OlioFieldNames.FIELD_PB_NODE_TYPE) ? node.getEnum(OlioFieldNames.FIELD_PB_NODE_TYPE) : null);
+		if(t == null) {
+			return new String[0];
+		}
+		switch(t) {
+			case SCENE_PROMPT:
+			case LANDSCAPE_PROMPT:
+				return new String[] { ServerConfigUtil.SERVER_LLM };
+			case PORTRAIT:
+			case LANDSCAPE:
+			case RENDER_PLAN:
+			case LOCATION:
+			case COMPOSITE:
+				return new String[] { ServerConfigUtil.SERVER_SD };
+			default:
+				return new String[0];
+		}
+	}
+
 	public static Map<String, Object> requestRegenerate(BaseRecord user, String bookObjectId, String nodeObjectId,
 			String sdApiType, String sdServer) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "regenerate a node");
 		BaseRecord workflow = requireWorkflow(user, book);
 		BaseRecord node = requireNodeOfBook(user, workflow, nodeObjectId);
+		requireService(servicesForNode(node));
 		/// Only a scene render node (V3 RENDER_PLAN, PB1 COMPOSITE) needs the style; a portrait, prompt or location
 		/// regenerate does not render a scene.
 		PbNodeTypeEnumType regenType = (node.hasField(OlioFieldNames.FIELD_PB_NODE_TYPE) ? node.getEnum(OlioFieldNames.FIELD_PB_NODE_TYPE) : null);
@@ -787,6 +829,7 @@ public class PbServiceFacade {
 			validateVariants(user, book, null, variants));
 		/// After the book / update / scene gates and the request's own 404 / 400, before any node or run is written.
 		requireRenderableStyle(user, book, "render a scene plan");
+		requireService(ServerConfigUtil.SERVER_SD);
 		return executePlanScene(user, book, scene, sdu, opts, null);
 	}
 
@@ -918,6 +961,9 @@ public class PbServiceFacade {
 			validateVariants(user, book, null, variants));
 		/// After the book / update / scene gates and the request's own 404 / 400, before the workflow or node is written.
 		requireRenderableStyle(user, book, "render a scene");
+		/// The submitted run plans the terminal's upstream closure, which can include SCENE_PROMPT /
+		/// LANDSCAPE_PROMPT (LLM) nodes as well as the SD renders.
+		requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		/// After the gates: the workflow and the scene's terminal are created on first use (P10-B 1), as the
 		/// book's updater - the same pattern executePlanScene has always followed for Plan & generate.
 		BaseRecord workflow = ensureWorkflow(user, book);
@@ -962,6 +1008,7 @@ public class PbServiceFacade {
 		PbRenderPlanUtil.PlanOptions opts = new PbRenderPlanUtil.PlanOptions(null, false, null, null, cfg, null)
 			.withBackgroundRegen(true);
 		requireRenderableStyle(user, book, "regenerate a scene background");
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("sceneObjectId", scene.get(FieldNames.FIELD_OBJECT_ID));
@@ -1107,6 +1154,7 @@ public class PbServiceFacade {
 			validateVariants(user, book, null, variants));
 		/// After the book gates, the no-scenes 409 and the request's own 404 / 400, before any node is materialized.
 		requireRenderableStyle(user, book, "render the book");
+		requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		List<Long> terminals = new ArrayList<>();
 		int materialized = 0;
@@ -1184,6 +1232,8 @@ public class PbServiceFacade {
 			throw new PictureBookException(409, "Page " + scene.get(OlioFieldNames.FIELD_PB_SCENE_INDEX)
 				+ " has no prompt; set or generate its landscape prompt before rendering it");
 		}
+		/// The page renders its existing prompt: SD only.
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = requireChapBookWorkflow(user, book);
 		BaseRecord node = ensureChapBookPageNode(user, book, workflow, scene);
 		Boolean pinned = node.get(OlioFieldNames.FIELD_PB_PINNED);
@@ -1236,6 +1286,8 @@ public class PbServiceFacade {
 		if(prompted.isEmpty()) {
 			throw new PictureBookException(409, "No page of this book has a prompt yet; set or generate the landscape prompts before rendering it");
 		}
+		/// Pages render their existing prompt: SD only.
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = requireChapBookWorkflow(user, book);
 		List<Long> terminals = new ArrayList<>();
 		List<String> nodeObjectIds = new ArrayList<>();
@@ -1516,6 +1568,8 @@ public class PbServiceFacade {
 		requireBookUpdate(user, book, "resume a run");
 		BaseRecord workflow = requireWorkflow(user, book);
 		BaseRecord run = requireRunOfBook(user, workflow, runObjectId);
+		/// A resume is a NEW admission (the interrupted run's switches were checked when it was first submitted).
+		requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		return PbRenderJobUtil.resume(user, book, workflow, run, sdApiType, sdServer);
 	}
 
@@ -4548,6 +4602,7 @@ public class PbServiceFacade {
 		requireBookUpdate(user, book, "test a node");
 		BaseRecord workflow = requireWorkflow(user, book);
 		BaseRecord node = requireNodeOfBook(user, workflow, nodeObjectId);
+		requireService(servicesForNode(node));
 		return PbNodeExecutor.executeNode(user, book, workflow, node, sdApiType, sdServer);
 	}
 
@@ -4723,6 +4778,7 @@ public class PbServiceFacade {
 			String chatConfigName) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "describe a location");
+		requireService(ServerConfigUtil.SERVER_LLM);
 		PbLocationUtil.DescribeResult r = PbLocationUtil.describeLocation(user, book, locationObjectId, chatConfigName);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -4808,6 +4864,7 @@ public class PbServiceFacade {
 		requireBookUpdate(user, book, "render a location");
 		BaseRecord[] subject = requireLocationSubject(user, book, locationObjectId, variantObjectId);
 		PbLocationUtil.requireUnlocked(subject[0], "render it");
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		Map<String, Object> out = new LinkedHashMap<>();
 		BaseRecord node = ensureLocationNode(user, book, workflow, subject[0], subject[1], out);
@@ -4830,6 +4887,7 @@ public class PbServiceFacade {
 		requireBookUpdate(user, book, "render a location");
 		BaseRecord[] subject = requireLocationSubject(user, book, locationObjectId, variantObjectId);
 		PbLocationUtil.requireUnlocked(subject[0], "render it");
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		Map<String, Object> out = new LinkedHashMap<>();
 		BaseRecord node = ensureLocationNode(user, book, workflow, subject[0], subject[1], out);
@@ -4861,6 +4919,7 @@ public class PbServiceFacade {
 	public static Map<String, Object> proposeLocations(BaseRecord user, String bookObjectId, String chatConfigName) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "propose locations");
+		requireService(ServerConfigUtil.SERVER_LLM);
 		PbLocationUtil.LocationPassResult r = PbLocationUtil.proposeLocations(user, book, chatConfigName);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -4877,6 +4936,7 @@ public class PbServiceFacade {
 	public static Map<String, Object> requestProposeLocations(BaseRecord user, String bookObjectId, String chatConfigName) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "propose locations");
+		requireService(ServerConfigUtil.SERVER_LLM);
 		return PbComposeJobUtil.submitProposeLocations(user, book, chatConfigName);
 	}
 
@@ -4912,6 +4972,13 @@ public class PbServiceFacade {
 		if(quickStart) {
 			requireRenderableStyle(user, book, "quick-start render");
 		}
+		/// Compose is an LLM pass; a quick start also renders the composed scenes (SD).
+		if(quickStart) {
+			requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+		}
+		else {
+			requireService(ServerConfigUtil.SERVER_LLM);
+		}
 		return PbComposeJobUtil.submitCompose(user, book, quickStart, force, chatConfigName, sdApiType, sdServer, dataPath);
 	}
 
@@ -4936,6 +5003,7 @@ public class PbServiceFacade {
 		BaseRecord scene = requireSceneOfBook(user, book, sceneObjectId);
 		PbComposeJobUtil.requireNotComposing(bookObjectId);
 		BaseRecord cfg = PbComposeJobUtil.resolveChatConfig(user, chatConfigName);
+		requireService(ServerConfigUtil.SERVER_LLM);
 		PbComposeUtil.ComposeResult r = PbComposeUtil.composeSceneMigratedFirst(user, book, scene, cfg, force, null, dataPath);
 		PbComposeUtil.staleAfterCompose(user, scene, r);
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -4977,6 +5045,11 @@ public class PbServiceFacade {
 		}
 		BaseRecord book = requireBook(user, pb2BookObjectId);
 		requireBookUpdate(user, book, "import scenes");
+		/// The work's existence comes first (404), then the switch, then the import's writes.
+		if(PictureBookUtil.findWork(user, workObjectId) == null) {
+			throw new PictureBookException(404, "Work not found");
+		}
+		requireService(ServerConfigUtil.SERVER_LLM);
 		BaseRecord meta = PictureBookUtil.createFromScenes(user, workObjectId, chatConfigName, genre, bookName, sceneList,
 			charDataList, dataPath, pb2BookObjectId);
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -5943,6 +6016,7 @@ public class PbServiceFacade {
 			String chatConfigName, String dataPath) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "modify the wardrobe");
+		requireService(ServerConfigUtil.SERVER_LLM);
 		PbWardrobeUtil.CreateResult r = PbWardrobeUtil.createAlternate(user, book, characterObjectId, description, chatConfigName, dataPath);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -6012,6 +6086,7 @@ public class PbServiceFacade {
 		if(sdu == null) {
 			throw new PictureBookException(500, "SD server not configured; a wardrobe reference is rendered by the SD backend");
 		}
+		requireService(ServerConfigUtil.SERVER_SD);
 		return PbComposeJobUtil.submitApparelReference(user, book, cp.get(FieldNames.FIELD_OBJECT_ID), apparel.get(FieldNames.FIELD_OBJECT_ID), sdu, sdServer);
 	}
 
@@ -6578,6 +6653,8 @@ public class PbServiceFacade {
 		}
 		else if(mode == PbCoverUtil.Mode.AUTO) {
 			cfg = PbComposeJobUtil.resolveChatConfig(user, chatConfigName);
+			/// Only the AUTO mode composes the cover with the LLM; FROM_SCENE / BLANK are DB-only.
+			requireService(ServerConfigUtil.SERVER_LLM);
 		}
 		PbCoverUtil.CoverResult r = PbCoverUtil.getCreate(user, book, purpose, mode, sceneObjectId, cfg, dataPath);
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -6639,6 +6716,7 @@ public class PbServiceFacade {
 		PbCompositionPurposeEnumType purpose = PbCoverUtil.purposeOf(purposeWord);
 		BaseRecord comp = requireCover(user, book, purpose);
 		requireCoverHost(book, comp, purpose);
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -6664,6 +6742,7 @@ public class PbServiceFacade {
 		PbCompositionPurposeEnumType purpose = PbCoverUtil.purposeOf(purposeWord);
 		BaseRecord comp = requireCover(user, book, purpose);
 		requireCoverHost(book, comp, purpose);
+		requireService(ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));

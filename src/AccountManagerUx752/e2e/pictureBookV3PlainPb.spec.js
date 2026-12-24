@@ -31,7 +31,7 @@
  * test-results/pf9-plain/ so it can be opened and looked at.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { ensureBookStyleDescription } from './helpers/pbReader.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -317,6 +317,7 @@ test.describe('PictureBook V3 PF-9 — plain-PB (STORY) render path over REST', 
 
     test('[SD] render 1: an un-forced POST /scene/{id}/render on a fresh STORY scene plans L, completes DONE_UNVERIFIED with an inputHash and artifact revision 1', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD renders');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'STORY book seeded in beforeAll').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -372,6 +373,7 @@ test.describe('PictureBook V3 PF-9 — plain-PB (STORY) render path over REST', 
 
     test('PF-9 proof: an un-forced render of the now-current scene is refused 409 "(1 reused, 0 pinned)"; pinned, even a forced render is refused 409 "Node … is pinned"', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the render from test 1');
+        await requireServices(test, ['sd']);
         expect(r1.artifactObjectId, 'render 1 produced an artifact').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -421,6 +423,7 @@ test.describe('PictureBook V3 PF-9 — plain-PB (STORY) render path over REST', 
 
     test('[SD] render 2: ?force=true on the current scene re-rolls L; revision 2 supersedes revision 1 and is the page\'s image', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the render from test 1');
+        await requireServices(test, ['sd']);
         expect(r1.artifactObjectId, 'render 1 produced an artifact').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -479,6 +482,7 @@ test.describe('PictureBook V3 PF-9 — plain-PB (STORY) render path over REST', 
 
     test('reader: the PB2 reader shows the forced image for the STORY scene (chip Review, no stale badge, button Re-render)', async ({ page }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the renders from tests 1 and 3');
+        await requireServices(test, ['sd']);
         expect(r2.artifactObjectId, 'render 2 produced an artifact').toBeTruthy();
         await loginAsSharedUser(page);
         await openReader(page, bookObjectId);

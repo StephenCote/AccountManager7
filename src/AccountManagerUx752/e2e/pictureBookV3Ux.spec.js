@@ -37,7 +37,7 @@
  * test-results/p110/ so it can be opened and looked at.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
 
@@ -333,6 +333,7 @@ test.describe('PictureBook V3 P1-10 — Phase 1 exit criteria through the reader
 
     test('[SD] criterion 1: a scene render started in the reader keeps running after the reader is left, and the scene shows its image on return', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD renders');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'ChapBook seeded in beforeAll').toBeTruthy();
         const PB = REST + '/olio/picture-book/' + bookObjectId;
 
@@ -467,6 +468,7 @@ test.describe('PictureBook V3 P1-10 — Phase 1 exit criteria through the reader
 
     test('[SD] criterion 1b: Re-render on a current scene is forced (?force=true re-rolls the node); on a pinned scene the pin wins and only "Unpin and re-render" unpins', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the render from criterion 1');
+        await requireServices(test, ['sd']);
         expect(c1.outcomes && c1.outcomes.L && c1.outcomes.L.artifactObjectId, 'criterion 1 rendered P and L').toBeTruthy();
         const PB = REST + '/olio/picture-book/' + bookObjectId;
         const isRender = r => r.request().method() === 'POST' && r.url().includes('/scene/' + fx.scene.objectId + '/render');
@@ -718,6 +720,7 @@ test.describe('PictureBook V3 P1-10 — Phase 1 exit criteria through the reader
 
     test('[SD] criterion 3: editing the bound character shows "Affected scenes: 1" + "1 stale" in the character manager, and the reader chip turns Stale', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the render from criterion 1');
+        await requireServices(test, ['sd']);
         expect(c1.outcomes && c1.outcomes.L && c1.outcomes.L.artifactObjectId, 'criterion 1 rendered P and L').toBeTruthy();
         const PB = REST + '/olio/picture-book/' + bookObjectId;
 
@@ -913,6 +916,7 @@ test.describe('PictureBook V3 P1-10 — criterion 4: ChapBook per-page Re-render
 
     test('[SD] criterion 4: "Re-render this page" on a pinned page shows the 409 in an "Unpin and re-render" confirm; declining leaves it pinned, accepting unpins and renders', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'Set PB_SD_TESTS=1 to run the live .39 render');
+        await requireServices(test, ['sd']);
         const PB = REST + '/olio/picture-book/' + c4.book;
         const isGenerate = r => r.request().method() === 'POST' && r.url().includes('/chap-book/scene/' + c4.scene.objectId + '/generate');
         const pinCalls = [];

@@ -209,7 +209,7 @@ public class ModelService {
 			logger.warn("PATCH " + imp.getSchema() + " rejected (" + ret + "): " + msg);
 			return Response.status(status).entity(errorBody((msg != null ? msg : "Update was not applied") + " (" + ret + ")")).build();
 		}
-		if(ms.isVectorize() && VectorUtil.isVectorSupported()) {
+		if(ms.isVectorize() && VectorUtil.isEmbeddingEnabled()) {
 			try {
 				IOSystem.getActiveContext().getVectorUtil().createVectorStore(imp, ChunkEnumType.WORD, 500);
 			} catch (FieldException e) {
@@ -304,7 +304,7 @@ public class ModelService {
 		if(oop != null) {
 			ops = oop.copyRecord(outFields.toArray(new String[0])).toFullString();
 			ModelSchema ms = RecordFactory.getSchema(oop.getSchema());
-			if(ms.isVectorize() && VectorUtil.isVectorSupported()) {
+			if(ms.isVectorize() && VectorUtil.isEmbeddingEnabled()) {
 				try {
 					IOSystem.getActiveContext().getVectorUtil().createVectorStore(oop, ChunkEnumType.WORD, 500);
 				} catch (FieldException e) {

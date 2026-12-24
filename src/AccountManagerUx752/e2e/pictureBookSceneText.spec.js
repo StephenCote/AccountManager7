@@ -21,7 +21,7 @@
  * every assertion runs as e2etest_shared.
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig, ensurePath } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, ensurePath, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -79,6 +79,7 @@ test.describe.serial('PictureBook — scene text persists from extraction to rea
     test.beforeAll(async ({ request }) => {
         fs.mkdirSync(OUT_DIR, { recursive: true });
         await ensureSharedTestUser(request);
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null);
         expect(typeof chatConfigName, 'ensureChatConfig must yield a config name').toBe('string');
         await apiLoginShared(request);

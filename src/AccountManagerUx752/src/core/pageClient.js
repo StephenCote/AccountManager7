@@ -377,6 +377,11 @@ function forceLogin() {
 }
 // Let am7client's 401 handler clear the session (page lives here, not in am7client).
 am7client.forceLogin = forceLogin;
+// A deployment service switch is off (503 service_disabled): show the server's own sentence. Identical
+// toasts collapse into one (addToast de-duplicates by type + message), so a polling caller cannot flood.
+am7client.onServiceDisabled = function (info) {
+    if (info && info.message) addToast("warn", info.message, 8000);
+};
 
 async function wssSend(name, message, recipient, schema) {
     try {

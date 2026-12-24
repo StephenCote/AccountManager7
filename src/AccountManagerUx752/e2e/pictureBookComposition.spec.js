@@ -29,7 +29,7 @@
  *     npx playwright test e2e/pictureBookComposition.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -860,6 +860,7 @@ test.describe('empty-state compose and Re-compose against the live LLM (PB_LLM_T
 
     test.beforeAll(async ({ request }) => {
         test.setTimeout(5 * 60 * 1000);
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null, { configName: PICKER_CONFIG_NAME });
         expect(chatConfigName, 'chatConfig provisioned via resolveChatRoute()').toBe(PICKER_CONFIG_NAME);
         console.log(TAG + ' LLM tier chat config: ' + chatConfigName);
@@ -942,12 +943,14 @@ test.describe('empty-state compose and Re-compose against the live LLM (PB_LLM_T
 // ────────────────────────────── SD tier ──────────────────────────────
 test.describe('Compose book… with Quick start: the job runs on the page to a DRAFT per scene (PB_SD_TESTS=1)', () => {
     test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 not set — live SD Quick start from the board skipped (a skip, not a pass)');
+    test.beforeAll(async () => { await requireServices(test, ['llm', 'sd']); });
     test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set — Quick start needs the LLM tier (a skip, not a pass)');
 
     let chatConfigName;
 
     test.beforeAll(async ({ request }) => {
         test.setTimeout(5 * 60 * 1000);
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null, { configName: PICKER_CONFIG_NAME });
         expect(chatConfigName, 'chatConfig provisioned via resolveChatRoute()').toBe(PICKER_CONFIG_NAME);
     });

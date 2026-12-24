@@ -103,6 +103,15 @@ LIMIT ?
 		DBUtil du = IOSystem.getActiveContext().getDbUtil();
 		return (du.isEnableVectorExtension() && du.getConnectionType() == ConnectionEnumType.POSTGRE);
 	}
+
+	/// Vector support in the database AND the deployment `embedding` service switch on. Every vector
+	/// CREATE or SEARCH call site checks this; DELETE paths stay on isVectorSupported (removing stale
+	/// vectors is not an embedding call). With the switch off, plain record / memory / chat vector
+	/// writes are SKIPPED silently and nothing backfills them later; explicit embedding operations
+	/// refuse with 503 at their entry points instead.
+	public static boolean isEmbeddingEnabled() {
+		return isVectorSupported() && ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING);
+	}
 	private static String[] vectorModels = new String[0];
 	public static String[] getVectorModels(){
 		if(vectorModels.length == 0) {
@@ -172,6 +181,12 @@ LIMIT ?
 	}	
 	private List<BaseRecord> findByEmbedding(BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
 		List<BaseRecord> content = new ArrayList<>();
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			/// Backstop: the embedding switch is off, so no query embedding is made. Explicit search entry
+			/// points refuse with 503 before reaching here.
+			logger.info("[SERVICE-GATE] embedding=off: vector search skipped");
+			return content;
+		}
 		long id = 0L;
 		String refType = null;
 		if(model != null) {
@@ -311,7 +326,12 @@ LIMIT ?
 	
 	public List<BaseRecord> createVectorStore(BaseRecord model, ChunkEnumType chunkType, int chunkSize) throws FieldException {
 
-		
+		/// Embedding switch off: skip BEFORE the replace-delete below, so an existing store is never
+		/// destroyed and replaced with nothing. Empty list, never null.
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			logger.info("[SERVICE-GATE] embedding=off: vector store creation skipped");
+			return new ArrayList<>();
+		}
 		if(model == null) {
 			throw new FieldException("Model is null");
 		}
@@ -330,6 +350,10 @@ LIMIT ?
 	}
 
 	public List<BaseRecord> createVectorStore(BaseRecord model, String content, ChunkEnumType chunkType, int chunkSize) throws FieldException {
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			logger.info("[SERVICE-GATE] embedding=off: vector store creation skipped");
+			return new ArrayList<>();
+		}
 
 		List<BaseRecord> chunkRecs = new ArrayList<>();
 		List<String> chunks = Arrays.asList(new String[] {content});

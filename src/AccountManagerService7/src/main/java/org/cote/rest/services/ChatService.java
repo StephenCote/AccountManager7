@@ -485,17 +485,24 @@ public class ChatService {
 			logger.warn("Uid already used in a chat");
 			return Response.status(404).entity(null).build();
 		}
+
+		/// Shared admission (ChatUtil): find as caller -> 404 -> OpenAIRequest -> [stop] exempt -> llm switch
+		/// (503 via ServiceDisabledExceptionMapper). The uid is tracked only after admission.
+		ChatUtil.ChatAdmission adm = ChatUtil.admitChatRequest(user, chatReq.get(FieldNames.FIELD_OBJECT_ID),
+			chatReq.get(FieldNames.FIELD_MESSAGE), chatReq.get(FieldNames.FIELD_DATA));
+		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.NOT_FOUND) {
+			return Response.status(404).entity(null).build();
+		}
+		adm.throwIfRefused();
 		ChatUtil.getChatTrack().add(chatReq.getUid());
-
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatReq.get(FieldNames.FIELD_OBJECT_ID));
-		q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-		q.planMost(false);
-		ChatRequest vChatReq = new ChatRequest(IOSystem.getActiveContext().getAccessPoint().find(user, q));
-
-		vChatReq.setValue(FieldNames.FIELD_DATA, chatReq.get(FieldNames.FIELD_DATA));
-		vChatReq.setValue(FieldNames.FIELD_MESSAGE, chatReq.get(FieldNames.FIELD_MESSAGE));
-		
-		OpenAIRequest req = ChatUtil.getOpenAIRequest(user, vChatReq);
+		ChatRequest vChatReq = adm.getChatRequest();
+		OpenAIRequest req = adm.getRequest();
+		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.STOP) {
+			/// [stop] is a control signal: the blocking REST turn has nothing to stop and must not send
+			/// "[stop]" to the model as a user message. Return the stored response unchanged.
+			ChatResponse sres = ChatUtil.getChatResponse(user, req, vChatReq);
+			return Response.status((sres != null ? 200 : 404)).entity(sres != null ? sres.toFullString() : null).build();
+		}
 		/// REST /text endpoint must block for the response — streaming is handled
 		/// by the WebSocket path.  Force buffer mode regardless of chatConfig.stream.
 		if(req != null) {
@@ -942,9 +949,15 @@ public class ChatService {
 				return Response.status(404).entity("{\"error\":\"Context object not found in session\"}").build();
 			}
 
+			/// An explicit summarization: refused (503) when embedding or llm is off, after the session and
+			/// context object are resolved, before autoSummarize (whose recreate would delete the old summary).
+			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
+
 			/// Force re-summarize with recreate=true
 			boolean started = autoSummarize(user, chatReq, contextObj, true);
 			return Response.status(200).entity("{\"started\":" + started + "}").build();
+		} catch (org.cote.accountmanager.exceptions.ServiceDisabledException e) {
+			throw e;
 		} catch (Exception e) {
 			logger.error("Error retrying summarization", e);
 			return Response.status(500).entity("{\"error\":\"" + e.getMessage() + "\"}").build();
@@ -1246,6 +1259,13 @@ public class ChatService {
 	}
 
 	private boolean autoSummarize(BaseRecord user, BaseRecord chatReq, BaseRecord contextObj, boolean recreate) {
+		/// Quiet check FIRST - before summarizingRefs.put and runAsync below. The background trigger does nothing
+		/// while embedding (or llm) is off: no placeholder is written, so it retries once the services are on.
+		if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING) || !ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
+			logger.info("[SERVICE-GATE] auto-summarize skipped (embedding=" + ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)
+				+ ", llm=" + ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM) + ")");
+			return false;
+		}
 		try {
 			String content = DocumentUtil.getStringContent(contextObj);
 			if (content == null || content.isEmpty()) {
@@ -1411,6 +1431,8 @@ public class ChatService {
 		if (chatConfigObjectId != null && !chatConfigObjectId.isEmpty()) {
 			chatConfig = OlioUtil.getFullRecord(findByObjectId(user, "olio.llm.chatConfig", chatConfigObjectId));
 		}
+		/// Planning and the steps are LLM calls: gate after validation and config resolution, before submit.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
 
 		if (async) {
 			final BaseRecord fChatConfig = chatConfig;
@@ -1567,6 +1589,11 @@ public class ChatService {
 			logger.error("generateScene: Both systemCharacter and userCharacter must be set on chatConfig");
 			return Response.status(400).entity("{\"error\":\"Both characters must be set\"}").build();
 		}
+
+		/// Service gate: after the compositeMode 400, the session 404 and the config/character 400s, before any
+		/// Chat is built or SD work starts (TestChatSceneCompositeModeGate pins this order). The scene prompt is an
+		/// LLM call and the images are SD renders.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 
 		Chat chat = ChatUtil.getChat(user, chatReq, Boolean.parseBoolean(context.getInitParameter("task.defer.remote")));
 

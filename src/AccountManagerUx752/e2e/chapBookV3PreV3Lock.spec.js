@@ -38,6 +38,7 @@
 import { test, expect } from '@playwright/test';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
+import { requireServices } from './helpers/api.js';
 import {
     ensureSharedTestUser, restLoginShared,
     ensurePoemsGroup, ensurePoem, createChapBook, bookPages, sceneByObjectId,
@@ -149,6 +150,7 @@ test.describe('V3 check 3 — pre-V3 ChapBook renders a page in V3 with its lock
 
     test('scene-only lock (no composition) is rendered verbatim on v3', async ({ request }) => {
         test.skip(!SD_ENABLED, 'set PB_SD_TESTS=1 to run the live SD check');
+        await requireServices(test, ['sd']);
         test.setTimeout(TEST_TIMEOUT_MS);
 
         // ── 0. A fresh ChapBook in the pre-V3 shape ──

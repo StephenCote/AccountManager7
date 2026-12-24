@@ -37,7 +37,7 @@
  * as e2etest_shared.
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import { login, screenshot } from './helpers/auth.js';
 import fs from 'fs';
 import path from 'path';
@@ -165,6 +165,7 @@ test.describe('PictureBook wizard — failed passages are explained and retried 
         });
         try {
             await ensureSharedTestUser(ctx);
+            await requireServices(test, ['llm']);
             const slowConfig = await ensureChatConfig(ctx, null, {
                 configName: SLOW_CONFIG, connectionName: SLOW_CONN, requestTimeout: RETRY_SLOW_TIMEOUT_S
             });

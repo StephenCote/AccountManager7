@@ -1841,7 +1841,9 @@ async function pb2GenerateFromPlan() {
         pb2Plan.rendering = false;
         pb2NoteStyleRefusal(e);
         pb2Plan.error = (e && e.message) || 'Could not render the scene';
-        if (!pb2Plan.open) page.toast('error', pb2Plan.error);
+        // A switched-off service (wfFetch sets e.reason 'service_disabled' and e.message to the server's sentence)
+        // is a warning, not an error.
+        if (!pb2Plan.open) page.toast(e && e.reason === 'service_disabled' ? 'warn' : 'error', pb2Plan.error);
         m.redraw();
     }
 }

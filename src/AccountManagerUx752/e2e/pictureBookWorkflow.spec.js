@@ -22,7 +22,7 @@
  * need a PB1 book.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
 import { randomUUID } from 'crypto';
@@ -1094,6 +1094,7 @@ test.describe('Workflow Canvas — real PB2 book', () => {
 
     test('[SD] POST /node/{id}/regenerate renders a portrait node; a charPerson PATCH surfaces it as refDrift on GET /stale', async ({ request }) => {
         test.skip(!SD_RENDER_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render through the executor');
+        await requireServices(test, ['sd']);
         test.skip(!wfPb2BookObjectId, 'wfPb2BookObjectId not seeded');
         test.setTimeout(480000);
 
@@ -1290,6 +1291,7 @@ test.describe('Workflow Canvas — real PB2 book', () => {
     // completion, then reads the run row, the node and the artifact bytes back from the server.
     test('[SD] P1-6 POST /scene/{id}/render is a 202 async job; the render completes after the submitting page is closed', async ({ page, request }) => {
         test.skip(!SD_RENDER_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render through the async job');
+        await requireServices(test, ['sd']);
         test.skip(!wfPb2BookObjectId, 'wfPb2BookObjectId not seeded');
         test.setTimeout(600000);
 

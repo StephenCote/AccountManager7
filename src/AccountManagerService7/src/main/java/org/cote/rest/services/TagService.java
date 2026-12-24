@@ -82,6 +82,9 @@ public class TagService {
 		ImageTagResponse imageTagResponse = null;
 		BaseRecord data = getFullData(user, "data.data", objectId, true);
 		if (data != null && data.get(FieldNames.FIELD_CONTENT_TYPE) != null && ((String) data.get(FieldNames.FIELD_CONTENT_TYPE)).startsWith("image/")) {
+			/// tag switch after the image is resolved as the caller (a missing/unreadable image keeps its 404),
+			/// before the thumbnail write and the tagger call. Serves both GET /tag/{id} and /tag/apply/{id}.
+			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_TAG);
 			try {
 				BaseRecord thumb = ThumbnailUtil.getCreateThumbnail(data,  768, 768);
 				if (thumb == null) {

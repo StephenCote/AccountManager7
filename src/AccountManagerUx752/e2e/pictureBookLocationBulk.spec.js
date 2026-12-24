@@ -17,7 +17,7 @@
  *     npx playwright test e2e/pictureBookLocationBulk.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { loginAsSharedUser } from './helpers/chapbook.js';
 
 const REST = '/AccountManagerService7/rest';
@@ -169,6 +169,7 @@ test('Accept all accepts every open proposal from a live location pass', async (
 
 test('Render all renders every location one after another; Approve all renders approves them', async ({ page }) => {
     test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 renders on the live SD backend');
+    await requireServices(test, ['sd']);
     test.setTimeout(30 * 60 * 1000);
     const targets = (await listLocations()).filter(l => !l.locked && !l.approvedRenderObjectId && !(l.node && (l.node.chain || []).length));
     console.log(TAG + ' render targets: ' + targets.map(l => l.name).join(' | '));
@@ -204,6 +205,7 @@ test('Render all renders every location one after another; Approve all renders a
 
 test('rejecting a location\'s only render, then Render, renders it again (no "Nothing to render … current")', async ({ page }) => {
     test.skip(!SD_ENABLED, 'PB_SD_TESTS=1 renders on the live SD backend');
+    await requireServices(test, ['sd']);
     test.setTimeout(15 * 60 * 1000);
     const loc = await expectStatus(await api.post(PB + '/' + bookObjectId + '/locations', { data: { name: 'Reject Harbour', description: 'A grey harbour wall in fog, gulls on the bollards.', kind: 'exterior' } }), 200, 'POST location');
     const sub = await expectStatus(await api.post(PB + '/' + bookObjectId + '/location/' + loc.objectId + '/render'), 202, 'POST render 1');

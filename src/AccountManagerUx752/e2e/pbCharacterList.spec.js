@@ -21,7 +21,7 @@
  *     npx playwright test e2e/pbCharacterList.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig, createNote } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, createNote, requireServices } from './helpers/api.js';
 
 const REST = '/AccountManagerService7/rest';
 const PB = REST + '/olio/picture-book';
@@ -76,6 +76,7 @@ test('V3 import (extract-scenes-only + create-from-scenes) yields a non-empty ch
 
     const baseURL = test.info().project.use.baseURL;
     const shared = await ensureSharedTestUser(request);
+    await requireServices(test, ['llm']);
     const chatConfigName = await ensureChatConfig(request, null);
     expect(chatConfigName, 'chatConfig provisioned via resolveChatRoute()').toBeTruthy();
 

@@ -118,7 +118,7 @@ public class MemoryUtil {
 			MemoryTypeEnumType type, String conversationId, long personId1, long personId2) {
 
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		if (vu == null || !VectorUtil.isVectorSupported()) {
+		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
 			logger.warn("Vector support not available, skipping memory vectorization");
 			return;
 		}
@@ -150,7 +150,7 @@ public class MemoryUtil {
 
 	public static List<BaseRecord> searchMemories(BaseRecord user, String query, int limit, double threshold) {
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		if (vu == null || !VectorUtil.isVectorSupported()) {
+		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
 			logger.warn("Vector support not available for memory search");
 			return new ArrayList<>();
 		}
@@ -159,7 +159,7 @@ public class MemoryUtil {
 
 	public static List<BaseRecord> searchMemoriesByTag(BaseRecord user, BaseRecord[] tags, int limit) {
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		if (vu == null || !VectorUtil.isVectorSupported()) {
+		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
 			return new ArrayList<>();
 		}
 		List<BaseRecord> results = vu.findByTag(ModelNames.MODEL_VECTOR_MEMORY, tags);
@@ -580,7 +580,7 @@ public class MemoryUtil {
 
 		/// Try vector-based similarity first
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		if (vu != null && VectorUtil.isVectorSupported()) {
+		if (vu != null && VectorUtil.isEmbeddingEnabled()) {
 			try {
 				List<BaseRecord> similar = vu.find(user, "tool.vectorMemory", newContent, 1, 0.92, true);
 				if (similar != null && !similar.isEmpty()) {

@@ -31,7 +31,7 @@
  * ENTIRE novel.
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -157,6 +157,7 @@ test.describe('PictureBook novel fan-out (Issue 1)', () => {
     test.beforeAll(async ({ request }) => {
         await ensureSharedTestUser(request);
         // Provision the LLM chatConfig (owned by the shared user). Resolves org itself.
+        await requireServices(test, ['llm']);
         chatConfigNameResolved = await ensureChatConfig(request);
         expect(chatConfigNameResolved, 'ensureChatConfig did not return a chatConfig name').toBeTruthy();
     });

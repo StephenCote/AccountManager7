@@ -55,6 +55,9 @@ import org.cote.accountmanager.util.ThumbnailUtil;
 import org.cote.accountmanager.util.VectorUtil;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
+import org.junit.rules.TestWatcher;
+import org.junit.runner.Description;
 
 public class BaseTest {
 	public static final Logger logger = LogManager.getLogger(BaseTest.class);
@@ -68,6 +71,23 @@ public class BaseTest {
 	private static boolean checkReset = false;
 	protected static Properties testProperties = null;
 	protected String testDataPath = null;
+
+	/// Deployment services the current test declared with @RequiresService (method + class values).
+	/// Captured by the rule before @Before runs; checked in setup() once IO is open.
+	private String[] requiredServices = new String[0];
+
+	@Rule
+	public final TestWatcher requiresServiceRule = new TestWatcher() {
+		@Override
+		protected void starting(Description d) {
+			java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+			RequiresService c = (d.getTestClass() != null ? d.getTestClass().getAnnotation(RequiresService.class) : null);
+			if(c != null) names.addAll(java.util.Arrays.asList(c.value()));
+			RequiresService m = d.getAnnotation(RequiresService.class);
+			if(m != null) names.addAll(java.util.Arrays.asList(m.value()));
+			requiredServices = names.toArray(new String[0]);
+		}
+	};
 	
 	@Before
 	public void setup() {
@@ -139,6 +159,10 @@ public class BaseTest {
 		/// different test database (e.g. the Docker stack's am7-pg) without editing a tracked file.
 		resetIO(dbProperty("test.db.url"), dbProperty("test.db.user"), dbProperty("test.db.password"));
 
+		/// Deployment service switches: one `[SERVICE-GATE] llm=.. sd=..` line per JVM, published as
+		/// test.service.<name>.enabled; then skip (never pass) when a @RequiresService service is off.
+		ServiceTestGate.resolve(testProperties);
+		ServiceTestGate.require(requiredServices);
 	}
 	
 	private String dbProperty(String key) {

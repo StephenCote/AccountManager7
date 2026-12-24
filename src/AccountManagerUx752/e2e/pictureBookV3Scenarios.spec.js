@@ -40,7 +40,7 @@
  * the media servlet, byte-checked and written to test-results/p75-scenarios/ so it can be looked at.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
 import { openEditSection, selectReviewNode } from './helpers/pbReader.js';
@@ -502,6 +502,7 @@ test.describe('PictureBook V3 P7-5 — Scenarios A–G on the Docker stack', () 
 
     test('[SD] Scenario A — Alice and Bob in the tavern: both referenced in BASE, approved tavern reused, composition boxes respected, pinned model used', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass: the live .39 renders are the test');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'fixture seeded').toBeTruthy();
         await login(request);
         const sc = fx.scenes[1];
@@ -536,6 +537,7 @@ test.describe('PictureBook V3 P7-5 — Scenarios A–G on the Docker stack', () 
 
     test('[SD] Scenario B — four characters: all four on the plan, two BASE references, two regional actors, none dropped', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(res.A, 'Scenario A ran').toBeTruthy();
         await login(request);
         const r = await renderPlan(request, PB, fx.scenes[2].objectId, 'B scene 2');
@@ -572,6 +574,7 @@ test.describe('PictureBook V3 P7-5 — Scenarios A–G on the Docker stack', () 
 
     test('Scenario C — scenes 3, 7, 12 in the same tavern reference one Location entity with one approved visual identity', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(res.A, 'Scenario A ran').toBeTruthy();
         await login(request);
         const seen = [];
@@ -590,6 +593,7 @@ test.describe('PictureBook V3 P7-5 — Scenarios A–G on the Docker stack', () 
 
     test('[SD] Scenario D — Alice\'s hair changes: scenes 1 and 4 go stale, approved scene 1 stays, Regenerate re-renders scene 4 and skips pinned scene 1; the approved new portrait reaches the plan', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(res.A, 'Scenario A ran').toBeTruthy();
         const alice = fx.chars.alice;
         await login(request);
@@ -715,6 +719,7 @@ test.describe('PictureBook V3 P7-5 — Scenarios A–G on the Docker stack', () 
 
     test('[SD] Scenario E — the tavern is wrong: unpin + force-render the location, approve it; rendered scenes report stale and plans carry the new render', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(res.D, 'Scenario D ran').toBeTruthy();
         await login(request);
         // The LOCATION node binds its own record after rendering (PbNodeExecutor.executeLocation), with
@@ -766,6 +771,7 @@ test.describe('PictureBook V3 P7-5 — Scenarios A–G on the Docker stack', () 
 
     test('[SD] Scenario G — Render all from Edit › Render: leave mid-run, the job continues, return and the progress panel re-attaches to terminal; review lists the nodes', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(res.E, 'Scenario E ran').toBeTruthy();
         await loginAsSharedUser(page);
         await openReader(page, bookObjectId);

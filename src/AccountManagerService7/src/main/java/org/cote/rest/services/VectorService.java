@@ -5,7 +5,9 @@ import java.util.List;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.cote.accountmanager.exceptions.ServiceDisabledException;
 import org.cote.accountmanager.io.IOSystem;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.OlioUtil;
@@ -56,6 +58,10 @@ public class VectorService {
 			ChunkEnumType chunkType = ChunkEnumType.valueOf(chunkTypeStr.toUpperCase());
 			vectorized = IOSystem.getActiveContext().getAccessPoint().vectorize(user, type, objectId, chunkType, chunkSize);
 		}
+		catch(ServiceDisabledException e) {
+			/// AccessPoint.vectorize refuses after authorization when embedding is off: 503 via the mapper.
+			throw e;
+		}
 		catch(Exception e) {
 			logger.error(e);
 			e.printStackTrace();
@@ -84,6 +90,8 @@ public class VectorService {
 			rq.planMost(true);
 			BaseRecord frec = IOSystem.getActiveContext().getAccessPoint().find(user, rq);
 			if(frec != null) {
+				/// After the record is resolved (a missing record keeps its 200 false), before the summary.
+				ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
 				BaseRecord sumD = ChatUtil.createSummary(user, chatConfig, promptConfig, frec, chunkType, chunkSize, true, Boolean.parseBoolean(context.getInitParameter("task.defer.remote")));
 				summarized = (sumD != null);
 			}
@@ -107,6 +115,8 @@ public class VectorService {
 				return Response.status(404).build();
 			}
 		}
+		/// An explicit vector search: 503 when embedding is off (after the reference record's 404).
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
 		//String[] tables = new String[0];
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
 		if(type != null && type.equals(OlioModelNames.MODEL_CHAR_PERSON)) {

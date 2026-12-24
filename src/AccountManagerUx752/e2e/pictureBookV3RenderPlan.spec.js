@@ -66,7 +66,7 @@
  * test-results/p25-render-plan/ so it can be opened and looked at.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser, ensureIso42001TestUser } from './helpers/api.js';
+import { ensureSharedTestUser, ensureIso42001TestUser, requireServices } from './helpers/api.js';
 import { ensureBookStyleDescription } from './helpers/pbReader.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -303,6 +303,7 @@ test.describe('PictureBook V3 P2-5 — render from the plan over REST', () => {
 
     test('[SD] render-plan 1: a fresh STORY scene renders BASE through TEXT_ONLY; the workflow and its RENDER_PLAN node are created on first use; base + renderPlan artifacts recorded; the page view and the reader cover count it', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD renders');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'STORY book seeded in beforeAll').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -427,6 +428,7 @@ test.describe('PictureBook V3 P2-5 — render from the plan over REST', () => {
 
     test('refusals before any render: unknown scene 404, unknown book 404, scene without text 409 naming the persisted plan artifact (node FAILED)', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the fixture from beforeAll');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'STORY book seeded in beforeAll').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -495,6 +497,7 @@ test.describe('PictureBook V3 P2-5 — render from the plan over REST', () => {
 
     test('[SD] render-plan 2: the same scene again re-executes the SAME node (still one RENDER_PLAN node) and records the next attempt\'s base (revision N+1, N = variants per attempt) superseding revision 1', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the render from test 1');
+        await requireServices(test, ['sd']);
         expect(r1.artifactObjectId, 'render-plan 1 produced an artifact').toBeTruthy();
         expect(r1.variants, 'test 1 read the variant count').toBeGreaterThan(0);
         const N = r1.variants;
@@ -561,6 +564,7 @@ test.describe('PictureBook V3 P2-5 — render from the plan over REST', () => {
 
     test('durable record of both renders: each run is COMPLETED naming exactly the RENDER_PLAN node; the node view carries the two ascending base + renderPlan revisions; the base bytes live in the book\'s Artifacts group', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the renders from tests 1 and 3');
+        await requireServices(test, ['sd']);
         expect(r1.runObjectId && r2.runObjectId, 'both renders recorded a run').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -643,6 +647,7 @@ test.describe('PictureBook V3 P2-5 — render from the plan over REST', () => {
 
     test('stranger: a second real principal with no grant on the book gets 404 "Book not found" from render-plan and /workflow (not 403, not 200); as the owner, nothing was created', async ({ request, playwright }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the fixture and the renders');
+        await requireServices(test, ['sd']);
         expect(stranger && stranger.testUserName, 'stranger provisioned in beforeAll').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
 
@@ -691,6 +696,7 @@ test.describe('PictureBook V3 P2-5 — render from the plan over REST', () => {
 
     test('pinned: approving attempt 2\'s base pins the node; render-plan on the pinned node is refused 409 before any render, leaving chains/selection/status untouched; unpin restores pinned:false', async ({ request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — needs the renders from tests 1 and 3');
+        await requireServices(test, ['sd']);
         expect(r2.artifactObjectId, 'render-plan 2 produced its base').toBeTruthy();
         expect(shared.user && shared.user.objectId, 'ensureSharedTestUser returned the user record: ' + JSON.stringify(shared.user)).toBeTruthy();
         const N = r1.variants;

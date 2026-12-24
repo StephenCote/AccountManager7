@@ -36,7 +36,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensureIso42001TestUser, resolveChatRoute, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureIso42001TestUser, resolveChatRoute, ensureChatConfig, requireServices } from './helpers/api.js';
 import { REST, PB_REST, restLoginShared, loginAsSharedUser } from './helpers/chapbook.js';
 import { openEditSection, openActivityDock, ensureBookStyleDescription } from './helpers/pbReader.js';
 
@@ -152,6 +152,7 @@ test.describe('PictureBook V3 I-2 — the reader\'s chat config rides on render 
         expect(fx.shared && fx.shared.testUserName, 'shared test user').toBeTruthy();
         fx.stranger = await ensureIso42001TestUser(request);
         expect(fx.stranger.testUserName !== fx.shared.testUserName, 'the stranger is a different principal').toBe(true);
+        await requireServices(test, ['llm']);
         fx.route = resolveChatRoute();   // prints the authoritative `[e2e-llm] route=…` line itself
         fx.chatConfig = await ensureChatConfig(request, null, { configName: CONFIG_NAME, connectionName: CONN_NAME, requestTimeout: 900 });
         expect(fx.chatConfig, 'chat config ' + CONFIG_NAME + ' provisioned on the resolved LLM tier').toBe(CONFIG_NAME);

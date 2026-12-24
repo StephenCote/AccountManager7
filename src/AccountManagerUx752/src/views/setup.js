@@ -6,6 +6,8 @@ import { page } from '../core/pageClient.js';
 import {
     SETUP_SERVERS,
     SETUP_ORGANIZATIONS,
+    SETUP_SERVICES,
+    setupServiceList,
     SETUP_LLM_SERVICE_TYPES,
     SETUP_MIN_PASSWORD_LENGTH,
     validateSetupForm,
@@ -122,7 +124,12 @@ let state = {
     featureProfile: "minimal",
     /// Set once POST /rest/setup/ succeeds: the page then shows the results (warnings, chat library,
     /// service status) instead of redirecting straight to sign-in.
-    result: null
+    result: null,
+    /// Service switches the operator ticked ({name: true}). Every box starts UNCHECKED: services are off
+    /// until switched on (scratch/service-switches/plan.md). `serviceList` is what GET /rest/setup/state
+    /// reported, else the built-in seven.
+    services: {},
+    serviceList: SETUP_SERVICES.slice()
 };
 
 function values() {
@@ -142,7 +149,8 @@ function values() {
         serverEmbedding: inst.api.serverEmbedding(),
         llmServiceType: inst.api.llmServiceType(),
         llmServerUrl: inst.api.llmServerUrl(),
-        llmModel: inst.api.llmModel()
+        llmModel: inst.api.llmModel(),
+        services: Object.assign({}, state.services)
     };
 }
 
@@ -415,6 +423,46 @@ function summaryRow(k, val) {
     ]);
 }
 
+/// --- Services step ---------------------------------------------------------------------
+/// Deployment on/off switches. A plain checkbox group (no am7model fields: the values are booleans keyed by
+/// a dotted service name, which model field names cannot carry), unchecked by default.
+function renderServices() {
+    return m("div", { "data-testid": "setup-services" }, [
+        heading("Services",
+            "Every external service starts switched OFF: nothing calls it, and anything that needs it is refused "
+            + "with a message saying it is turned off. Tick the services this deployment should use. A /System "
+            + "administrator can change any of these later in Admin > Service Status; the running server picks a "
+            + "change up within about 30 seconds."),
+        m("div", { class: "flex flex-col gap-1 mt-2" },
+            state.serviceList.map(function (svc) {
+                return m("label", { key: svc.key, class: "flex items-center gap-2 text-sm cursor-pointer" }, [
+                    m("input", {
+                        type: "checkbox",
+                        name: "setupService",
+                        value: svc.key,
+                        "data-testid": "setup-service-" + svc.key,
+                        checked: state.services[svc.key] === true,
+                        onchange: function (e) {
+                            if (e.target.checked) state.services[svc.key] = true;
+                            else delete state.services[svc.key];
+                        }
+                    }),
+                    m("span", { class: "font-mono text-xs w-20" }, svc.key),
+                    m("span", {}, svc.label)
+                ]);
+            })),
+        warning([
+            "Embeddings off means records are saved without vectors and nothing backfills them later; vector "
+            + "search, page index builds and chat summaries are refused until it is on."
+        ])
+    ]);
+}
+
+function servicesSummary(v) {
+    let on = state.serviceList.filter(s => v.services && v.services[s.key] === true).map(s => s.key);
+    return on.length ? on.join(", ") : "None — every service stays off";
+}
+
 /// --- Features step ---------------------------------------------------------------------
 /// Presentation-only copy for the profile selector. This is UI text, NOT a second profile->ids
 /// table — the actual id lists come from the manifest module (resolveFeatures). The bare-minimum
@@ -513,6 +561,7 @@ function renderReview() {
                 ? (llmTypeEntry(v.llmServiceType).label + " — " + ("" + (v.llmServerUrl || "")).trim()
                     + ", model " + ("" + (v.llmModel || "")).trim() + " → " + chatLibraryOrganizations(v).join(", "))
                 : "Skipped — set up later from the chat config list"),
+            summaryRow("Services turned on", servicesSummary(v)),
             serverRows.length
                 ? m("div", { class: "mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 flex flex-col gap-1" }, [
                     m("div", { class: "text-xs text-gray-500 dark:text-gray-400" }, "Media & AI servers"),
@@ -553,6 +602,14 @@ const wizardSteps = [
         fields: ["llmServiceType", "llmServerUrl", "llmModel"],
         render: function () { return renderStepFields(this.fields); },
         validate: function () { return validateStepFields(this.fields); }
+    },
+    {
+        /// Services step: the deployment switches. No am7model fields, so `validate` always passes —
+        /// leaving every box unchecked is a legal (and the default) choice.
+        title: "Services",
+        fields: [],
+        render: function () { return renderServices(); },
+        validate: function () { return true; }
     },
     {
         /// Features step: pick the starting UX feature set. It has no am7model fields (the selector
@@ -629,6 +686,7 @@ async function checkState() {
     /// That is a normal, non-error state: the fields simply start empty with placeholders.
     /// A wrong token and no token are indistinguishable here, so nothing is claimed about it.
     state.prefilled = applyServers(st.servers);
+    state.serviceList = setupServiceList(st);
     inst.resetChanges();
     m.redraw();
 }
@@ -767,6 +825,8 @@ setupPage.view = {
         state.step = 0;
         state.featureProfile = "minimal";
         state.result = null;
+        state.services = {};
+        state.serviceList = SETUP_SERVICES.slice();
         checkState();
     },
     view: function () {
@@ -838,5 +898,13 @@ setupPage.view = {
 };
 
 page.views.setup = setupPage.view;
+
+/// Test hooks (vitest): the module state, the Services step renderer, the form-values reader and the step list.
+export const __setupTestHooks = {
+    state: () => state,
+    renderServices: () => renderServices(),
+    values: () => values(),
+    stepTitles: () => wizardSteps.map(s => s.title)
+};
 
 export default setupPage.view;

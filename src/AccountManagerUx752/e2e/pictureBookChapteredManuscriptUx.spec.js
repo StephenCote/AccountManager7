@@ -40,7 +40,7 @@
  *   PB_UX_EXISTING_SERIES="<seriesName or seriesObjectId>" ... (skip extraction; re-check an existing series)
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensurePath, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensurePath, ensureChatConfig, requireServices } from './helpers/api.js';
 import { screenshot } from './helpers/auth.js';
 import fs from 'fs';
 import path from 'path';
@@ -209,6 +209,7 @@ test.describe('PictureBook chaptered manuscript — real browser flow on Docker'
         creds = await ensureSharedTestUser(request);
         // Own config under a picker-reachable name, on the spec's own connection with a passage-sized
         // per-call budget; route/dialect/upstream/models all come from resolveChatRoute().
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null, {
             configName: PICKER_CONFIG_NAME,
             connectionName: OWN_CONNECTION_NAME,

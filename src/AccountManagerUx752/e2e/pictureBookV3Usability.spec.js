@@ -33,7 +33,7 @@ import path from 'path';
 import { gunzipSync } from 'zlib';
 import { fileURLToPath } from 'url';
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, resolveChatRoute, ensureChatConfig, ensurePath, createObject } from './helpers/api.js';
+import { ensureSharedTestUser, resolveChatRoute, ensureChatConfig, ensurePath, createObject, requireServices } from './helpers/api.js';
 import { REST, PB_REST, restLoginShared, loginAsSharedUser } from './helpers/chapbook.js';
 import { clickReaderTool, completeWizardStyleStep, openEditSection, openPageInEdit, openActivityDock, openReviewNode } from './helpers/pbReader.js';
 
@@ -238,6 +238,7 @@ test.describe('PictureBook V3 P9-0 — end-to-end usability gate (§16)', () => 
         expect(shared && shared.testUserName, 'shared test user').toBeTruthy();
         // resolveChatRoute() prints the authoritative `[e2e-llm] route=…` line itself (its return value is not
         // a plain object — JSON.stringify gives `{}` — so it is not echoed here; quote the printed line).
+        await requireServices(test, ['llm']);
         fx.route = resolveChatRoute();
         // One chat config on the live tier, requestTimeout 900 (single-shot extraction of a whole manuscript).
         fx.chatConfig = await ensureChatConfig(request, null, { configName: CONFIG_NAME, connectionName: CONN_NAME, requestTimeout: 900 });
@@ -268,6 +269,7 @@ test.describe('PictureBook V3 P9-0 — end-to-end usability gate (§16)', () => 
     test('one user journey, 15 steps', async ({ page, request }) => {
         test.setTimeout(6 * 60 * 60 * 1000);
         test.skip(!SD_ENABLED || !LLM_ENABLED, 'PB_SD_TESTS=1 and PB_LLM_TESTS=1 are both required: the gate renders on the SD server and extracts on the LLM');
+        await requireServices(test, ['llm', 'sd']);
         page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300)); });
         page.on('pageerror', err => consoleErrors.push('pageerror: ' + String(err && err.message).slice(0, 300)));
         await loginAsSharedUser(page);

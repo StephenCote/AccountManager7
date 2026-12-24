@@ -21,6 +21,8 @@ import org.apache.logging.log4j.Logger;
 import org.cote.accountmanager.data.security.UserPrincipal;
 import org.cote.accountmanager.exceptions.FactoryException;
 import org.cote.accountmanager.exceptions.FieldException;
+import org.cote.accountmanager.exceptions.ServiceDisabledException;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.exceptions.ModelNotFoundException;
 import org.cote.accountmanager.exceptions.ValueException;
 import org.cote.accountmanager.io.IOSystem;
@@ -325,6 +327,14 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 			} catch (Exception e) {
 				logger.warn("Failed to resolve chatConfig for chain: " + e.getMessage());
 			}
+		}
+
+		/// llm switch after validation and config resolution, before the chain starts. The refusal goes out on
+		/// the chain's own error channel (the fixed, URL-free ServiceDisabledException message).
+		if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
+			logger.warn("[SERVICE-GATE] llm=off: chain refused");
+			chirpUser(user, new String[] {"chainEvent", "chainError", ServiceDisabledException.messageFor(ServerConfigUtil.SERVER_LLM)});
+			return;
 		}
 
 		/// Check for pre-built plan JSON
@@ -703,6 +713,15 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 	        byte[] audioData = (byte[]) smsg.get("data");
 	        if (audioData == null || audioData.length == 0) {
 	            logger.error("Audio data is null or empty");
+	            return;
+	        }
+
+	        /// voice.stt switch before anything reaches the STT server (and before getServerSTTUrl). The caller is
+	        /// the authenticated WS principal; there is no record to resolve. Refusal chirp:
+	        /// ["serviceDisabled", "voice.stt", <fixed message>].
+	        if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_VOICE_STT)) {
+	            logger.warn("[SERVICE-GATE] voice.stt=off: audio stream refused");
+	            chirpUser(user, new String[] {"serviceDisabled", ServerConfigUtil.SERVER_VOICE_STT, ServiceDisabledException.messageFor(ServerConfigUtil.SERVER_VOICE_STT)});
 	            return;
 	        }
 

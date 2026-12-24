@@ -1,4 +1,5 @@
 import Base64 from './base64.js';
+import { SERVICE_SWITCH_NAMES, serviceLabel } from './serviceSwitches.js';
 
 /// setupSupport.js — pure helpers for the first-run setup page (views/setup.js) and the
 /// unauthenticated routing decision in router.js.
@@ -23,6 +24,24 @@ const SETUP_SERVERS = [
 ];
 
 const SETUP_ORGANIZATIONS = ["/Public", "/Development"];
+
+/// The deployment service switches the setup page can turn on (scratch/service-switches/plan.md). Every
+/// service is OFF until switched on, and the checkboxes start UNCHECKED; only checked names are sent, as
+/// `services: {name: true}` (an omitted name stays off, which is the server default anyway).
+const SETUP_SERVICES = SERVICE_SWITCH_NAMES.map(n => ({ key: n, label: serviceLabel(n) }));
+
+/// The service list to render: the names GET /rest/setup/state reported (`services` or `serviceNames`, an
+/// array of strings, or [{name}]) when it sent any, else the built-in seven. Known names keep their label and
+/// order; an unknown name the server reports is appended with its raw name as the label.
+function setupServiceList(state) {
+    let raw = state && (Array.isArray(state.services) ? state.services : (Array.isArray(state.serviceNames) ? state.serviceNames : null));
+    if (!raw || !raw.length) return SETUP_SERVICES.slice();
+    let names = raw.map(x => (x && typeof x === "object") ? x.name : x).filter(x => typeof x === "string" && x.length);
+    if (!names.length) return SETUP_SERVICES.slice();
+    let known = SETUP_SERVICES.filter(s => names.includes(s.key));
+    let extra = names.filter(n => !SERVICE_SWITCH_NAMES.includes(n)).map(n => ({ key: n, label: n }));
+    return known.concat(extra);
+}
 
 /// LLM service types for the optional default chat library. `value` is the wire value — exactly the
 /// LLMServiceEnumType values SetupUtil.validateChatLibrary accepts (case-insensitive). The chat library
@@ -242,6 +261,14 @@ function buildSetupPayload(values, features, encode) {
         payload.features = features.slice();
     }
 
+    /// Service switches: `v.services` is the {name: bool} checkbox map. Only checked names are sent; nothing
+    /// checked leaves the payload shape unchanged (every service stays off).
+    if (v.services && typeof v.services === "object") {
+        let on = {};
+        Object.keys(v.services).forEach(k => { if (v.services[k] === true) on[k] = true; });
+        if (Object.keys(on).length) payload.services = on;
+    }
+
     /// Optional default chat library — sent only when both URL and model are present (validation has
     /// already rejected a half-filled step).
     if (!isBlank(v.llmServerUrl) && !isBlank(v.llmModel)) {
@@ -286,6 +313,8 @@ function tokenFromUrl(search, hash) {
 export {
     SETUP_SERVERS,
     SETUP_ORGANIZATIONS,
+    SETUP_SERVICES,
+    setupServiceList,
     SETUP_LLM_SERVICE_TYPES,
     SETUP_MIN_PASSWORD_LENGTH,
     wantsChatLibrary,

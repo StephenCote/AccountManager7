@@ -3,6 +3,7 @@ import { applicationPath } from './config.js';
 import { am7model } from './model.js';
 import Base64 from './base64.js';
 import { cacheDb } from './cacheDb.js';
+import { serviceDisabledInfo } from './serviceSwitches.js';
 
 	var cache = {};
 	var _cacheDbReady = false;
@@ -917,6 +918,20 @@ import { cacheDb } from './cacheDb.js';
 		return false;
 	}
 
+	/// A 503 {reason:"service_disabled"} (a deployment service switch is off) is surfaced through the
+	/// handler pageClient registers (am7client.onServiceDisabled -> a warning toast carrying the server's
+	/// sentence), since get/post swallow the rejection and their callers only see undefined.
+	function _handleServiceDisabled(e, url) {
+		if (!e || e.code !== 503) return false;
+		let info = serviceDisabledInfo(e);
+		if (!info) return false;
+		console.warn("[am7client] service disabled (" + (info.service || "?") + ") on " + url);
+		if (typeof am7client.onServiceDisabled === "function") {
+			try { am7client.onServiceDisabled(info); } catch (err) { /* never let the notice break the caller */ }
+		}
+		return true;
+	}
+
 	function get(url, fH){
 		return m.request({
 			method: 'GET',
@@ -929,6 +944,7 @@ import { cacheDb } from './cacheDb.js';
 			return x;
 		}).catch((x) =>{
 			if (_handle401(x, url)) return;
+			_handleServiceDisabled(x, url);
 			console.error("Failed to get " + url);
 			if(fH){
 				fH();
@@ -969,6 +985,7 @@ import { cacheDb } from './cacheDb.js';
 			return x;
 		}).catch((x) =>{
 			if (_handle401(x, url)) return;
+			_handleServiceDisabled(x, url);
 			console.error("Failed to post " + url, x);
 			if(fH){
 				fH();

@@ -28,7 +28,7 @@
  * / ensureChatConfig() provision, every call runs as e2etest_shared.
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
@@ -125,6 +125,7 @@ test.describe('PictureBook — Ourselves.doc extraction with the runaway detecto
             const cfgOpts = MODEL_OVERRIDE
                 ? { configName: 'e2e-runaway-' + MODEL_OVERRIDE.replace(/[^A-Za-z0-9]+/g, '-'), model: MODEL_OVERRIDE, analyzeModel: MODEL_OVERRIDE }
                 : {};
+            await requireServices(test, ['llm']);
             chatConfigName = await ensureChatConfig(ctx, null, cfgOpts);
             if (!chatConfigName || typeof chatConfigName !== 'string') {
                 throw new Error('ensureChatConfig did not yield a usable chat config name: ' + JSON.stringify(chatConfigName));

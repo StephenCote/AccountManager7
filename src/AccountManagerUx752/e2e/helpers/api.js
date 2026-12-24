@@ -5,6 +5,7 @@
  * so that parallel workers don't share and clobber each other's server sessions.
  */
 import { request as pwRequest } from '@playwright/test';
+import { SERVICE_SWITCH_NAMES } from '../../src/core/serviceSwitches.js';
 
 // Default unchanged (the local Vite dev server). Set PLAYWRIGHT_BASE_URL to point the API setup calls
 // at an already-running deployment — e.g. the docker-compose.test.yml stack on https://localhost:9443,
@@ -564,6 +565,77 @@ export function resolveChatRoute() {
         return route;
     })();
     return chatRoutePromise;
+}
+
+// ── Deployment service switches (scratch/service-switches/plan.md) ─────────────────────────────────
+//
+// llm, sd, face, tag, voice.tts, voice.stt and embedding are each OFF until a /System administrator turns
+// them on (Admin > Service Status, the setup Services step, or Console7 -serverConfigEnable). A spec that
+// needs one calls requireServices(test, [...names]) next to its resolveChatRoute()/ensureChatConfig() or
+// its SD/face/voice gate: it reads GET /rest/system/check/summary ({status, degraded, disabled:[names]},
+// open to role user) AS THE SHARED TEST USER — never admin — prints one line
+//
+//     [SERVICE-GATE] llm=on sd=off
+//
+// and, when any requested service is off, calls test.skip with that reason. A [SERVICE-GATE] skip is a
+// skip, not a pass: quote the line when reporting.
+//
+// Judgment calls (flagged in the hand-back): the summary is read once per worker process (the switches
+// change only through serviceSwitches.spec.js, which restores them in `finally`); pass {fresh:true} to
+// re-read. When the summary cannot be read, or carries no `disabled` list (a server that predates the
+// switches), nothing is skipped and the line says why — the test then runs and fails or passes on its own.
+let serviceSummaryPromise = null;
+
+async function readServiceSummary(fresh) {
+    if (serviceSummaryPromise && !fresh) return serviceSummaryPromise;
+    serviceSummaryPromise = (async () => {
+        const shared = await ensureSharedTestUser(null);
+        const ctx = await newApiContext();
+        try {
+            await loginCtx(ctx, { user: shared.testUserName, password: shared.testPassword });
+            const resp = await ctx.get(REST + '/system/check/summary');
+            const body = await safeJson(resp);
+            await logoutCtx(ctx);
+            return { status: resp.status(), body };
+        } catch (e) {
+            return { status: 0, body: null, error: String(e && e.message || e) };
+        } finally {
+            await ctx.dispose();
+        }
+    })();
+    return serviceSummaryPromise;
+}
+
+/**
+ * Skip the current test (or, from a beforeAll, the describe block) when any of `names` is switched off.
+ * @param test  the Playwright `test` object of the calling spec
+ * @param names service switch names (SERVICE_SWITCH_NAMES)
+ * @returns {Promise<Object<string,boolean>|null>} name -> on, or null when the summary could not tell
+ */
+export async function requireServices(test, names, opts = {}) {
+    const want = (Array.isArray(names) ? names : [names]).map(String);
+    const unknown = want.filter(n => !SERVICE_SWITCH_NAMES.includes(n));
+    if (unknown.length) throw new Error('[SERVICE-GATE] unknown service name(s): ' + unknown.join(', '));
+    const s = await readServiceSummary(!!opts.fresh);
+    if (!s.body) {
+        console.log('[SERVICE-GATE] ' + want.join(',') + ' unknown — /system/check/summary unreadable (HTTP ' + s.status
+            + (s.error ? ', ' + s.error : '') + '); not skipping');
+        return null;
+    }
+    if (!Array.isArray(s.body.disabled)) {
+        console.log('[SERVICE-GATE] ' + want.join(',') + ' unknown — the summary has no `disabled` list (server predates the service switches); not skipping');
+        return null;
+    }
+    const off = new Set(s.body.disabled.map(String));
+    const state = {};
+    want.forEach(n => { state[n] = !off.has(n); });
+    const line = '[SERVICE-GATE] ' + want.map(n => n + '=' + (state[n] ? 'on' : 'off')).join(' ');
+    console.log(line);
+    const offNames = want.filter(n => !state[n]);
+    if (offNames.length) {
+        test.skip(true, line + ' — turn ' + offNames.join(', ') + ' on in Admin > Service Status (a /System administrator)');
+    }
+    return state;
 }
 
 /** Case-insensitive enum compare; null/undefined/'' on the wire counts as 'unknown' (SQL NULL reads as UNKNOWN). */

@@ -49,6 +49,8 @@ import org.cote.accountmanager.schema.type.RoleEnumType;
 import org.cote.accountmanager.util.FileUtil;
 import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.util.LibraryUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
+import org.cote.accountmanager.exceptions.ServiceDisabledException;
 
 public class OlioAction extends CommonAction implements IAction{
 	public static final Logger logger = LogManager.getLogger(OlioAction.class);
@@ -174,6 +176,17 @@ public class OlioAction extends CommonAction implements IAction{
 		}
 		return conn;
 	}
+	/// Deployment service switch check for the console's direct SD / LLM calls. Logs a clear refusal and
+	/// returns false when the service is off, so the action is skipped rather than reaching the server.
+	private boolean serviceOn(String service, String what) {
+		if(ServerConfigUtil.isEnabled(service)) {
+			return true;
+		}
+		logger.error("[SERVICE-GATE] " + what + " refused: " + ServiceDisabledException.messageFor(service)
+			+ " (Console7: -serverConfig -serverConfigName " + service + " -serverConfigEnable true)");
+		return false;
+	}
+
 	@Override
 	public void handleCommand(CommandLine cmd, BaseRecord user) {
 
@@ -335,7 +348,7 @@ public class OlioAction extends CommonAction implements IAction{
 						if(cmd.hasOption("promptConfig")) {
 							pcfg = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 						}
-						ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
+						if(serviceOn(ServerConfigUtil.SERVER_LLM, "auto-scene")) ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
 						logger.info("Scene: " + cfg.get("scene"));
 						// cfg.setValue("scene", scene);
 						//Queue.queueUpdate(cfg, new String[] {"scene"});
@@ -400,11 +413,11 @@ public class OlioAction extends CommonAction implements IAction{
 			if(cmd.hasOption("list")) {
 				if(cmd.hasOption("reimage")) {
 					BaseRecord sdConfig = SDUtil.randomSDConfig();
-					sdu.generateSDImages(octx, pop, sdConfig, genSet, cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
+					if(serviceOn(ServerConfigUtil.SERVER_SD, "image generation")) sdu.generateSDImages(octx, pop, sdConfig, genSet, cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
 					octx.scanNestedGroups(octx.getWorld(), OlioFieldNames.FIELD_GALLERY, true);
 				}
 				if(cmd.hasOption("refigure")) {
-					sdu.generateSDFigurines(octx, pop, Integer.parseInt(cmd.getOptionValue("refigure")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
+					if(serviceOn(ServerConfigUtil.SERVER_SD, "image generation")) sdu.generateSDFigurines(octx, pop, Integer.parseInt(cmd.getOptionValue("refigure")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
 					octx.scanNestedGroups(octx.getWorld(), OlioFieldNames.FIELD_GALLERY, true);
 				}
 				for(BaseRecord p: pop) {
@@ -465,11 +478,11 @@ public class OlioAction extends CommonAction implements IAction{
 					/// Need to overwrite the 'narrative', not just add another one
 					//char1.setValue("narrative", null);
 					BaseRecord sdConfig = SDUtil.randomSDConfig();
-					sdu.generateSDImages(octx, Arrays.asList(char1), sdConfig, genSet, cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
+					if(serviceOn(ServerConfigUtil.SERVER_SD, "image generation")) sdu.generateSDImages(octx, Arrays.asList(char1), sdConfig, genSet, cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
 					octx.scanNestedGroups(octx.getWorld(), OlioFieldNames.FIELD_GALLERY, true);
 				}
 				if(cmd.hasOption("refigure") && !cmd.hasOption("chatConfig")) {
-					sdu.generateSDFigurines(octx, Arrays.asList(char1), Integer.parseInt(cmd.getOptionValue("refigure")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
+					if(serviceOn(ServerConfigUtil.SERVER_SD, "image generation")) sdu.generateSDFigurines(octx, Arrays.asList(char1), Integer.parseInt(cmd.getOptionValue("refigure")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
 				}
 				if(cmd.hasOption("show")) {
 					logger.info("Describe " + char1.get(FieldNames.FIELD_NAME));;
@@ -493,7 +506,7 @@ public class OlioAction extends CommonAction implements IAction{
 				if(cmd.hasOption("reimage") && !cmd.hasOption("chatConfig")) {
 					/// Need to overwrite the 'narrative', not just add another one
 					//char2.setValue("narrative", null);
-					sdu.generateSDImages(octx, Arrays.asList(char2), genSet, cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
+					if(serviceOn(ServerConfigUtil.SERVER_SD, "image generation")) sdu.generateSDImages(octx, Arrays.asList(char2), genSet, cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
 					octx.scanNestedGroups(octx.getWorld(), OlioFieldNames.FIELD_GALLERY, true);
 				}
 				if(cmd.hasOption("show")) {
@@ -509,7 +522,7 @@ public class OlioAction extends CommonAction implements IAction{
 
 			}
 			
-			if(char1 != null && char2 != null && cmd.hasOption("promptConfig") && "auto".equals(cmd.getOptionValue("outfit")) && cmd.hasOption("model")) {
+			if(char1 != null && char2 != null && cmd.hasOption("promptConfig") && "auto".equals(cmd.getOptionValue("outfit")) && cmd.hasOption("model") && serviceOn(ServerConfigUtil.SERVER_LLM, "auto-outfit")) {
 				String[] settings = NarrativeUtil.getSettings();
 				BaseRecord pcfg = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 				logger.info("Generating outfits for all settings - it's suggested you use one male and one female character");
@@ -622,7 +635,7 @@ public class OlioAction extends CommonAction implements IAction{
 								pcfg = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 							}
 
-							ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
+							if(serviceOn(ServerConfigUtil.SERVER_LLM, "auto-scene")) ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
 							logger.info("Scene: " + cfg.get("scene"));
 							
 						}
@@ -630,7 +643,7 @@ public class OlioAction extends CommonAction implements IAction{
 							// char1.setValue("narrative", null);
 							// char2.setValue("narrative", null);
 							
-							sdu.generateSDImages(octx, Arrays.asList(char1, char2), cmd.getOptionValue("setting"), cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
+							if(serviceOn(ServerConfigUtil.SERVER_SD, "image generation")) sdu.generateSDImages(octx, Arrays.asList(char1, char2), cmd.getOptionValue("setting"), cmd.getOptionValue("style"), cmd.getOptionValue("bodyStyle"), cmd.getOptionValue("verb"), Integer.parseInt(cmd.getOptionValue("reimage")), cmd.hasOption("export"), cmd.hasOption("hires"), seed);
 							octx.scanNestedGroups(octx.getWorld(), OlioFieldNames.FIELD_GALLERY, true);
 
 						}
@@ -671,7 +684,7 @@ public class OlioAction extends CommonAction implements IAction{
 			}
 		}
 		
-		if(cmd.hasOption("chat")) {
+		if(cmd.hasOption("chat") && serviceOn(ServerConfigUtil.SERVER_LLM, "chat")) {
 			
 			BaseRecord promptConfig = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(user, cmd.getOptionValue("chatConfig"));
@@ -694,7 +707,7 @@ public class OlioAction extends CommonAction implements IAction{
 			chat.chatConsole(req);
 		}
 		
-		if(cmd.hasOption("duel")) {
+		if(cmd.hasOption("duel") && serviceOn(ServerConfigUtil.SERVER_LLM, "chat duel")) {
 			int iter = Integer.parseInt(cmd.getOptionValue("duel"));
 			BaseRecord promptConfig = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(user, cmd.getOptionValue("chatConfig"));

@@ -1,5 +1,6 @@
 package org.cote.accountmanager.objects.tests;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -429,6 +430,136 @@ public class TestPageIndex extends BaseTest {
 		List<BaseRecord> hits = retrieveReport(mb.doc, "VERSE", q);
 		assertTopChunkContains(hits, "VERSE", "lucean", "mark");
 		assertDescendingScores(hits, "VERSE");
+	}
+
+	/// Plain-text heading pre-pass, end to end against the live LLM. A generated docx-style document (one line
+	/// per paragraph, blank lines around standalone "Chapter N - xx%" headings, no markdown) must produce one
+	/// level-1 SECTION per chapter heading, titled with the document's own heading text, with every chapter
+	/// span ending at the next heading; the LLM TOC only adds deeper sub-sections inside those spans. Before
+	/// the pre-pass, the LLM chose its own scene titles and most chapter headings never became sections.
+	@Test
+	public void TestPageIndexPlainHeadingChapters() {
+		assumeTrue("PAGEINDEX_LLM not set — skipping live LLM PageIndex test", llmEnabled());
+		logger.info("=== TestPageIndex plain-text chapter headings (heading pre-pass + per-chapter LLM sub-TOC) === server="
+			+ testProperties.getProperty("test.llm.ollama.server") + " route=" + testProperties.getProperty("test.llm.route")
+			+ " tier=" + testProperties.getProperty("test.llm.resolvedTier"));
+
+		BaseRecord testUser = pageIndexTestUser();
+		OrganizationContext octx = getTestOrganization("/Development/PageIndex");
+		ensureOllamaContentAnalysis(octx, testUser);
+
+		String[] heads = {"Chapter 1 - 100%", "Chapter 2 - 98.5%", "Chapter 3 - 91%", "Chapter 4 - 87.25%"};
+		String text = buildChapteredPlainDoc(heads);
+		BaseRecord doc = getCreateData(testUser, "Chaptered-Plain-" + Integer.toHexString(text.hashCode()) + ".txt", "text/plain", text.getBytes(), "~/PageIndex", octx.getOrganizationId());
+		assertNotNull("[CHAPTERS] source doc is null", doc);
+
+		PageIndexStats stats = buildAndInspect(testUser, doc, "CHAPTERS");
+
+		Query q = QueryUtil.createQuery(ModelNames.MODEL_PAGE_INDEX_NODE, FieldNames.FIELD_SOURCE_REFERENCE,
+			doc.copyRecord(new String[] { FieldNames.FIELD_ID }));
+		q.field(FieldNames.FIELD_SOURCE_REFERENCE_TYPE, doc.getSchema());
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, (long) doc.get(FieldNames.FIELD_ORGANIZATION_ID));
+		q.field(FieldNames.FIELD_NODE_TYPE, PageIndexNodeEnumType.SECTION.toString());
+		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_TITLE, FieldNames.FIELD_LEVEL,
+			FieldNames.FIELD_START_OFFSET, FieldNames.FIELD_END_OFFSET });
+		q.setRequestRange(0, 5000);
+		q.setCache(false);
+		List<BaseRecord> sections = new ArrayList<>();
+		try {
+			for(BaseRecord r : IOSystem.getActiveContext().getSearch().find(q).getResults()) {
+				sections.add(r);
+			}
+		}
+		catch(Exception e) {
+			logger.error("[CHAPTERS] section query failed", e);
+		}
+		Map<String, BaseRecord> byTitle = new HashMap<>();
+		int subSections = 0;
+		for(BaseRecord s : sections) {
+			int level = s.get(FieldNames.FIELD_LEVEL);
+			String title = s.get(FieldNames.FIELD_TITLE);
+			logger.info("[CHAPTERS] SECTION level=" + level + " [" + s.get(FieldNames.FIELD_START_OFFSET) + ","
+				+ s.get(FieldNames.FIELD_END_OFFSET) + ") \"" + title + "\"");
+			if(level == 1) {
+				byTitle.put(title, s);
+			}
+			else {
+				subSections++;
+			}
+		}
+		logger.info("[CHAPTERS] level-1 sections=" + byTitle.size() + " LLM sub-sections=" + subSections + " total SECTION=" + stats.sections);
+
+		assertEquals("[CHAPTERS] expected exactly one level-1 section per chapter heading, got " + byTitle.keySet(), heads.length, byTitle.size());
+		int[] headStarts = new int[heads.length + 1];
+		for(int i = 0; i < heads.length; i++) {
+			BaseRecord s = byTitle.get(heads[i]);
+			assertNotNull("[CHAPTERS] no level-1 section titled \"" + heads[i] + "\"", s);
+			int so = s.get(FieldNames.FIELD_START_OFFSET);
+			assertEquals("[CHAPTERS] section must start at its heading line", text.indexOf(heads[i]), so);
+			headStarts[i] = so;
+		}
+		headStarts[heads.length] = text.length();
+		/// A section's endOffset is the next flat entry (the shared builder's semantics, as for markdown), so a
+		/// chapter with sub-sections ends at its first child. What must hold is confinement: every deeper
+		/// section lies wholly inside one chapter span [heading i, heading i+1) and after that chapter's heading.
+		for(BaseRecord s : sections) {
+			int level = s.get(FieldNames.FIELD_LEVEL);
+			if(level == 1) {
+				continue;
+			}
+			int so = s.get(FieldNames.FIELD_START_OFFSET);
+			int eo = s.get(FieldNames.FIELD_END_OFFSET);
+			int ch = -1;
+			for(int i = 0; i < heads.length; i++) {
+				if(so > headStarts[i] && so < headStarts[i + 1]) {
+					ch = i;
+				}
+			}
+			assertTrue("[CHAPTERS] sub-section at " + so + " is not inside any chapter span", ch >= 0);
+			assertTrue("[CHAPTERS] sub-section [" + so + "," + eo + ") crosses the next chapter heading at " + headStarts[ch + 1],
+				eo <= headStarts[ch + 1]);
+		}
+	}
+
+	/// Docx-extraction-shaped chaptered prose: paragraphs one per line, blank lines around each heading, each
+	/// chapter ~3.5K chars (above PAGEINDEX_SUBTOC_MIN_CHARS) in two distinct scenes so a sub-TOC is plausible.
+	private String buildChapteredPlainDoc(String[] heads) {
+		String[][] scenes = {
+			{"Rhea Calder waited at the ferry dock while the fog rolled over the harbour and the bell buoy clanged.",
+			 "Later that night Rhea climbed to the lighthouse gallery and found the keeper's logbook torn open."},
+			{"The council chamber was crowded when the magistrate announced that the salt mines would close.",
+			 "After the meeting the miners gathered in the tavern and argued about marching on the capital."},
+			{"Snow buried the mountain pass, and the caravan's guide refused to go a step further without pay.",
+			 "At the monastery gate a young novice offered the travellers bread, a fire, and a warning about wolves."},
+			{"The trial began at dawn, and the prosecutor laid the torn logbook on the table before the judges.",
+			 "When the verdict was read Rhea walked out into the square and finally watched the fog lift."}
+		};
+		StringBuilder sb = new StringBuilder("/ THE SALT COAST /\n\n\n");
+		for(int c = 0; c < heads.length; c++) {
+			sb.append("\n\n\n").append(heads[c]).append("\n\n");
+			String[] filler = {
+				"The wind changed direction twice before anyone noticed.",
+				"Somewhere a dog barked and was hushed.",
+				"\"Keep moving,\" someone said, and nobody argued.",
+				"A cart creaked past loaded with barrels of brine.",
+				"The light was the colour of old pewter.",
+				"Rhea counted the coins in her pocket again and frowned.",
+				"Gulls wheeled overhead, loud and indifferent.",
+				"An old woman sold roasted chestnuts from a tin drum.",
+				"The clock in the square was eleven minutes slow, as always."
+			};
+			for(int s = 0; s < 2; s++) {
+				for(int p = 0; p < 9; p++) {
+					if(p == 0) {
+						sb.append(scenes[c][s]).append(" ");
+					}
+					sb.append(filler[(p + c + s) % filler.length]).append(" ")
+						.append(filler[(p * 4 + c + 1) % filler.length]).append(" ")
+						.append(filler[(p * 7 + s + 2) % filler.length]).append("\n");
+				}
+			}
+		}
+		return sb.toString();
 	}
 
 	/// (4) Fallback-to-flat path exercised LIVE (not inspection-only). Point the 'contentAnalysis' chat config

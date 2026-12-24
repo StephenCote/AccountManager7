@@ -23,7 +23,7 @@
  */
 import { test, expect } from './helpers/fixtures.js';
 import { login, screenshot } from './helpers/auth.js';
-import { ensureIso42001TestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureIso42001TestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 
 async function goto(page, route) {
     await page.goto('/?features=full#!' + route);
@@ -46,6 +46,7 @@ test.describe.serial('ISO 42001 campaign wizard — create (live, deterministic)
         // Provision an endpoint (olio.llm.chatConfig) OWNED BY the ISO user so it's both listed and readable.
         // Distinct names: the helper's defaults are the shared user's records, and a name+org search that
         // also matches another user's row is denied outright by PBAC (no groupId condition).
+        await requireServices(test, ['llm']);
         endpointName = await ensureChatConfig(request, null, {
             user: iso.testUserName, password: iso.testPassword,
             configName: 'e2e-iso-llm', connectionName: 'e2e-iso-conn'
@@ -122,6 +123,7 @@ test.describe.serial('ISO 42001 campaign wizard — create & launch (live LLM)',
 
     test.beforeAll(async ({ request }) => {
         iso = await ensureIso42001TestUser(request);
+        await requireServices(test, ['llm']);
         endpointName = await ensureChatConfig(request, null, {
             user: iso.testUserName, password: iso.testPassword,
             configName: 'e2e-iso-llm', connectionName: 'e2e-iso-conn'

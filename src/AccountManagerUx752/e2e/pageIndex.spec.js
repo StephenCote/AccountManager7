@@ -12,7 +12,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, createNote, createObject, ensurePath } from './helpers/api.js';
+import { ensureSharedTestUser, createNote, createObject, ensurePath, requireServices } from './helpers/api.js';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:8899';
 const REST = BASE_URL + '/AccountManagerService7/rest';
@@ -127,6 +127,7 @@ test.describe('PageIndex — build, tree render, ranked query (live LLM)', () =>
     });
 
     test('build an index, see the tree render, then run a ranked query', async ({ page }) => {
+        await requireServices(test, ['llm', 'embedding']);
         test.setTimeout(180000); // real LLM summarization call; DGX Spark can be slow under load
         test.skip(!note || !note.objectId, 'Note fixture was not created');
 

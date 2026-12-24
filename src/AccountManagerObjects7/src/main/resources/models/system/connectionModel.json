@@ -34,6 +34,12 @@
 			"description": "Wire dialect (protocol) of this endpoint: OLLAMA (/api/chat), OPENAI (Azure /openai/deployments/...), OPENAI_COMPAT (/v1/chat/completions, e.g. LiteLLM), or EMULATOR (in-process fixture/synthesizer replay via LlmEmulator; serverUrl is emulator://<set>, no network call, inert unless the deployment configured llm.emulator.fixtureRoot). AUTHORITATIVE (Phase 3, P3-1) — the single source of truth for LLM transport-protocol selection. Chat.configureChat resolves it once: when non-UNKNOWN, dialect is mapped by name onto LLMServiceEnumType and wins; the deprecated olio.llm.chatConfig.serviceType is only the derived fallback consulted when dialect is UNKNOWN (or the connection is absent). Not named 'provider' because that is a reserved field-schema keyword already bound to EncryptFieldProvider on apiKey."
 		},
 		{
+			"name": "enabled",
+			"type": "boolean",
+			"default": false,
+			"description": "Deployment service switch (fail-closed). MEANINGFUL ONLY on the seven /System deployment records in /System /Library/Connections named llm, sd, face, tag, voice.tts, voice.stt and embedding, where it turns that service on or off for the whole deployment; it is read ONLY by ServerConfigUtil (isEnabled/requireEnabled). It is INERT on every per-organization or per-user connection: chat, ChatUtil and the Service Status connection rows never read it. Default false, and the boot DDL adds the column as boolean not null default false, so a pre-existing record reads OFF until a /System administrator turns it on (Admin > Service Status, Setup, or Console7 -serverConfigEnable). PROPAGATION BOUND: an in-JVM toggle (ServerConfigUtil.setEnabled) takes effect at once; an edit from another JVM (Console7, a second Service7) or through generic PATCH /rest/model takes effect within 30 s (the ServerConfigUtil cache TTL), and the Service Status report reflects it within a further 60 s."
+		},
+		{
 			"name": "upstream",
 			"type": "enum",
 			"baseClass": "org.cote.accountmanager.schema.type.ConnectionUpstreamEnumType",

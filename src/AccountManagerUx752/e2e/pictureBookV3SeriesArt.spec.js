@@ -36,7 +36,7 @@
  * Output: test-results/p10a7-series-art/.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser, ensureIso42001TestUser } from './helpers/api.js';
+import { ensureSharedTestUser, ensureIso42001TestUser, requireServices } from './helpers/api.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
 import { openActivityDock } from './helpers/pbReader.js';
@@ -439,6 +439,7 @@ test.describe('PictureBook V3 P10-A 7 — SERIES_ART: created from chapter A, sh
 
     test('2. [SD] Render from chapter A → Approve; chapter B\'s reader shows the series art as its cover page with the same bytes; B\'s board shows the approved tile', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render');
+        await requireServices(test, ['sd']);
         test.skip(fx.inventoryUnavailable, 'the renderer inventory is unavailable (' + JSON.stringify(fx.inventoryError) + ') — nothing can render');
         expect(fx.compositionObjectId, 'series art composition from test 1').toBeTruthy();
         const A = fx.a.bookObjectId, B = fx.b.bookObjectId;

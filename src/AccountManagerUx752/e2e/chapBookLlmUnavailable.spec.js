@@ -54,7 +54,7 @@
 import { test, expect } from '@playwright/test';
 import {
     ensureSharedTestUser, ensureChatConfig, ensureUnreachableChatConfig, deleteObject,
-    UNREACHABLE_LLM_USER, UNREACHABLE_LLM_PASSWORD, UNREACHABLE_LLM_URL
+    UNREACHABLE_LLM_USER, UNREACHABLE_LLM_PASSWORD, UNREACHABLE_LLM_URL, requireServices
 } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
@@ -207,6 +207,7 @@ async function expectFirstSceneUnprompted(request, bookOid, orgId, label) {
 // Create the throw-away unreachable fixture in the logged-in shared user's ~/Chat (never admin) and
 // prove it is there; returns the config record. Paired with deleteThrowawayFixture in `finally`.
 async function createThrowawayFixture(request, orgId, chatGroupId, label) {
+    await requireServices(test, ['llm']);
     const cfgName = await ensureChatConfig(request, orgId, {
         configName: THROWAWAY_CFG, connectionName: THROWAWAY_CONN,
         serverUrl: THROWAWAY_URL, dialect: 'ollama', upstream: 'ollama', requestTimeout: 30
@@ -358,6 +359,7 @@ test.describe('ChapBook — LLM-unavailable client signal', () => {
         test.setTimeout(300000);
 
         // Degraded condition: the dedicated non-admin whose OWN 'contentAnalysis' can never answer.
+        await requireServices(test, ['llm']);
         const fixture = await ensureUnreachableChatConfig(request);
         expect(fixture.serverUrl, 'unreachable fixture must point at TEST-NET-1').toBe(UNREACHABLE_LLM_URL);
         console.log('[llmUnavail] per-scene fixture: user=' + UNREACHABLE_LLM_USER + ' chatConfig id=' + fixture.configId

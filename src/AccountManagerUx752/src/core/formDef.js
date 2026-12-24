@@ -16,6 +16,7 @@
 import m from 'mithril';
 import { am7model } from './model.js';
 import { PageIndexTree } from '../components/pageIndexTree.js';
+import { isDeploymentConnection } from './serviceSwitches.js';
 
     /// Forms are keyed by the model's SIMPLE name (model.js prepareInstance: am7model.forms[schema.split(".").pop()],
     /// views/object.js setInst, tableListEditor/tableEntry persist paths) — e.g. auth.group → forms.group — never
@@ -5763,6 +5764,16 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
                 layout: "one",
                 label: "Request Timeout (sec)",
                 hint: "Hard timeout for connections. 0=no timeout."
+            },
+            // Deployment service switch (scratch/service-switches/plan.md). Shown only on the seven /System
+            // /Library/Connections switch records; on any other connection the field is inert, so it is hidden.
+            enabled: {
+                layout: "one",
+                label: "Service Enabled",
+                hint: "Deployment switch for this service. Off = calls are refused. Takes effect in the running server within 30 s. Admin > Service Status also toggles it (and records who did).",
+                showWhen: function (entity) {
+                    return isDeploymentConnection(entity, am7model._page?.user?.organizationPath);
+                }
             }
         },
         forms: ["groupinfo", "attributes"]

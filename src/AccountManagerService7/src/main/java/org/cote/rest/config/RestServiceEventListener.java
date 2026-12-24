@@ -267,6 +267,12 @@ public class RestServiceEventListener implements ApplicationEventListener {
 			logger.info("Vector DB support enabled; embedding-server startup probe skipped (vector.probe.embedding=false)");
 			return;
 		}
+		if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			/// Deployment service switch is off: no outbound embedding call at boot. Vector support stays
+			/// enabled at the DB level; vector creates/searches skip until the switch is turned on.
+			logger.info("[SERVICE-GATE] embedding=off; embedding-server startup probe skipped");
+			return;
+		}
 		/// Probe the embedding server as an informational health check ONLY. A failure (e.g. the embedding
 		/// server is down) is logged as a warning and DOES NOT disable vector support for the session — the
 		/// pgvector extension stays enabled so it recovers automatically once the embedding server returns.

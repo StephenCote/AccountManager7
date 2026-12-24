@@ -28,7 +28,7 @@
  *       e2e/pictureBookUnreachableLlmUx.spec.js --workers=1 --project=chromium
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensurePath } from './helpers/api.js';
+import { ensureSharedTestUser, ensurePath, requireServices } from './helpers/api.js';
 import { login, screenshot } from './helpers/auth.js';
 import fs from 'fs';
 import path from 'path';
@@ -190,6 +190,8 @@ test.describe('PictureBook chaptered extraction with an unreachable model server
 
     test.beforeAll(async ({ request }) => {
         test.setTimeout(240000);
+        // the unreachable-LLM path is only reachable with the llm switch ON (off refuses before any connect)
+        await requireServices(test, ['llm']);
         await ensureSharedTestUser(request, { name: PBDOWN_USER, password: PBDOWN_PASSWORD });
         await restLogin(request);
         await ensureUnreachableContentAnalysisConfig(request);

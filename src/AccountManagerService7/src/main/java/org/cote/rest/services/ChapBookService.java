@@ -98,6 +98,7 @@ public class ChapBookService {
             ((ObjectNode) root).put("schema", CB_REQUEST_SCHEMA);
             return root.toString();
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.warn("ensureSchema: body is not parseable JSON: " + e.getMessage());
             return json;
         }
@@ -108,6 +109,7 @@ public class ChapBookService {
         try {
             return JSONUtil.importObject(ensureSchema(json), LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.warn("Failed to parse request body: " + e.getMessage());
             return null;
         }
@@ -133,6 +135,7 @@ public class ChapBookService {
             for (String k : rawKeys) obj.remove(k);
             return parseParams(obj.toString());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return parseParams(json);
         }
     }
@@ -219,6 +222,7 @@ public class ChapBookService {
             ChapBookUtil.analyzePoemTheme(user, poem, chatConfig);
             return Response.status(200).entity("{\"success\":true}").build();
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("analyzePoemTheme failed for " + poemObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Analysis failed: " + e.getMessage());
         }
@@ -284,6 +288,13 @@ public class ChapBookService {
         // KI-30: same datagen.path init param used by GameService and PictureBookService
         String dataPath = context.getInitParameter("datagen.path");
 
+        // Admission after chatConfig resolution: >=1 readable poem (404) -> llm switch (503); before submit/sync.
+        try {
+            ChapBookUtil.checkCreateAdmission(user, poemObjectIds);
+        } catch (PictureBookException e) {
+            return errorResponse(e.getStatus(), e.getMessage());
+        }
+
         // Async mode: hand the work to the shared background job executor and return 202 at once.
         // This is a long LLM-bound bulk operation — one landscape-prompt call per stanza chunk — so
         // a chapbook of any size can outlive a proxy read timeout. It had no progress reporting and
@@ -324,6 +335,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("createChapBook failed: " + e.getMessage(), e);
             return errorResponse(500, "ChapBook creation failed: " + e.getMessage());
         }
@@ -403,6 +415,7 @@ public class ChapBookService {
             } catch (PictureBookException e) {
                 return errorResponse(e.getStatus(), e.getMessage());
             } catch (Exception e) {
+                org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
                 logger.error("renderChapBook (submit) failed: " + e.getMessage(), e);
                 return errorResponse(500, "Render failed: " + e.getMessage());
             }
@@ -420,6 +433,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("renderChapBook failed: " + e.getMessage(), e);
             return errorResponse(500, "Render failed: " + e.getMessage());
         }
@@ -486,6 +500,7 @@ public class ChapBookService {
                 JsonNode pNode = new ObjectMapper().readTree(json).path("sdPrompt");
                 if (!pNode.isMissingNode() && !pNode.isNull()) promptOverride = pNode.asText(null);
             } catch (Exception e) {
+                org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
                 logger.warn("renderChapBookScene: could not parse sdPrompt override from body: " + e.getMessage());
             }
         }
@@ -521,6 +536,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("renderChapBookScene failed: " + e.getMessage(), e);
             return errorResponse(500, "Scene render failed: " + e.getMessage());
         }
@@ -562,6 +578,7 @@ public class ChapBookService {
                 JsonNode node = new ObjectMapper().readTree(json).path("sdPrompt");
                 if (!node.isMissingNode() && !node.isNull()) sdPrompt = node.asText(null);
             } catch (Exception e) {
+                org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
                 return errorResponse(400, "Invalid request body: " + e.getMessage());
             }
         }
@@ -571,6 +588,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("setSceneLandscapePrompt failed for " + sceneObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to set scene prompt: " + e.getMessage());
         }
@@ -633,6 +651,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("regenerateScenePrompt failed for " + sceneObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to regenerate scene prompt: " + e.getMessage());
         }
@@ -683,6 +702,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("analyzeSceneTheme failed for " + sceneObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Scene analysis failed: " + e.getMessage());
         }
@@ -713,6 +733,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("mergeSceneUp failed for " + sceneObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to merge scene: " + e.getMessage());
         }
@@ -742,6 +763,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("splitScene failed for " + sceneObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to split scene: " + e.getMessage());
         }
@@ -769,6 +791,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("deleteScene failed for " + sceneObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to delete scene: " + e.getMessage());
         }
@@ -803,6 +826,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("listPoems failed: " + e.getMessage(), e);
             return errorResponse(500, "Failed to list poems: " + e.getMessage());
         }
@@ -876,6 +900,7 @@ public class ChapBookService {
             } catch (PictureBookException pbe) {
                 return errorResponse(pbe.getStatus(), pbe.getMessage());
             } catch (Exception e) {
+                org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
                 logger.error("Failed to extract text from data.data " + dataObjectId + ": " + e.getMessage(), e);
                 return errorResponse(500, "Failed to read data.data content: " + e.getMessage());
             }
@@ -892,6 +917,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("createPoem failed: " + e.getMessage(), e);
             return errorResponse(500, "Failed to create poem: " + e.getMessage());
         }
@@ -947,6 +973,7 @@ public class ChapBookService {
                 }
             }
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.warn("Failed to parse sources from request body: " + e.getMessage());
         }
         if (srcObjectIds.isEmpty()) return errorResponse(400, "sources must contain at least one entry");
@@ -998,6 +1025,7 @@ public class ChapBookService {
                     errors.add("unknown source type: " + srcType); continue;
                 }
             } catch (Exception e) {
+                org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
                 errors.add("read failed for " + objectId + ": " + e.getMessage()); continue;
             }
             if (title == null || title.isBlank()) title = "Untitled";
@@ -1012,6 +1040,7 @@ public class ChapBookService {
             } catch (PictureBookException e) {
                 errors.add(e.getMessage());
             } catch (Exception e) {
+                org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
                 errors.add("poem creation failed for " + objectId + ": " + e.getMessage());
             }
         }
@@ -1058,6 +1087,7 @@ public class ChapBookService {
             sb.append("]");
             return Response.status(200).entity(sb.toString()).build();
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("listBooks failed: " + e.getMessage(), e);
             return errorResponse(500, "Failed to list chapbooks: " + e.getMessage());
         }
@@ -1093,6 +1123,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("deleteChapBook failed for " + bookObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to delete chapbook: " + e.getMessage());
         }
@@ -1122,6 +1153,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("getBookSdConfig failed for " + bookObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to read chapbook settings: " + e.getMessage());
         }
@@ -1157,6 +1189,7 @@ public class ChapBookService {
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("setBookSdConfig failed for " + bookObjectId + ": " + e.getMessage(), e);
             return errorResponse(500, "Failed to save chapbook settings: " + e.getMessage());
         }
@@ -1220,6 +1253,7 @@ public class ChapBookService {
             if (created == null) return errorResponse(500, "Failed to create poem set");
             return Response.status(200).entity(created.toFullString()).build();
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("createSet failed: " + e.getMessage(), e);
             return errorResponse(500, "Failed to create poem set: " + e.getMessage());
         }

@@ -40,8 +40,11 @@ import org.cote.accountmanager.tools.EmbeddingUtil;
 import org.cote.accountmanager.util.AdminMaintenanceException;
 import org.cote.accountmanager.util.AdminMaintenanceUtil;
 import org.cote.accountmanager.util.ConnectionProbeUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.SystemCheckUtil;
+import org.junit.After;
 import org.junit.Assume;
+import org.junit.Before;
 import org.junit.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,6 +78,31 @@ public class TestSystemCheckUtil extends BaseTest {
 	private static final String SENTINEL_KEY = "sk-sentinel-svcstatus-7f3a9c";
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
+
+	/// Service switches (2026-12-24) default OFF, and a switched-off service is reported `disabled` without a
+	/// probe. These tests are about the probes, so every switch is turned ON as the /System administrator
+	/// before each test and the snapshot is restored after it (the JUnit @After is the finally: it runs even
+	/// when the test fails, and before BaseTest's tearDown closes IO). TestDisabledServicesAreNotProbed
+	/// switches services back off inside the test to pin the disabled path.
+	private Map<String, Boolean> switchSnapshot = null;
+
+	@Before
+	public void enableServices() {
+		switchSnapshot = ServiceTestGate.snapshot();
+		for(String s : ServerConfigUtil.SERVICE_NAMES) {
+			assertTrue("could not switch " + s + " on", ServiceTestGate.setEnabled(s, true));
+		}
+		SystemCheckUtil.invalidate();
+	}
+
+	@After
+	public void restoreServices() {
+		if(switchSnapshot != null) {
+			assertTrue("service switches were not restored", ServiceTestGate.restore(switchSnapshot));
+			switchSnapshot = null;
+		}
+		SystemCheckUtil.invalidate();
+	}
 
 	// ─────────────────────────────── fixture ───────────────────────────────
 
@@ -269,8 +297,9 @@ public class TestSystemCheckUtil extends BaseTest {
 		Map<String, Object> s = SystemCheckUtil.summary(p, defaults());
 		String js = json(s);
 		logger.info("[syscheck] summary: " + js);
-		assertEquals(3, s.size());
-		assertTrue(s.containsKey("status") && s.containsKey("degraded") && s.containsKey("checkedAt"));
+		assertEquals(4, s.size());
+		assertTrue(s.containsKey("status") && s.containsKey("degraded") && s.containsKey("disabled") && s.containsKey("checkedAt"));
+		assertTrue("every switch is on in this fixture: " + js, ((List<?>) s.get("disabled")).isEmpty());
 		for(Object n : (List<?>) s.get("degraded")) {
 			assertTrue("summary names come only from the fixed set: " + n, SystemCheckUtil.SUMMARY_NAMES.contains(n));
 		}
@@ -312,6 +341,49 @@ public class TestSystemCheckUtil extends BaseTest {
 		assertEquals("ok", db.get("status"));
 		Map<String, Object> vec = SystemCheckUtil.testServer(systemOrgAdmin(), defaults(), "vectors", false);
 		assertEquals("ok", vec.get("status"));
+	}
+
+	/// Switched-off services are reported `disabled` with zero latency and no probe, are never `degraded`,
+	/// and take no deep busy flag.
+	@Test
+	public void TestDisabledServicesAreNotProbed() throws Exception {
+		BaseRecord a = admin();
+		assertTrue(ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_SD, false));
+		assertTrue(ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_EMBEDDING, false));
+		assertTrue(ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_LLM, false));
+		SystemCheckUtil.invalidate();
+
+		Map<String, Object> sd = SystemCheckUtil.testServer(a, defaults(), "sd", false);
+		logger.info("[syscheck] sd off: " + json(sd));
+		assertEquals(SystemCheckUtil.STATUS_DISABLED, sd.get("status"));
+		assertEquals(SystemCheckUtil.REASON_DISABLED, sd.get("reason"));
+		assertEquals(0L, ((Number) sd.get("latencyMs")).longValue());
+
+		Map<String, Object> emb = SystemCheckUtil.testServer(a, defaults(), "embedding", true);
+		assertEquals(SystemCheckUtil.STATUS_DISABLED, emb.get("status"));
+		assertFalse("deep embedding with embedding off takes no busy flag", SystemCheckUtil.isDeepEmbeddingBusy());
+		EmbeddingUtil live = ioContext.getVectorUtil().getEmbedUtil();
+		if(live != null) {
+			Map<String, Object> de = SystemCheckUtil.deepEmbedding(a, live, live.getServerUrl(), null);
+			assertEquals(SystemCheckUtil.STATUS_DISABLED, de.get("status"));
+			assertFalse(SystemCheckUtil.isDeepEmbeddingBusy());
+		}
+
+		Map<String, Object> s = SystemCheckUtil.summary(plain(PLAIN_A), defaults());
+		String js = json(s);
+		List<?> disabled = (List<?>) s.get("disabled");
+		assertTrue("sd, embedding and llm are listed as disabled: " + js,
+			disabled.contains("sd") && disabled.contains("embedding") && disabled.contains("llm"));
+		assertFalse("a disabled service is never degraded: " + js, ((List<?>) s.get("degraded")).contains("sd"));
+		assertFalse(js.contains("://"));
+
+		BaseRecord closed = conn(a, "ss-closed-off", CLOSED_URL, null, ConnectionDialectEnumType.OLLAMA);
+		Map<String, Object> row = SystemCheckUtil.testConnection(a, closed.get(FieldNames.FIELD_OBJECT_ID), true);
+		assertEquals("llm off: the connection row is disabled: " + json(row), SystemCheckUtil.STATUS_DISABLED, row.get("status"));
+		assertFalse("deep chat with llm off takes no busy flag", SystemCheckUtil.isDeepChatBusy());
+
+		Map<String, Object> pi = SystemCheckUtil.testPageIndex(a);
+		assertEquals(SystemCheckUtil.STATUS_DISABLED, pi.get("status"));
 	}
 
 	// ─────────────────────────────── connections ───────────────────────────────

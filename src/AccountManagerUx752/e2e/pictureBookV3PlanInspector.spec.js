@@ -34,7 +34,7 @@
  * ensureSharedTestUser only (never admin). Timings are logged, never asserted. Screenshots: test-results/p29-plan/.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { ensureBookStyleDescription, openReviewNode } from './helpers/pbReader.js';
 import { mkdirSync } from 'fs';
 
@@ -333,6 +333,7 @@ test.describe('PictureBook V3 P2-9 — Plan & generate dialog, estimate, plan in
 
     test('3. [SD] Generate renders the scene; the review page lists the node and "Plan" shows its inspector', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render');
+        await requireServices(test, ['sd']);
         test.skip(fx.inventoryUnavailable, 'the renderer inventory is unavailable (' + JSON.stringify(fx.inventoryError) + ') — nothing can render');
         await loginAsSharedUser(page);
         await openReader(page, bookObjectId);

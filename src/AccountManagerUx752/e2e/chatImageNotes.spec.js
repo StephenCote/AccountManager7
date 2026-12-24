@@ -18,7 +18,7 @@
 import { test, expect } from './helpers/fixtures.js';
 import { openChat, ensureChatSessionsSidebar } from './helpers/nav.js';
 import { login } from './helpers/auth.js';
-import { ensureSharedTestUser, ensurePath, createObject, apiLogin, apiLogout } from './helpers/api.js';
+import { ensureSharedTestUser, ensurePath, createObject, apiLogin, apiLogout, requireServices } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
@@ -129,6 +129,7 @@ test.describe('Chat image action notes (live backend)', () => {
     });
 
     test('note helpers: build, detect, idempotent replace, and the real tagger caption', async ({ page }) => {
+        await requireServices(test, ['tag']);
         test.setTimeout(180000);
         let r = await page.evaluate(async (oid) => {
             let { am7imageTokens: t } = await import('/src/chat/imageTokens.js');

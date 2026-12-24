@@ -20,7 +20,9 @@ import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.PageIndexNodeEnumType;
+import org.cote.accountmanager.exceptions.ServiceDisabledException;
 import org.cote.accountmanager.util.PageIndexUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.VectorUtil;
 
 /**
@@ -135,9 +137,18 @@ public class Am7ToolProvider implements IToolProvider {
 			}
 		}
 		catch (Exception e) {
+			ServiceDisabledException sde = ServiceDisabledException.find(e);
+			if (sde != null) {
+				return serviceDisabled(sde.getService());
+			}
 			logger.error("Error calling tool: " + toolName, e);
 			return McpJsonRpc.ToolResult.error("Tool execution failed: " + e.getMessage());
 		}
+	}
+
+	/// MCP refusal shape for a deployment service switch that is off.
+	static McpJsonRpc.ToolResult serviceDisabled(String service) {
+		return McpJsonRpc.ToolResult.error("[service_disabled] " + service + ": " + ServiceDisabledException.messageFor(service));
 	}
 
 	// =========================================================================
@@ -171,6 +182,10 @@ public class Am7ToolProvider implements IToolProvider {
 			}
 		}
 
+		/// An explicit vector search refuses (rather than returning an empty result) when embedding is off.
+		if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+			return serviceDisabled(ServerConfigUtil.SERVER_EMBEDDING);
+		}
 		String searchType = (type != null) ? type : ModelNames.MODEL_DATA;
 		List<BaseRecord> results = vu.find(refRecord, searchType, query, limit, distance, false);
 		List<BaseRecord> sorted = vu.sortAndLimit(results, limit);
@@ -562,6 +577,9 @@ public class Am7ToolProvider implements IToolProvider {
 		BaseRecord user = session.getUser();
 
 		try {
+			/// Service gate after the record is resolved and read-authorized (a missing/denied record falls
+			/// through to pageIndexRetrieve's own denial shape).
+			IOSystem.getActiveContext().getAccessPoint().checkServiceAdmission(user, type, objectId, false, ServerConfigUtil.SERVER_EMBEDDING);
 			/// PBAC-gated: resolves + authorizes (canRead) the source doc before touching PageIndexUtil.retrieve.
 			List<BaseRecord> hits = IOSystem.getActiveContext().getAccessPoint().pageIndexRetrieve(user, type, objectId, query, limit);
 
@@ -579,6 +597,9 @@ public class Am7ToolProvider implements IToolProvider {
 				sb.append("Content: ").append(content != null ? content : "").append("\n\n");
 			}
 			return McpJsonRpc.ToolResult.success(sb.toString());
+		}
+		catch (ServiceDisabledException e) {
+			return serviceDisabled(e.getService());
 		}
 		catch (Exception e) {
 			logger.error("Error searching PageIndex: " + type + "/" + objectId, e);

@@ -457,6 +457,15 @@ public class SetupUtil {
 		public void setFeatures(List<String> features) {
 			this.features = (features != null ? features : new ArrayList<>());
 		}
+		/// OPTIONAL deployment service switches (ServerConfigUtil.SERVICE_NAMES -> on/off). Omitted names
+		/// are left unchanged; every service is OFF until switched on (fail-closed). Never null.
+		private Map<String, Boolean> services = new LinkedHashMap<>();
+		public Map<String, Boolean> getServices() {
+			return services;
+		}
+		public void setServices(Map<String, Boolean> services) {
+			this.services = (services != null ? services : new LinkedHashMap<>());
+		}
 	}
 
 	public static class SetupResult {
@@ -680,6 +689,20 @@ public class SetupUtil {
 				}
 				if(!ServerConfigUtil.putConnection(sysAdmin, name, url.trim(), null)) {
 					res.getWarnings().add("Failed to write the server configuration for '" + name + "'");
+				}
+			}
+			/// Step 4b - the deployment service switches, after the URL loop (so a URL edit and the
+			/// switch land on the same record). A failure is a warning, never fatal.
+			for(String name : ServerConfigUtil.SERVICE_NAMES) {
+				Boolean on = req.getServices().get(name);
+				if(on == null) {
+					continue;
+				}
+				if(!ServerConfigUtil.setEnabled(sysAdmin, name, on)) {
+					res.getWarnings().add("Failed to switch the '" + name + "' service " + (on ? "on" : "off"));
+				}
+				else {
+					logger.info("[SERVICE-SWITCH] setup set " + name + "=" + (on ? "on" : "off"));
 				}
 			}
 		}

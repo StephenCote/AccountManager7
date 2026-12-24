@@ -15,7 +15,7 @@
  *     npx playwright test e2e/pictureBookLocationDescribe.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import { loginAsSharedUser } from './helpers/chapbook.js';
 
 const REST = '/AccountManagerService7/rest';
@@ -165,6 +165,7 @@ test('Render section warns before generating when scenes have no location', asyn
 
 test('Render page on a never-rendered scene submits a render (cancelled at once)', async ({ page }) => {
     test.skip(process.env.PB_SD_TESTS !== '1', 'PB_SD_TESTS=1 not set (submits to the renderer)');
+    await requireServices(test, ['sd']);
     test.setTimeout(3 * 60 * 1000);
     await loginAsSharedUser(page);
     const reqs = [];
@@ -192,6 +193,7 @@ test('Render page on a never-rendered scene submits a render (cancelled at once)
 
 test('Background panel shows the approved location render the scene render starts from', async ({ page }) => {
     test.skip(process.env.PB_SD_TESTS !== '1', 'PB_SD_TESTS=1 not set (renders the location)');
+    await requireServices(test, ['sd']);
     test.setTimeout(30 * 60 * 1000);
     const sub = await expectStatus(await api.post(PB + '/' + bookObjectId + '/location/' + locationObjectId + '/render', { data: {} }), 202, 'location render');
     const t0 = Date.now();
@@ -225,6 +227,7 @@ test('Background panel shows the approved location render the scene render start
 test('Composition board: the location chip clears and sets the scene location', async ({ page, request }) => {
     test.skip(!LLM_ENABLED, 'PB_LLM_TESTS=1 not set (composing the scene needs the live LLM)');
     test.setTimeout(5 * 60 * 1000);
+    await requireServices(test, ['llm']);
     const chatConfigName = await ensureChatConfig(request, null);
     const comp = await expectStatus(await api.post(PB + '/' + bookObjectId + '/scene/' + sceneObjectId + '/compose', { data: { chatConfigName }, timeout: 240000 }), 200, 'compose scene');
     console.log(TAG + ' compose -> ' + JSON.stringify(comp).slice(0, 200));
@@ -266,6 +269,7 @@ test('Describe visually proposes a description; only Save persists it', async ({
     test.setTimeout(5 * 60 * 1000);
     // The shared user's LLM config on the resolved route ([e2e-llm] line). The toolbar's default lookup
     // (contentAnalysis / generalChat) finds nothing for this user, which the server reports as a 502.
+    await requireServices(test, ['llm']);
     const chatConfigName = await ensureChatConfig(request, null);
     expect(chatConfigName, 'ensureChatConfig returned no config').toBeTruthy();
     await loginAsSharedUser(page);

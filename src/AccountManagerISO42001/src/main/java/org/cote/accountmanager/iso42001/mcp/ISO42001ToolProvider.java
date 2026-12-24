@@ -93,6 +93,10 @@ public class ISO42001ToolProvider implements IToolProvider {
 			}
 		}
 		catch (Exception e) {
+			org.cote.accountmanager.exceptions.ServiceDisabledException sde = org.cote.accountmanager.exceptions.ServiceDisabledException.find(e);
+			if (sde != null) {
+				return McpJsonRpc.ToolResult.error("[service_disabled] " + sde.getService() + ": " + sde.getMessage());
+			}
 			logger.error("Error calling ISO 42001 tool: " + toolName, e);
 			return McpJsonRpc.ToolResult.error("Tool execution failed: " + e.getMessage());
 		}

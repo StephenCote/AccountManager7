@@ -8,6 +8,7 @@
  */
 import m from 'mithril';
 import { am7model } from '../core/model.js';
+import { serviceDisabledInfo } from '../core/serviceSwitches.js';
 
 function getClient() { return am7model._client; }
 function getPage() { return am7model._page; }
@@ -82,9 +83,11 @@ async function createAudioSourceLegacy(name, voiceProps, content) {
         }
 
         let d;
+        let off = null;
         try {
             d = await m.request({ method: 'POST', url: am7client.base() + "/voice/" + name, withCredentials: true, body: vprops });
         } catch (e) {
+            off = (e && e.code === 503) ? serviceDisabledInfo(e) : null;
             console.error("[audio] Error synthesizing:", e);
         }
 
@@ -93,7 +96,9 @@ async function createAudioSourceLegacy(name, voiceProps, content) {
             audioMap[name].data = d;
             audioMap[name].pending = false;
         } else {
-            page.toast("error", "Failed to synthesize audio - is the audio service running?");
+            // Text to speech switched off (503 service_disabled): the server's sentence, not "is it running?".
+            if (off) page.toast("warn", off.message, 8000);
+            else page.toast("error", "Failed to synthesize audio - is the audio service running?");
             audioMap[name].error = true;
             audioMap[name].pending = false;
         }

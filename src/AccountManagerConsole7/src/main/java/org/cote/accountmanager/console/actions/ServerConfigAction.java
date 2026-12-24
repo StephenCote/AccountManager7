@@ -27,6 +27,9 @@ import org.cote.accountmanager.util.ServerConfigUtil;
 ///   -serverConfig -list
 ///   -serverConfig -serverConfigName <name> -serverConfigUrl <url>
 ///   -serverConfig -serverConfigName <name> -apiKey <key>
+///   -serverConfig -serverConfigName <service> -serverConfigEnable true|false
+///       service = llm, sd, face, tag, voice.tts, voice.stt or embedding (deployment on/off switch;
+///       every service is off until switched on).
 ///
 /// Writes require the /System administrator, so -organization /System -username admin -password ...
 /// (the authenticated form, handled by handleCommand(cmd, user)).
@@ -35,12 +38,15 @@ public class ServerConfigAction extends CommonAction implements IAction {
 	public static final String OPT_ACTION = "serverConfig";
 	public static final String OPT_NAME = "serverConfigName";
 	public static final String OPT_URL = "serverConfigUrl";
+	public static final String OPT_ENABLE = "serverConfigEnable";
 
 	@Override
 	public void addOptions(Options options) {
 		options.addOption(OPT_ACTION, false, "List or set the deployment media/AI server configuration");
 		options.addOption(OPT_NAME, true, "Deployment server config name: " + String.join(", ", ServerConfigUtil.SERVER_NAMES));
 		options.addOption(OPT_URL, true, "Deployment server URL to set for -" + OPT_NAME);
+		options.addOption(OPT_ENABLE, true, "true|false: turn the deployment service named by -" + OPT_NAME
+			+ " on or off (" + String.join(", ", ServerConfigUtil.SERVICE_NAMES) + ")");
 		/// NOTE: -serverUrl and -apiKey are already registered by OlioAction; -apiKey is reused here
 		/// on purpose, and -serverConfigUrl exists precisely to avoid colliding with -serverUrl.
 	}
@@ -51,7 +57,7 @@ public class ServerConfigAction extends CommonAction implements IAction {
 		if(!cmd.hasOption(OPT_ACTION)) {
 			return;
 		}
-		if(cmd.hasOption(OPT_NAME) && (cmd.hasOption(OPT_URL) || cmd.hasOption("apiKey"))) {
+		if(cmd.hasOption(OPT_NAME) && (cmd.hasOption(OPT_URL) || cmd.hasOption("apiKey") || cmd.hasOption(OPT_ENABLE))) {
 			/// A write was requested: it needs an authenticated /System admin, which arrives in the
 			/// handleCommand(cmd, user) pass.
 			return;
@@ -68,6 +74,13 @@ public class ServerConfigAction extends CommonAction implements IAction {
 		String name = cmd.getOptionValue(OPT_NAME);
 		String url = cmd.getOptionValue(OPT_URL);
 		String apiKey = cmd.getOptionValue("apiKey");
+		String enable = cmd.getOptionValue(OPT_ENABLE);
+		if(name != null && enable != null) {
+			handleEnable(name, enable);
+			if(url == null && apiKey == null) {
+				return;
+			}
+		}
 		if(name == null || (url == null && apiKey == null)) {
 			return;
 		}
@@ -111,7 +124,44 @@ public class ServerConfigAction extends CommonAction implements IAction {
 		list();
 	}
 
-	/// Print the six configured URLs. Never prints apiKeys.
+	/// -serverConfigEnable true|false for any of the seven deployment service switches. Written as the
+	/// /System administrator; the result of the write is checked.
+	private void handleEnable(String name, String value) {
+		if(!ServerConfigUtil.isServiceName(name)) {
+			logger.error("Unknown deployment service name '" + name + "'. Expected one of: "
+				+ String.join(", ", ServerConfigUtil.SERVICE_NAMES));
+			return;
+		}
+		String v = value.trim().toLowerCase();
+		if(!"true".equals(v) && !"false".equals(v)) {
+			logger.error("-" + OPT_ENABLE + " must be true or false, not '" + value + "'");
+			return;
+		}
+		boolean enabled = Boolean.parseBoolean(v);
+		BaseRecord sysAdmin = systemAdmin();
+		if(sysAdmin == null) {
+			logger.error("Cannot change the service switch: the " + OrganizationContext.SYSTEM_ORGANIZATION
+				+ " administration user could not be resolved");
+			return;
+		}
+		if(!ServerConfigUtil.setEnabled(sysAdmin, name, enabled)) {
+			logger.error("Failed to turn " + name + (enabled ? " on" : " off"));
+			return;
+		}
+		logger.info("[SERVICE-SWITCH] console set " + name + " enabled=" + enabled);
+		logger.warn("Propagation: takes effect in the running Service7 within "
+			+ (ServerConfigUtil.CACHE_TTL_MS / 1000) + " s.");
+		list();
+	}
+
+	private BaseRecord systemAdmin() {
+		OrganizationContext sysOctx = IOSystem.getActiveContext().getOrganizationContext(
+			OrganizationContext.SYSTEM_ORGANIZATION,
+			org.cote.accountmanager.schema.type.OrganizationEnumType.SYSTEM);
+		return (sysOctx != null ? sysOctx.getAdminUser() : null);
+	}
+
+	/// Print the six configured URLs and the seven service switches. Never prints apiKeys.
 	private void list() {
 		Map<String, String> urls = ServerConfigUtil.listServerUrls();
 		logger.info("Deployment media/AI server configuration (" + OrganizationContext.SYSTEM_ORGANIZATION + "-global):");
@@ -121,6 +171,11 @@ public class ServerConfigAction extends CommonAction implements IAction {
 				(url != null && url.length() > 0 ? url : "(not configured — the "
 					+ ServerConfigUtil.getInitParameterName(name) + " web.xml value is used)"),
 				(ServerConfigUtil.hasApiKey(name) ? "  [apiKey set]" : "")));
+		}
+		Map<String, Boolean> switches = ServerConfigUtil.listServiceSwitches();
+		logger.info("Deployment service switches (off until switched on):");
+		for(String name : ServerConfigUtil.SERVICE_NAMES) {
+			logger.info(String.format("  %-12s %s", name, (Boolean.TRUE.equals(switches.get(name)) ? "on" : "off")));
 		}
 	}
 }

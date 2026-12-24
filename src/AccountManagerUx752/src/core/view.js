@@ -448,6 +448,11 @@ import { am7model } from './model.js';
             });
             show = ref.requiredAttributes.length == showCount;
         }
+        /// showWhen(entity, inst): a predicate for conditions requiredAttributes/requiredValues cannot express
+        /// (e.g. "one of N names in a given org and group" — forms.connection.enabled). Hidden on a falsy result.
+        if (show && typeof ref.showWhen === 'function') {
+            show = !!ref.showWhen(entity, inst);
+        }
         return show;
     }
 

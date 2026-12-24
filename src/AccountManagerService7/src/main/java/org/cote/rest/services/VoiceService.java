@@ -46,6 +46,7 @@ import org.cote.accountmanager.tools.VoiceRequest;
 import org.cote.accountmanager.tools.VoiceResponse;
 import org.cote.accountmanager.util.ByteModelUtil;
 import org.cote.accountmanager.util.JSONUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.service.util.ServiceUtil;
 
 import jakarta.annotation.security.DeclareRoles;
@@ -176,6 +177,9 @@ public class VoiceService {
 			logger.info("Request already handled: " + uid);
 			return Response.status(400).entity(null).build();
 		}
+		/// voice.stt switch BEFORE the uid is recorded, so a refused request can be retried with the same uid
+		/// once the service is on.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_VOICE_STT);
 		textToSpeech.add(uid);
 
 		
@@ -215,6 +219,10 @@ public class VoiceService {
 				return Response.status(400).entity("Failed to parse chat request").build();
 			}
 
+			/// voice.tts switch after the reference is resolved and BEFORE synthesized.add, so a refused request
+			/// leaves no "already synthesized" mark. A cached synthesis (data != null above) is still served while
+			/// the switch is off - it makes no call to the TTS server.
+			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_VOICE_TTS);
 			synthesized.add(referenceId);
 			VoiceResponse vr = getVoice(user, voiceReq);
 			if(vr != null && vr.getAudio().length > 0) {

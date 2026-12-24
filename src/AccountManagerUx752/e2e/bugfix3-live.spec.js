@@ -25,7 +25,7 @@
 import { test, expect } from './helpers/fixtures.js';
 import { openChat as openChatViaAppPanel, ensureChatSessionsSidebar, openChatMenu } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
-import { ensureSharedTestUser, ensurePath, createObject, apiLogin, apiLogout } from './helpers/api.js';
+import { ensureSharedTestUser, ensurePath, createObject, apiLogin, apiLogout, requireServices } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
@@ -280,6 +280,7 @@ test.describe('Audio token pipeline (live backend)', () => {
     });
 
     test('POST /rest/voice/{referenceId} synthesizes speech and returns the stored audio record', async ({ page }) => {
+        await requireServices(test, ['voice.tts']);
         // Synthesis on the stack's TTS server; give it ample room, never a threshold.
         test.setTimeout(180000);
         // VoiceService.java:200-243 — a referenceId already in its in-memory `synthesized` set with no stored

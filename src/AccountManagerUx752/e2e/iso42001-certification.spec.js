@@ -15,7 +15,7 @@
  * whole flow. Never admin.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureIso42001TestUser, ensureChatConfig, apiLogin, apiLogout, ensurePath } from './helpers/api.js';
+import { ensureIso42001TestUser, ensureChatConfig, apiLogin, apiLogout, ensurePath, requireServices } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:8899';
@@ -43,6 +43,7 @@ test.describe.serial('ISO 42001 certification lifecycle (live)', () => {
         if (!llmEndpoint) {
             // Distinct names: the helper's defaults are the shared user's records, and a name+org search
             // that also matches another user's row is denied outright by PBAC (no groupId condition).
+            await requireServices(test, ['llm']);
             llmEndpoint = await ensureChatConfig(request, null, {
                 user: iso.testUserName, password: iso.testPassword,
                 configName: 'e2e-iso-llm', connectionName: 'e2e-iso-conn'

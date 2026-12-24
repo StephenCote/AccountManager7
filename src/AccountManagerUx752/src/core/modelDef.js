@@ -8909,6 +8909,12 @@
           "maxLength": 16,
           "default": "UNKNOWN",
           "description": "Upstream model-server FAMILY behind this endpoint - independent of the wire `dialect`. OLLAMA means the upstream is an Ollama-family server, so Ollama extension parameters (num_ctx, top_k, repeat_penalty, typical_p, min_p, repeat_last_n, num_gpu, think) are accepted EVEN when reached through an OpenAI-compatible proxy such as LiteLLM - Ollama behind a proxy is still Ollama. NOTE the naming trap: this OPENAI is NOT the same meaning as dialect's OPENAI (which denotes Azure's /openai/deployments/... URL scheme); here it means an OpenAI-family upstream. Behaviourally UNKNOWN and OPENAI are identical today - both suppress the Ollama-only extensions - and OPENAI exists only so an operator can assert the upstream positively instead of leaving it unset. UNKNOWN is inferred from dialect: OLLAMA->OLLAMA, OPENAI->OPENAI, and OPENAI_COMPAT->UNKNOWN (a proxy can front anything, including Azure, which must never be sent Ollama-only parameters)."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "default": false,
+          "description": "Deployment service switch. Meaningful ONLY on the seven /System /Library/Connections records named llm, sd, face, tag, voice.tts, voice.stt and embedding; INERT on every other (per-organization) connection. Off by default: a switched-off service is refused (503 service_disabled). A change reaches the running server within 30 s (server configuration cache)."
         }
       ]
     },

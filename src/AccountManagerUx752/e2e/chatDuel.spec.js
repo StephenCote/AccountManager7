@@ -9,7 +9,7 @@ import { test as base, expect } from '@playwright/test';
 import { openChat } from './helpers/nav.js';
 import { login, screenshot } from './helpers/auth.js';
 import { captureConsole } from './helpers/console.js';
-import { ensureSharedTestUser, ensureChatConfig, resolveChatRoute } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, resolveChatRoute, requireServices } from './helpers/api.js';
 
 const test = base;
 const DUEL_CONN_NAME = 'e2e-chapbook-conn';   // the ~/Chat connection ensureChatConfig maintains
@@ -20,6 +20,7 @@ test.describe('Chat duel + memories + gossip', () => {
 
     test.beforeAll(async ({ request }) => {
         testInfo = await ensureSharedTestUser(request);
+        await requireServices(test, ['llm']);
         await ensureChatConfig(request, undefined);
         llmRoute = await resolveChatRoute();
     });

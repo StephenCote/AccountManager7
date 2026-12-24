@@ -10,7 +10,7 @@
  * Tests that touch SD image generation are gated behind CHAPBOOK_SD_TESTS=1.
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, ensureChatConfig } from './helpers/api.js';
+import { ensureSharedTestUser, ensureChatConfig, requireServices } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -534,6 +534,7 @@ test.describe('ChapBook — UI', () => {
         if (!process.env.CHAPBOOK_LLM_TESTS) {
             test.skip('set CHAPBOOK_LLM_TESTS=1 to run LLM-dependent ChapBook tests');
         }
+        await requireServices(test, ['llm']);
         // A cold Ollama model load + JSON theme/mood analysis can exceed the 120s describe timeout.
         test.setTimeout(300000);
 
@@ -593,6 +594,7 @@ test.describe('ChapBook — UI', () => {
             test.skip('set CHAPBOOK_SD_TESTS=1 to run SD-dependent ChapBook tests');
             return;
         }
+        await requireServices(test, ['llm', 'sd']);
         // SD image generation + LLM landscape prompt can take several minutes per scene.
         // Override the 120s describe-level timeout for this test only.
         test.setTimeout(900000);
@@ -1054,6 +1056,7 @@ test.describe('ChapBook — reader (6A/6D regression proofs)', () => {
             test.skip('set CHAPBOOK_SD_TESTS=1 to run SD-dependent ChapBook tests');
             return;
         }
+        await requireServices(test, ['llm', 'sd']);
         test.setTimeout(360000); // ~6 min so a slow-but-real render isn't killed
 
         // 0. Provision a real olio.llm.chatConfig in the org so the client's
@@ -1221,6 +1224,7 @@ test.describe('ChapBook — reader (6A/6D regression proofs)', () => {
             test.skip('set CHAPBOOK_SD_TESTS=1 to run SD-dependent ChapBook tests');
             return;
         }
+        await requireServices(test, ['llm', 'sd']);
         test.setTimeout(900000);
 
         await restLoginShared(request);

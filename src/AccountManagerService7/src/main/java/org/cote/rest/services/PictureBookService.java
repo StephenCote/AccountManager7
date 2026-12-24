@@ -208,6 +208,7 @@ public class PictureBookService {
         try {
             return JSONUtil.importObject(ensureSchema(json), LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.warn("Failed to parse request body: " + e.getMessage());
             return null;
         }
@@ -284,6 +285,12 @@ public class PictureBookService {
         // checkpoint so the next attempt continues instead of re-paying for chunks already extracted.
         // `fresh=true` is the escape hatch: discard the checkpoint and re-extract from chunk 1. Without
         // it a user who cancelled a run because its output was wrong could never get a clean one.
+        // Admission FIRST (404 work -> llm switch 503), before the checkpoint clear and any submit.
+        try {
+            PictureBookUtil.checkExtractAdmission(user, workObjectId, ServerConfigUtil.SERVER_LLM);
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
         if (fresh) {
             // Discard THIS chapter's own range-suffixed checkpoint, not the bare/whole-document one —
             // otherwise a per-chapter fresh re-run would wipe a sibling chapter's checkpoint.
@@ -446,6 +453,11 @@ public class PictureBookService {
             @QueryParam("endOffset") Integer endOffset,
             String json, @Context HttpServletRequest request) {
         BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        try {
+            PictureBookUtil.checkExtractAdmission(user, workObjectId, ServerConfigUtil.SERVER_LLM);
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
 
         String chatConfigName = null;
         String seriesObjectId = null;
@@ -573,6 +585,11 @@ public class PictureBookService {
     public Response extractChunked(@PathParam("workObjectId") String workObjectId,
             String json, @Context HttpServletRequest request) {
         BaseRecord user = ServiceUtil.getPrincipalUser(request);
+        try {
+            PictureBookUtil.checkExtractAdmission(user, workObjectId, ServerConfigUtil.SERVER_LLM);
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
 
         String chatConfigName = null;
         String seriesObjectId = null;
@@ -653,6 +670,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("createFromScenes", e);
         }
     }
@@ -825,6 +843,7 @@ public class PictureBookService {
                 }
             }
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return Response.status(400).entity("{\"error\":true,\"message\":\"Malformed request body\"}").build();
         }
         if (keepObjectId == null || keepObjectId.isEmpty()) {
@@ -848,6 +867,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return Response.status(500).entity("{\"error\":true,\"message\":\"" + e.getMessage() + "\"}").build();
         }
     }
@@ -884,6 +904,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return Response.status(500).entity("{\"error\":true,\"message\":\"" + e.getMessage() + "\"}").build();
         }
     }
@@ -925,6 +946,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return Response.status(500).entity("{\"error\":true,\"message\":\"" + e.getMessage() + "\"}").build();
         }
     }
@@ -2437,6 +2459,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (Exception e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             logger.error("migrateV1Book failed: " + e.getMessage(), e);
             return errorResponse(500, "Migration failed: " + e.getMessage());
         }
@@ -2659,6 +2682,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("describeLocation", e);
         }
     }
@@ -2717,6 +2741,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("proposeLocations", e);
         }
     }
@@ -2744,6 +2769,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("covers", e);
         }
     }
@@ -2776,6 +2802,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("createCover", e);
         }
     }
@@ -2803,6 +2830,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("renderCover", e);
         }
     }
@@ -2828,6 +2856,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("cover", e);
         }
     }
@@ -2857,6 +2886,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("patchCover", e);
         }
     }
@@ -2886,6 +2916,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("planCover", e);
         }
     }
@@ -2904,6 +2935,8 @@ public class PictureBookService {
      * missing fixture): answer a parseable 500 JSON body, never Jersey's HTML page. The UX reads body.error.
      */
     private Response unexpectedFailure(String route, RuntimeException e) {
+        // A switched-off service is a 503 (ServiceDisabledExceptionMapper), never a 500.
+        org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
         logger.error(route + " failed unexpectedly: " + e.getMessage(), e);
         Throwable root = e;
         while (root.getCause() != null) root = root.getCause();
@@ -2946,6 +2979,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("compose", e);
         }
     }
@@ -2976,6 +3010,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("composeScene", e);
         }
     }
@@ -3001,6 +3036,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("listWardrobe", e);
         }
     }
@@ -3032,6 +3068,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("createWardrobeAlternate", e);
         }
     }
@@ -3056,6 +3093,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("setDefaultApparel", e);
         }
     }
@@ -3083,6 +3121,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("requestApparelReference", e);
         }
     }
@@ -3112,6 +3151,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("pinActorApparel", e);
         }
     }
@@ -3135,6 +3175,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("compositionOutfits", e);
         }
     }
@@ -3161,6 +3202,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("promoteElement", e);
         }
     }
@@ -3186,6 +3228,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("getSceneComposition", e);
         }
     }
@@ -3213,6 +3256,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("patchSceneComposition", e);
         }
     }
@@ -3239,6 +3283,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("addCompositionActor", e);
         }
     }
@@ -3267,6 +3312,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("patchCompositionActor", e);
         }
     }
@@ -3290,6 +3336,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("deleteCompositionActor", e);
         }
     }
@@ -3315,6 +3362,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("addCompositionElement", e);
         }
     }
@@ -3342,6 +3390,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("patchCompositionElement", e);
         }
     }
@@ -3365,6 +3414,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("deleteCompositionElement", e);
         }
     }
@@ -3387,6 +3437,7 @@ public class PictureBookService {
         } catch (PictureBookException e) {
             return handlePictureBookException(e);
         } catch (RuntimeException e) {
+            org.cote.accountmanager.exceptions.ServiceDisabledException.rethrowIfDisabled(e);
             return unexpectedFailure("migrateSceneTags", e);
         }
     }

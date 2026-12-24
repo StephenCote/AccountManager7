@@ -47,6 +47,8 @@ public final class SdTestGate {
 	public static void requireSwarmConfigured(String swarmServer) {
 		Assume.assumeTrue("SKIPPED: test.swarm.server is not configured, so nothing live can be "
 			+ "exercised here. This is NOT a pass.", swarmServer != null && !swarmServer.isEmpty());
+		/// Deployment sd switch: off means skip with `[SERVICE-GATE] sd=off`.
+		ServiceTestGate.require(org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 	}
 
 	private static final Map<String, Boolean> REACHABLE = new ConcurrentHashMap<>();
@@ -89,12 +91,15 @@ public final class SdTestGate {
 	 */
 	public static void requireSwarmReachable(String swarmServer) {
 		requireSwarmConfigured(swarmServer);
+		/// requireSwarmConfigured already checked the sd deployment switch.
 		Assume.assumeTrue("SKIPPED: test.swarm.server=" + swarmServer + " did not answer, so nothing live "
 			+ "can be exercised here (off the LAN?). This is NOT a pass.", isReachable(swarmServer));
 	}
 
 	/** Same rule for the LLM: unconfigured or unreachable {@code test.llm.ollama.server} skips visibly. */
 	public static void requireLlmReachable(String llmServer) {
+		/// Deployment llm switch first: off means skip with `[SERVICE-GATE] llm=off`, before any probe.
+		ServiceTestGate.require(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		Assume.assumeTrue("SKIPPED: test.llm.ollama.server is not configured, so nothing live can be "
 			+ "exercised here. This is NOT a pass.", llmServer != null && !llmServer.isBlank());
 		Assume.assumeTrue("SKIPPED: test.llm.ollama.server=" + llmServer + " did not answer, so nothing live "

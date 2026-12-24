@@ -57,7 +57,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { request as pwRequest } from '@playwright/test';
-import { ensureSharedTestUser, apiLogin, apiLogout, ensurePath, ensureChatConfig, resolveChatRoute } from './helpers/api.js';
+import { ensureSharedTestUser, apiLogin, apiLogout, ensurePath, ensureChatConfig, resolveChatRoute, requireServices } from './helpers/api.js';
 import { randomUUID } from 'crypto';
 import { gunzipSync } from 'node:zlib';
 import { execSync } from 'node:child_process';
@@ -722,6 +722,7 @@ test.describe('generateScene live composite modes (item 14 live)', () => {
             expect(principal.name).toBe(shared.testUserName);
             const orgId = principal.organizationId;
 
+            await requireServices(test, ['llm', 'sd']);
             const route = await resolveChatRoute();
             console.log('[item14-live] [e2e-llm] route=' + route.route + ' server=' + route.serverUrl
                 + ' analysis=' + route.analysisModel + ' pb=' + route.pbModel);

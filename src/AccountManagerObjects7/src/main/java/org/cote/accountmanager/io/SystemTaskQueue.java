@@ -17,7 +17,11 @@ import org.cote.accountmanager.schema.type.SystemTaskEnumType;
 import org.cote.accountmanager.thread.Threaded;
 import org.cote.accountmanager.util.ClientUtil;
 import org.cote.accountmanager.util.JSONUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.SystemTaskUtil;
+import org.cote.accountmanager.record.RecordFactory;
+import org.cote.accountmanager.schema.ModelNames;
+import org.cote.accountmanager.schema.type.ResponseEnumType;
 
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.Invocation.Builder;
@@ -129,6 +133,21 @@ public class SystemTaskQueue extends Threaded {
 		if(tasks.size() > 0) {
 			logger.info("Processing " + tasks.size() + " tasks");
 			for(BaseRecord task : tasks) {
+				/// Per-task deployment service gate, evaluated against THIS worker's switches (the deployment
+				/// that would make the outbound call). A refused task is completed with an INVALID response —
+				/// locally via completeTasks, or returned to the remote as an rtask — never left active.
+				String refusedService = refusedService(task);
+				if(refusedService != null) {
+					logger.warn("[SERVICE-GATE] task " + task.get("id") + " refused: " + refusedService + " is turned off for this deployment");
+					BaseRecord resp = refusedResponse(task);
+					if(localPoll) {
+						SystemTaskUtil.completeTasks(resp);
+					}
+					else if(remotePoll && resp != null) {
+						rtasks.add(resp);
+					}
+					continue;
+				}
 				if(OlioModelNames.MODEL_OPENAI_REQUEST.equals(task.get("taskModelType"))) {
 					BaseRecord resp = OlioTaskAgent.evaluateTaskResponse(task);
 					if(localPoll) {
@@ -175,6 +194,63 @@ public class SystemTaskQueue extends Threaded {
 			setThreadDelay(maxFailureDelay);
 			failureCount = 0;
 		}
+	}
+
+	/// Deployment services a task needs: CHAT (or any openai request payload) -> llm; SD_AUTO1111 / SD_SWARM -> sd;
+	/// PYTHON_FACE -> face. Unknown task types need nothing.
+	public static String[] servicesForTask(BaseRecord task) {
+		if(task == null) {
+			return new String[0];
+		}
+		if(OlioModelNames.MODEL_OPENAI_REQUEST.equals(task.get("taskModelType"))) {
+			return new String[] {ServerConfigUtil.SERVER_LLM};
+		}
+		SystemTaskEnumType type = null;
+		try {
+			type = task.getEnum("type");
+		}
+		catch(Exception e) {
+			type = null;
+		}
+		if(type == null) {
+			return new String[0];
+		}
+		switch(type) {
+			case CHAT:
+				return new String[] {ServerConfigUtil.SERVER_LLM};
+			case SD_AUTO1111:
+			case SD_SWARM:
+				return new String[] {ServerConfigUtil.SERVER_SD};
+			case PYTHON_FACE:
+				return new String[] {ServerConfigUtil.SERVER_FACE};
+			default:
+				return new String[0];
+		}
+	}
+
+	/// First required service that is switched off for this deployment, or null when the task may run.
+	public static String refusedService(BaseRecord task) {
+		for(String s : servicesForTask(task)) {
+			if(!ServerConfigUtil.isEnabled(s)) {
+				return s;
+			}
+		}
+		return null;
+	}
+
+	/// An INVALID task response carrying the task id and type, used to complete a refused task.
+	public static BaseRecord refusedResponse(BaseRecord task) {
+		BaseRecord tr = null;
+		try {
+			tr = RecordFactory.newInstance(ModelNames.MODEL_TASK_RESPONSE);
+			tr.setValue("id", task.get("id"));
+			tr.setValue("type", task.get("type"));
+			tr.setValue("responseType", ResponseEnumType.INVALID);
+		}
+		catch(Exception e) {
+			logger.error("Failed to build a refused task response: " + e.getMessage());
+		}
+		return tr;
 	}
 
 	

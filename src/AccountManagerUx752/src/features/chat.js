@@ -29,6 +29,7 @@ import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
 import { contextMenu } from '../components/contextMenu.js';
 import { Dialog } from '../components/dialogCore.js';
 import { isEnabled } from '../features.js';
+import { serviceDisabledInfo } from '../core/serviceSwitches.js';
 import { marked } from 'marked';
 
 // Ensure am7model._sd is loaded for image token generation (fetchTemplate)
@@ -480,7 +481,10 @@ function newChatStream() {
             chatCfg.pending = false;
             chatCfg.streamText = "";
             page.chatStream = null;
-            page.toast("error", "Chat error: " + (err || "unknown"));
+            // A switched-off LLM (service_disabled) is an operator setting, not a fault: show the server's sentence.
+            let off = serviceDisabledInfo(err);
+            if (off) page.toast("warn", off.message, 8000);
+            else page.toast("error", "Chat error: " + (err || "unknown"));
             m.redraw();
         }
     };
@@ -552,7 +556,9 @@ async function doSend(message) {
                 chatCfg.history.messages.push({ role: "assistant", content: content });
             }
         } catch (e2) {
-            page.toast("error", "Chat failed: " + (e2.message || e2));
+            let off = serviceDisabledInfo(e2);
+            if (off) page.toast("warn", off.message, 8000);
+            else page.toast("error", "Chat failed: " + (e2.message || e2));
         }
         chatCfg.pending = false;
         m.redraw();

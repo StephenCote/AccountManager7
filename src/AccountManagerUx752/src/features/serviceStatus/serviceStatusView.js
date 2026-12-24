@@ -9,6 +9,16 @@
  *            /System administrators; this view only renders what it was given and never synthesizes a row.
  *   Table 2: Connections — every system.connection the caller can read, with per-row Test / Deep.
  *
+ *   Service switches (scratch/service-switches/plan.md): seven deployment on/off switches (llm, sd, face, tag,
+ *            voice.tts, voice.stt, embedding), default OFF. Each deployment row whose name IS a switch name gets an
+ *            On/Off toggle; llm and voice.stt have no deployment check, so they appear as switch-only rows (only
+ *            when the server reported switches — nothing is synthesized from a guess). The toggle is enabled only
+ *            for /System administrators (GET /rest/admin/scope allOrganizationsAllowed — the same
+ *            isSystemOrganizationAdministrator the PUT enforces) and read-only for everyone else; the server's
+ *            403 stays the boundary. After a toggle the report is re-run. A row whose status is `disabled` (or
+ *            whose switch is known to be off) cannot be Tested. `disabled` is not a fault: the server leaves it
+ *            out of overall/summary, so the degraded banner never names a switched-off service.
+ *
  * Status strings are compared case-insensitively (enums are lowercase on the wire, but list projections
  * and hand-built maps may differ). The client gate here is cosmetic, as in systemAdminView: the server's
  * @RolesAllowed admin + requireAdministrator is the boundary.
@@ -16,11 +26,15 @@
 import m from 'mithril';
 import { page } from '../../core/pageClient.js';
 import { serviceStatusClient } from './serviceStatusClient.js';
+import { systemAdminClient } from '../systemAdmin/systemAdminClient.js';
+import { normalizeSwitches, switchForCheck, serviceLabel } from '../../core/serviceSwitches.js';
 
 export const DEPLOYMENT_ORDER = ['db', 'embedding', 'embedding.config', 'vectors', 'sd', 'face', 'tag', 'voice.tts'];
 
 export const MSG_FORBIDDEN = 'Administrator role required';
 export const MSG_BUSY = 'A deep test is already running';
+export const MSG_SWITCH_FORBIDDEN = 'Only administrators of the /System organization can change service switches';
+export const MSG_SWITCH_READONLY = 'Read-only: only administrators of the /System organization can change this';
 
 // Shown only when the report does not carry its own `propagation` text (design §6).
 export const DEFAULT_PROPAGATION = 'Edits made through the generic model API, the console or another server instance '
@@ -42,6 +56,7 @@ export function statusClass(s) {
         case 'degraded': return 'bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200';
         case 'fail': return 'bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200';
         case 'skip': return 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300';
+        case 'disabled': return 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200';
         default: return 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300';
     }
 }
@@ -54,6 +69,7 @@ export function overallLabel(s) {
         case 'degraded': return 'Degraded';
         case 'fail': return 'Failing';
         case 'skip': return 'Skipped';
+        case 'disabled': return 'Disabled';
         default: return 'Unknown';
     }
 }
@@ -152,6 +168,43 @@ export function errorText(e, fallback) {
     return fallback;
 }
 
+/** The switch state for `name` from a normalized switch list: true / false, or undefined when unknown. */
+export function switchEnabled(switches, name) {
+    if (!Array.isArray(switches) || !name) return undefined;
+    let s = switches.find(x => x && x.name === name);
+    return s ? !!s.enabled : undefined;
+}
+
+/**
+ * A row's Test / Deep are disabled when the server reported it `disabled`, or when the switch governing it is
+ * known to be off (the server would only answer `disabled` again).
+ */
+export function isRowDisabled(check, switches) {
+    if (check && normStatus(check.status) === 'disabled') return true;
+    let sw = check ? switchForCheck(check.name) : null;
+    return sw ? switchEnabled(switches, sw) === false : false;
+}
+
+/**
+ * Switch-only rows: reported switches with no deployment check row of the same name (llm, voice.stt). Built only
+ * from what the server reported, so an absent switch list yields no rows.
+ */
+export function switchOnlyRows(report, switches) {
+    if (!Array.isArray(switches) || !switches.length) return [];
+    let names = new Set(deploymentChecks(report).filter(c => c && c.name).map(c => String(c.name)));
+    return switches.filter(s => s && s.name && !names.has(s.name));
+}
+
+/** Map a rejected toggle to its message (403 names the /System restriction). */
+export function switchErrorText(e) {
+    let code = e && typeof e === 'object' ? e.code : undefined;
+    if (code === 403) return MSG_SWITCH_FORBIDDEN;
+    if (code === 400) return 'Unknown service name';
+    let r = e && typeof e === 'object' ? e.response : null;
+    if (r && typeof r === 'object' && typeof r.error === 'string') return r.error;
+    return errorText(e, 'Could not change the switch.');
+}
+
 /** Merge one probe result over an existing row, keeping the row's descriptive fields. */
 export function mergeResult(row, result) {
     if (!result || typeof result !== 'object') return row;
@@ -174,7 +227,11 @@ function freshState() {
         rowError: {},   // same keys -> message
         pageIndex: null,        // last page index dry-run result
         pageIndexBusy: false,
-        pageIndexError: null
+        pageIndexError: null,
+        switches: null,         // normalized [{name, enabled}] from GET /services or report.switches; null = unknown
+        canToggle: false,       // /System administrator (GET /rest/admin/scope allOrganizationsAllowed)
+        switchBusy: {},         // name -> true while a PUT is in flight
+        switchError: {}         // name -> message
     };
 }
 
@@ -184,6 +241,12 @@ export function getState() { return state; }
 export function setReport(report) {
     state.report = report || null;
     state.connections = buildConnectionRows(report);
+    let sw = report ? normalizeSwitches(report.switches) : null;
+    if (sw) state.switches = sw;
+}
+export function setSwitches(body, canToggle) {
+    state.switches = normalizeSwitches(body);
+    if (canToggle !== undefined) state.canToggle = !!canToggle;
 }
 
 function isAdmin() {
@@ -266,6 +329,45 @@ export async function testServer(name, deep) {
     m.redraw();
 }
 
+/**
+ * Load the switch list and whether the caller may toggle. Separate from loadLast so neither call can fail the
+ * report; a failure (an older server without the route, a 403) leaves the switches unknown and the toggles hidden.
+ */
+export async function loadSwitches() {
+    let [sw, scope] = await Promise.all([
+        serviceStatusClient.getServiceSwitches().catch(() => null),
+        systemAdminClient.scope().catch(() => null)
+    ]);
+    let norm = normalizeSwitches(sw);
+    if (norm) state.switches = norm;
+    state.canToggle = !!(scope && scope.allOrganizationsAllowed === true);
+    m.redraw();
+}
+
+/** Turn one switch on/off, then re-run the (non-deep) report so every row reflects it. */
+export async function toggleSwitch(name, enabled) {
+    if (!name || state.switchBusy[name]) return;
+    state.switchBusy[name] = true;
+    delete state.switchError[name];
+    m.redraw();
+    let ok = false;
+    try {
+        let r = await serviceStatusClient.setServiceEnabled(name, !!enabled);
+        let en = (r && typeof r === 'object' && r.enabled !== undefined) ? !!r.enabled : !!enabled;
+        let list = Array.isArray(state.switches) ? state.switches.slice() : [];
+        let i = list.findIndex(s => s && s.name === name);
+        if (i >= 0) list[i] = Object.assign({}, list[i], { enabled: en });
+        else list.push({ name: name, enabled: en });
+        state.switches = normalizeSwitches(list);
+        ok = true;
+    } catch (e) {
+        state.switchError[name] = switchErrorText(e);
+    }
+    delete state.switchBusy[name];
+    m.redraw();
+    if (ok) await runCheck(false);
+}
+
 /** Optional page index dry run — opt-in only, never part of Run (each run makes real LLM calls). */
 export async function testPageIndex() {
     if (state.pageIndexBusy) return;
@@ -299,6 +401,35 @@ function rowButton(label, icon, onclick, opts) {
     }, [
         m('span', { class: 'material-symbols-outlined' + (busy ? ' animate-spin' : ''), style: 'font-size:14px' }, busy ? 'progress_activity' : icon),
         label
+    ]);
+}
+
+/** On/Off control for one switch: a checkbox, enabled for /System admins only. */
+function switchCell(name) {
+    let en = switchEnabled(state.switches, name);
+    if (en === undefined) return null;
+    let busy = !!state.switchBusy[name];
+    let readOnly = !state.canToggle;
+    return m('div', { class: 'whitespace-nowrap' }, [
+        m('label', {
+            class: 'inline-flex items-center gap-1 ' + (readOnly || busy ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'),
+            title: readOnly ? MSG_SWITCH_READONLY : (serviceLabel(name) + (en ? ': on — click to turn off' : ': off — click to turn on'))
+        }, [
+            m('input', {
+                type: 'checkbox',
+                role: 'switch',
+                'data-testid': 'svc-switch-' + name,
+                'data-enabled': en ? 'true' : 'false',
+                'aria-checked': en ? 'true' : 'false',
+                'aria-label': serviceLabel(name),
+                checked: en,
+                disabled: readOnly || busy,
+                onchange: (readOnly || busy) ? null : (e) => toggleSwitch(name, !!e.target.checked)
+            }),
+            m('span', { class: 'text-xs font-medium ' + (en ? 'text-green-700 dark:text-green-300' : 'text-slate-600 dark:text-slate-300') },
+                busy ? '…' : (en ? 'On' : 'Off'))
+        ]),
+        state.switchError[name] ? m('div', { class: 'text-red-700 dark:text-red-300', 'data-testid': 'svc-switch-error-' + name }, state.switchError[name]) : null
     ]);
 }
 
@@ -349,13 +480,15 @@ function header() {
 
 function deploymentTable() {
     let rows = buildRows(state.report);
+    let swOnly = switchOnlyRows(state.report, state.switches);
     return m('div', { class: 'p-4 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 space-y-2' }, [
         m('h2', { class: 'text-lg font-semibold text-gray-800 dark:text-white' }, 'Deployment services'),
-        !rows.length ? m('div', { class: 'text-sm text-gray-500 dark:text-gray-400' }, state.loading ? 'Loading…' : 'No deployment checks reported. Press Run.') :
+        (!rows.length && !swOnly.length) ? m('div', { class: 'text-sm text-gray-500 dark:text-gray-400' }, state.loading ? 'Loading…' : 'No deployment checks reported. Press Run.') :
         m('div', { class: 'overflow-x-auto' }, m('table', { id: 'serviceStatusDeployment', class: 'w-full text-xs' }, [
             m('thead', m('tr', { class: 'text-left text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700' }, [
                 m('th', { class: TH }, 'Service'),
                 m('th', { class: TH }, 'Status'),
+                m('th', { class: TH }, 'Switch'),
                 m('th', { class: TH }, 'Type'),
                 m('th', { class: TH }, 'URL'),
                 m('th', { class: TH }, 'Detail'),
@@ -366,9 +499,11 @@ function deploymentTable() {
                 let key = 'svc:' + c.name;
                 let busy = state.busy[key];
                 let t = c.target || {};
+                let off = isRowDisabled(c, state.switches);
                 return m('tr', { key: c.name, 'data-testid': 'svc-row-' + c.name, class: 'border-b border-gray-100 dark:border-gray-800' }, [
                     m('td', { class: TD + ' font-mono' }, c.name),
                     m('td', { class: TD, 'data-testid': 'svc-status-' + c.name, 'data-status': normStatus(c.status) }, chip(c.status)),
+                    m('td', { class: TD }, c.name === switchForCheck(c.name) ? switchCell(c.name) : null),
                     m('td', { class: TD + ' font-mono' }, t.type || c.type || ''),
                     m('td', { class: TD + ' font-mono break-all', 'data-testid': 'svc-url-' + c.name }, urlText(c)),
                     m('td', { class: TD + ' break-words', 'data-testid': 'svc-detail-' + c.name }, [
@@ -377,11 +512,22 @@ function deploymentTable() {
                     ]),
                     m('td', { class: TD + ' whitespace-nowrap' }, latencyText(c.latencyMs)),
                     m('td', { class: TD + ' whitespace-nowrap space-x-1' }, [
-                        rowButton('Test', 'network_check', () => testServer(c.name, false), { busy: busy === 'test', disabled: !!busy, testid: 'svc-test-' + c.name }),
-                        rowButton('Deep', 'troubleshoot', () => testServer(c.name, true), { busy: busy === 'deep', disabled: !!busy, testid: 'svc-deep-' + c.name })
+                        rowButton('Test', 'network_check', () => testServer(c.name, false), { busy: busy === 'test', disabled: !!busy || off, testid: 'svc-test-' + c.name }),
+                        rowButton('Deep', 'troubleshoot', () => testServer(c.name, true), { busy: busy === 'deep', disabled: !!busy || off, testid: 'svc-deep-' + c.name })
                     ])
                 ]);
-            }))
+            }).concat(swOnly.map(s => m('tr', { key: 'switch:' + s.name, 'data-testid': 'svc-row-' + s.name, 'data-switch-only': 'true', class: 'border-b border-gray-100 dark:border-gray-800' }, [
+                m('td', { class: TD + ' font-mono' }, s.name),
+                m('td', { class: TD, 'data-testid': 'svc-status-' + s.name, 'data-status': s.enabled ? 'unknown' : 'disabled' },
+                    s.enabled ? m('span', { class: 'text-gray-400' }, 'not checked') : chip('disabled')),
+                m('td', { class: TD }, switchCell(s.name)),
+                m('td', { class: TD }, ''),
+                m('td', { class: TD }, ''),
+                m('td', { class: TD + ' break-words', 'data-testid': 'svc-detail-' + s.name },
+                    serviceLabel(s.name) + ' — switch only, no deployment check' + (s.name === 'llm' ? '; test LLM connections in the table below.' : '.')),
+                m('td', { class: TD }, ''),
+                m('td', { class: TD }, '')
+            ]))))
         ]))
     ]);
 }
@@ -408,6 +554,7 @@ function connectionTable() {
                 let oid = c.objectId;
                 let key = 'conn:' + oid;
                 let busy = state.busy[key];
+                let off = normStatus(c.status) === 'disabled';
                 return m('tr', { key: oid || c.name, 'data-testid': 'conn-row-' + oid, class: 'border-b border-gray-100 dark:border-gray-800' }, [
                     m('td', { class: TD }, c.name || ''),
                     m('td', { class: TD + ' font-mono' }, c.groupPath || c.group || ''),
@@ -422,8 +569,8 @@ function connectionTable() {
                     ]),
                     m('td', { class: TD + ' whitespace-nowrap' }, latencyText(c.latencyMs)),
                     m('td', { class: TD + ' whitespace-nowrap space-x-1' }, [
-                        rowButton('Test', 'network_check', () => testConnection(oid, false), { busy: busy === 'test', disabled: !!busy || !oid, testid: 'conn-test-' + oid }),
-                        rowButton('Deep', 'troubleshoot', () => testConnection(oid, true), { busy: busy === 'deep', disabled: !!busy || !oid, testid: 'conn-deep-' + oid })
+                        rowButton('Test', 'network_check', () => testConnection(oid, false), { busy: busy === 'test', disabled: !!busy || !oid || off, testid: 'conn-test-' + oid }),
+                        rowButton('Deep', 'troubleshoot', () => testConnection(oid, true), { busy: busy === 'deep', disabled: !!busy || !oid || off, testid: 'conn-deep-' + oid })
                     ])
                 ]);
             }))
@@ -483,7 +630,7 @@ export const serviceStatusView = {
         let deep = state.deep;
         resetState();
         state.deep = deep;
-        if (isAdmin()) loadLast();
+        if (isAdmin()) { loadLast(); loadSwitches(); }
     },
     view: function () {
         return renderPanel();

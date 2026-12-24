@@ -109,27 +109,35 @@ public class ChatListener implements IChatListener {
 			logger.warn("Uid already used in a chat");
 			return null;
 		}
-		ChatUtil.getChatTrack().add(chatReq.getUid());
 
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatReq.get(FieldNames.FIELD_OBJECT_ID));
-		q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-		q.planMost(false);
-		ChatRequest vChatReq = new ChatRequest(IOSystem.getActiveContext().getAccessPoint().find(user, q));
-		
-		vChatReq.setValue(FieldNames.FIELD_DATA, chatReq.get(FieldNames.FIELD_DATA));
-		vChatReq.setValue(FieldNames.FIELD_MESSAGE, chatReq.get(FieldNames.FIELD_MESSAGE));
-		
-		OpenAIRequest req = ChatUtil.getOpenAIRequest(user, vChatReq);
+		/// Admission FIRST: find as the caller -> not found -> OpenAIRequest -> [stop] exempt -> llm switch.
+		/// Nothing is tracked (chat uid, async request records) until a request is admitted.
+		ChatUtil.ChatAdmission adm = ChatUtil.admitChatRequest(user, chatReq.get(FieldNames.FIELD_OBJECT_ID),
+			chatReq.get(FieldNames.FIELD_MESSAGE), chatReq.get(FieldNames.FIELD_DATA));
+		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.NOT_FOUND) {
+			logger.warn("Chat request not found");
+			return null;
+		}
+		OpenAIRequest req = adm.getRequest();
 		if(req == null) {
 			logger.error("Failed to create OpenAIRequest from chat request.");
 			return null;
 		}
-		
+		ChatRequest vChatReq = adm.getChatRequest();
+
 		String oid = req.get(FieldNames.FIELD_OBJECT_ID);
 		if (oid == null || oid.length() == 0) {
 			logger.warn("Request does not have an object id");
 			return null;
 		}
+		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.DISABLED) {
+			/// The llm switch is off: tell the client on the request's own error channel, start nothing.
+			logger.warn("[SERVICE-GATE] llm=off: chat refused for " + oid);
+			String emsg = adm.getRefusal().getMessage();
+			handlers.forEach(h -> h.onChatError(user, req, null, emsg));
+			return null;
+		}
+		ChatUtil.getChatTrack().add(chatReq.getUid());
 		logger.info("Chat request object id: " + oid);
 		/// Pre-fetch chatRequest for async oncomplete — AccessPoint.find fails in ForkJoinPool
 		asyncChatRequestRecords.put(oid, vChatReq);

@@ -33,7 +33,7 @@
  * ensureSharedTestUser only (never admin). Timings are logged, never asserted. Output: test-results/p94-cover/.
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
 import { openActivityDock } from './helpers/pbReader.js';
@@ -456,6 +456,7 @@ test.describe('PictureBook V3 P9-4 — cover board, title-safe band, cover route
 
     test('3. [SD] Render follows the job to a cover image; Approve latest makes it the reader\'s cover in the BOTTOM band', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render');
+        await requireServices(test, ['sd']);
         test.skip(fx.inventoryUnavailable, 'the renderer inventory is unavailable (' + JSON.stringify(fx.inventoryError) + ') — nothing can render');
         expect(fx.compositionObjectId, 'cover composition from test 1').toBeTruthy();
         await loginAsSharedUser(page);
@@ -549,6 +550,7 @@ test.describe('PictureBook V3 P9-4 — cover board, title-safe band, cover route
 
     test('4. [SD] the TITLE_PAGE tab\'s Create "From a scene" clones scene 0 as a separate CLONE-source composition; Render → Approve makes it the approved title page while COVER is untouched', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — skips the live SD render');
+        await requireServices(test, ['sd']);
         test.skip(fx.inventoryUnavailable, 'the renderer inventory is unavailable (' + JSON.stringify(fx.inventoryError) + ') — nothing can render');
         expect(fx.compositionObjectId, 'cover composition from test 1').toBeTruthy();
         expect(fx.scene && fx.scene.id && fx.scene.objectId, 'scene 0 from the seed: ' + JSON.stringify(fx.scene)).toBeTruthy();

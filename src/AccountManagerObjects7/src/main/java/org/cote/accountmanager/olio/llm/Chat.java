@@ -1992,7 +1992,7 @@ public class Chat {
 		List<BaseRecord> vect = new ArrayList<>();
 		int rmc = req.getMessages().size();
 
-		if (VectorUtil.isVectorSupported() && rmc > 2) {
+		if (VectorUtil.isEmbeddingEnabled() && rmc > 2) {
 			int idx = getMessageOffset(req);
 			List<String> buff = new ArrayList<>();
 			for (int i = idx; i < rmc; i++) {
@@ -5578,7 +5578,7 @@ public class Chat {
 			List<BaseRecord> semanticMemories = new ArrayList<>();
 			try {
 				String lastMsg = pendingUserMessage;
-				if (lastMsg != null && !lastMsg.isEmpty() && VectorUtil.isVectorSupported()) {
+				if (lastMsg != null && !lastMsg.isEmpty() && VectorUtil.isEmbeddingEnabled()) {
 					int semanticLimit = Math.max(2, maxPerLayer / 3);
 					semanticMemories = MemoryUtil.searchMemoriesByPersonAndQuery(user, lastMsg, sysId, semanticLimit, 0.6);
 					/// Deduplicate against Layer 1 + Layer 2

@@ -33,6 +33,7 @@ import { registerDirty, guardDirty, guardedRoute } from '../components/dirtyGuar
 import { setActivity, clearActivity } from '../workflows/bookActivity.js';
 import { editRoute, editLink, readRoute } from '../workflows/bookWorkspaceNav.js';
 import { imageViewAttrs } from '../components/imageViewLink.js';
+import { serviceDisabledInfo } from '../core/serviceSwitches.js';
 
 // ── REST base ─────────────────────────────────────────────────────────
 
@@ -457,6 +458,7 @@ async function regenerateScenePrompt(sceneObjectId, chatConfigName) {
         try { err = await resp.json(); } catch (_) {}
         let e = new Error('Regenerate prompt failed: ' + ((err && err.error) || resp.status));
         e.status = resp.status;
+        e.body = err;
         throw e;
     }
     return (await resp.json()) || {};
@@ -501,6 +503,7 @@ async function analyzeScene(sceneObjectId, chatConfigName) {
         try { err = await resp.json(); } catch (_) {}
         let e = new Error('Analyze scene failed: ' + ((err && err.error) || resp.status));
         e.status = resp.status;
+        e.body = err;
         throw e;
     }
     return (await resp.json()) || {};
@@ -3688,7 +3691,11 @@ async function doRegeneratePagePrompt(idx) {
         }
         page.toast(outcome.level, outcome.message);
     } catch (e) {
-        if (e && e.status === 503) page.toast('warning', 'Regenerate prompt unavailable: no chat config for this organization');
+        // A 503 is either a switched-off service (body.reason 'service_disabled': show the server's sentence)
+        // or the older "no chat config for this organization" refusal.
+        let off = (e && e.status === 503) ? serviceDisabledInfo(e) : null;
+        if (off) page.toast('warning', off.message);
+        else if (e && e.status === 503) page.toast('warning', 'Regenerate prompt unavailable: no chat config for this organization');
         else page.toast('error', 'Regenerate prompt failed: ' + ((e && e.message) || ''));
     }
     analyzingIds.delete(oid);
@@ -3710,7 +3717,9 @@ async function doAnalyzePage(idx) {
         if (res && typeof res.mood === 'string') scene.mood = res.mood;
         page.toast('success', 'Page analyzed');
     } catch (e) {
-        if (e && e.status === 503) page.toast('warning', 'Analyze unavailable: no chat config for this organization');
+        let off = (e && e.status === 503) ? serviceDisabledInfo(e) : null;
+        if (off) page.toast('warning', off.message);
+        else if (e && e.status === 503) page.toast('warning', 'Analyze unavailable: no chat config for this organization');
         else page.toast('error', 'Analyze failed: ' + ((e && e.message) || ''));
     }
     analyzingIds.delete(oid);

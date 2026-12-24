@@ -30,7 +30,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { ensureSharedTestUser, resolveChatRoute, ensureChatConfig, deleteObject } from './helpers/api.js';
+import { ensureSharedTestUser, resolveChatRoute, ensureChatConfig, deleteObject, requireServices } from './helpers/api.js';
 import {
     restLoginShared, loginAsSharedUser, ensurePoemsGroup, bookPages, sceneByObjectId,
     REST, CB_REST, PB_REST
@@ -260,6 +260,7 @@ test.describe('P10-C 1 — ChapBook page prompt with no override', () => {
     test('REST: create from winter_1.docx, render a page bare, read the whole prompt chain', async ({ request }) => {
         test.skip(!LIVE, 'set PB_SD_TESTS=1 PB_LLM_TESTS=1 to run the live LLM+SD prompt-chain test');
         test.setTimeout(TEST_TIMEOUT_MS);
+        await requireServices(test, ['llm']);
         const route = await resolveChatRoute();
         console.log('[p10c1] e2e LLM route=' + route.route + ' server=' + route.serverUrl);
 
@@ -397,6 +398,7 @@ test.describe('P10-C 1 — ChapBook page prompt with no override', () => {
 
         let cleanupError = null;
         try {
+            await requireServices(test, ['llm']);
             const cfgName = await ensureChatConfig(request, organizationId, {
                 configName: DEAD_CFG, connectionName: DEAD_CONN, serverUrl: DEAD_URL,
                 dialect: 'ollama', upstream: 'ollama', requestTimeout: 30

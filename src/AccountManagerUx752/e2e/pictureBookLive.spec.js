@@ -41,7 +41,7 @@ import { login } from './helpers/auth.js';
 import { openEditSection, openPageInEdit } from './helpers/pbReader.js';
 import {
     setupWorkflowTestData, apiLogin, apiLogout, ensureChatConfig,
-    ensurePath, createNote, createObject
+    ensurePath, createNote, createObject, requireServices
 } from './helpers/api.js';
 import fs from 'fs';
 import path from 'path';
@@ -168,6 +168,7 @@ test.describe('Picture Book — Comprehensive E2E (Phases A–L)', () => {
         // hard-coded server/model: the model names belong to the resolved route (LiteLLM aliases when
         // routed, real Ollama names otherwise).
         await apiLogout(request);
+        await requireServices(test, ['llm']);
         chatConfigName = await ensureChatConfig(request, null, {
             user: testInfo.testUserName, password: testInfo.testPassword,
             configName: 'PB-cfg-' + ts, connectionName: 'PB-conn-' + ts

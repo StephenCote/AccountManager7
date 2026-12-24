@@ -33,6 +33,7 @@ import org.cote.accountmanager.io.ParameterList;
 import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryPlan;
 import org.cote.accountmanager.io.QueryUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.io.Queue;
 import org.cote.accountmanager.olio.ApparelUtil;
 import org.cote.accountmanager.olio.NarrativeUtil;
@@ -848,6 +849,12 @@ public class ChatUtil {
 	}
 
 	public static BaseRecord createSummary(BaseRecord user, BaseRecord chatConfig, BaseRecord promptTemplate, BaseRecord promptConfig, BaseRecord ref, ChunkEnumType chunkType, int chunkCount, boolean recreate, boolean remote, SummarizeProgress progress) {
+		/// BACKSTOP, deliberately the very first statement: a summary builds a vector store and then calls the LLM.
+		/// With either switch off it must refuse BEFORE the recreate delete, the vector build and the
+		/// "[summary-pending]" placeholder below - a placeholder written here would stop auto-summarize from ever
+		/// retrying. The entry points (/summarize/retry, VectorService.summarize, autoSummarize's quiet check)
+		/// refuse or skip earlier; this only catches races and other callers.
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
 		if (progress == null) progress = new SummarizeProgress();
 		logger.info("Creating summary ...");
 		String name = getSummaryName(ref);
@@ -1587,7 +1594,8 @@ public class ChatUtil {
 					/// above, so PageIndexUtil.retrieve (the unauthenticated utility) is safe to call directly
 					/// here — do NOT re-resolve/re-authorize. countPageIndex gate avoids a wasted retrieve call
 					/// (and its query-embedding cost) for docs that were never indexed.
-					if(usePageIndex && PageIndexUtil.countPageIndex(frec) > 0) {
+					/// A plain chat citation lookup: with the embedding switch off it is SKIPPED silently (no query embedding).
+					if(usePageIndex && ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING) && PageIndexUtil.countPageIndex(frec) > 0) {
 						List<BaseRecord> piHits = PageIndexUtil.retrieve(frec, msg, 5);
 						logger.info("Adding " + piHits.size() + " PageIndex citation(s) for " + frec.getSchema());
 						vects.addAll(piHits);
@@ -1832,6 +1840,70 @@ public class ChatUtil {
 
 	public static Set<String> getChatTrack() {
 		return chatTrack;
+	}
+
+	/// The outcome of admitChatRequest. On ADMITTED/STOP, `chatRequest` and `request` are set. On
+	/// DISABLED, `request` is set too (so a streaming caller can address its error event to it) and
+	/// `refusal` carries the ServiceDisabledException; REST callers call throwIfRefused().
+	public static final class ChatAdmission {
+		public enum Status { ADMITTED, NOT_FOUND, NO_REQUEST, STOP, DISABLED }
+		private final Status status;
+		private final ChatRequest chatRequest;
+		private final OpenAIRequest request;
+		private final org.cote.accountmanager.exceptions.ServiceDisabledException refusal;
+		ChatAdmission(Status status, ChatRequest chatRequest, OpenAIRequest request, org.cote.accountmanager.exceptions.ServiceDisabledException refusal) {
+			this.status = status;
+			this.chatRequest = chatRequest;
+			this.request = request;
+			this.refusal = refusal;
+		}
+		public Status getStatus() { return status; }
+		public ChatRequest getChatRequest() { return chatRequest; }
+		public OpenAIRequest getRequest() { return request; }
+		public org.cote.accountmanager.exceptions.ServiceDisabledException getRefusal() { return refusal; }
+		public boolean isAdmitted() { return status == Status.ADMITTED; }
+		public void throwIfRefused() {
+			if(refusal != null) {
+				throw refusal;
+			}
+		}
+	}
+
+	/// Admission for a chat turn (WebSocket ChatListener.sendMessageToServer and REST /chat/text share it).
+	///
+	/// ORDER IS LOAD-BEARING (architecture.md "gates sit after authorization and existence checks"):
+	///   1. find the chatRequest AS THE CALLER (AccessPoint.find) - a stranger's or a missing request is
+	///      NOT_FOUND, never a 503 that would confirm it exists;
+	///   2. build the OpenAIRequest (NO_REQUEST when that fails);
+	///   3. "[stop]" is a control signal and is EXEMPT from the switch (stopping a run must always work);
+	///   4. only then the deployment `llm` switch (DISABLED). EMULATOR-dialect chats are covered too.
+	/// Callers add the uid to getChatTrack() and register async state only AFTER an ADMITTED result.
+	public static ChatAdmission admitChatRequest(BaseRecord user, String objectId, String message, Object data) {
+		if(user == null || objectId == null || objectId.isEmpty()) {
+			return new ChatAdmission(ChatAdmission.Status.NOT_FOUND, null, null, null);
+		}
+		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, objectId);
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		q.planMost(false);
+		BaseRecord found = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		if(found == null) {
+			return new ChatAdmission(ChatAdmission.Status.NOT_FOUND, null, null, null);
+		}
+		ChatRequest vChatReq = new ChatRequest(found);
+		vChatReq.setValue(FieldNames.FIELD_DATA, data);
+		vChatReq.setValue(FieldNames.FIELD_MESSAGE, message);
+		OpenAIRequest req = getOpenAIRequest(user, vChatReq);
+		if(req == null) {
+			return new ChatAdmission(ChatAdmission.Status.NO_REQUEST, vChatReq, null, null);
+		}
+		if("[stop]".equals(message)) {
+			return new ChatAdmission(ChatAdmission.Status.STOP, vChatReq, req, null);
+		}
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
+			return new ChatAdmission(ChatAdmission.Status.DISABLED, vChatReq, req,
+				new org.cote.accountmanager.exceptions.ServiceDisabledException(ServerConfigUtil.SERVER_LLM));
+		}
+		return new ChatAdmission(ChatAdmission.Status.ADMITTED, vChatReq, req, null);
 	}
 
 	public static BaseRecord getConfig(BaseRecord user, String modelName, String objectId, String name) {

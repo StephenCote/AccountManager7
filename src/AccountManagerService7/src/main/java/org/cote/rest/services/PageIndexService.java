@@ -19,6 +19,7 @@ import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.thread.AsyncJob;
 import org.cote.accountmanager.thread.AsyncJobLimitException;
 import org.cote.accountmanager.thread.AsyncJobRegistry;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.AuditUtil;
 import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.util.PageIndexUtil;
@@ -74,6 +75,12 @@ public class PageIndexService {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response build(@PathParam("type") String type, @PathParam("objectId") String objectId, @QueryParam("async") @DefaultValue("false") boolean async, @Context HttpServletRequest request, @Context HttpServletResponse response){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		/// Service admission BEFORE the submit and before the synchronous build (whose rebuild deletes the existing
+		/// index): a caller who may update the record gets 503 while embedding or llm is off - a rebuild with
+		/// embedding off would replace an embedded index with nodes retrieval can never rank. A missing record or a
+		/// caller without update rights is left to the existing path (FAILED job / 200 false), unchanged.
+		IOSystem.getActiveContext().getAccessPoint().checkServiceAdmission(user, type, objectId, true,
+			ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
 		if(async) {
 			/// ?async=true: 202 {jobId}; poll GET /rest/job/{jobId}, stop with POST /rest/job/{jobId}/cancel.
 			/// Authorization (find + canUpdate) and the audit run inside AccessPoint.pageIndex on the worker,
@@ -127,6 +134,9 @@ public class PageIndexService {
 	public Response retrieve(String query, @PathParam("type") String type, @PathParam("objectId") String objectId, @PathParam("count") int count, @Context HttpServletRequest request, @Context HttpServletResponse response){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
 		List<BaseRecord> results = new ArrayList<>();
+		/// PageIndex search embeds the query: 503 for an authorized reader while embedding is off.
+		IOSystem.getActiveContext().getAccessPoint().checkServiceAdmission(user, type, objectId, false,
+			ServerConfigUtil.SERVER_EMBEDDING);
 		try {
 			results = IOSystem.getActiveContext().getAccessPoint().pageIndexRetrieve(user, type, objectId, query, count);
 		}

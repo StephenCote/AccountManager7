@@ -9,7 +9,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { test, expect } from './helpers/fixtures.js';
 import { login, screenshot } from './helpers/auth.js';
-import { ensureSharedTestUser, apiLogin, apiLogout } from './helpers/api.js';
+import { ensureSharedTestUser, apiLogin, apiLogout, requireServices } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
 
 // PLAYWRIGHT_BASE_URL is mandatory for every run; no local-dev fallback.
@@ -97,6 +97,7 @@ test.describe('Magic 8 (Biometrics) feature', () => {
     });
 
     test('face analysis endpoint accepts image and returns result', async () => {
+        await requireServices(test, ['face']);
         // Load the static test image and convert to data URL
         let imgBuffer = fs.readFileSync(FACE_FIXTURE);
         expect(imgBuffer.length, 'fixture ' + FACE_FIXTURE + ' must be non-empty').toBeGreaterThan(0);

@@ -42,7 +42,7 @@
  *   PB_SD_TESTS=1 PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443 npx playwright test e2e/pictureBookV3RegenBackground.spec.js --workers=1 --project=chromium --retries=0
  */
 import { test, expect } from './helpers/fixtures.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, requireServices } from './helpers/api.js';
 import { ensureBookStyleDescription, openPageInEdit, openActivityDock } from './helpers/pbReader.js';
 import { gunzipSync } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -286,6 +286,7 @@ test.describe('PictureBook V3 §24 I-8 — background-only regenerate (reader bu
 
     test('[SD] 1: an unrendered scene — the route answers 409 "render it first" (its RENDER_PLAN node is materialized, no selected base), and the reader draws no Regenerate-background button on that page', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'STORY book seeded in beforeAll').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -325,6 +326,7 @@ test.describe('PictureBook V3 §24 I-8 — background-only regenerate (reader bu
 
     test('[SD] 2: scene 0 rendered once; the reader button regenerates the background → 202 job watched to terminal; the outcome names what it regenerated from; the page shows the new base (selected, superseding the first); both PNGs fetched', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(bookObjectId, 'STORY book seeded in beforeAll').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);
@@ -494,6 +496,7 @@ test.describe('PictureBook V3 §24 I-8 — background-only regenerate (reader bu
 
     test('[SD] 3: approving the regenerated base pins the node — the route answers 409 "is pinned"; the reader offers "Unpin and regenerate" and Cancel sends no pin call', async ({ page, request }) => {
         test.skip(!SD_ENABLED, 'PB_SD_TESTS!=1 — a skip, not a pass');
+        await requireServices(test, ['sd']);
         expect(regen.artifactObjectId, 'test 2 produced the regenerated base').toBeTruthy();
         const PB = PB_ROOT + '/' + bookObjectId;
         await login(request);

@@ -143,6 +143,8 @@ public class Setup {
 				servers.put(name, value);
 			}
 			out.put("servers", servers);
+			/// Deployment service switches the setup form may turn on (all default off).
+			out.put("services", ServerConfigUtil.serviceNames());
 		}
 		return Response.status(200).entity(JSONUtil.exportObject(out)).build();
 	}
@@ -155,6 +157,7 @@ public class Setup {
 	///   "initialUser": { "name": "...", "credential": "<base64>", "organization": "/Public" },
 	///   "servers": { "sd": "...", "face": "...", "tag": "...",
 	///                "voice.tts": "...", "voice.stt": "...", "embedding": "..." },
+	///   "services": { "llm": true, "sd": true, "face": false, ... },
 	///   "features": ["core", "chat", "iso42001"]
 	/// }
 	/// `features` is the OPTIONAL initial UX feature profile: an array of OPAQUE feature-id strings
@@ -264,6 +267,20 @@ public class Setup {
 				Object v = srvMap.get(name);
 				if(v != null && v.toString().trim().length() > 0) {
 					req.getServers().put(name, v.toString().trim());
+				}
+			}
+		}
+
+		/// OPTIONAL deployment service switches: {"services": {"llm": true, "sd": false, ...}}.
+		/// Only boolean values for known service names are forwarded; omitted names stay off.
+		Object svc = body.get("services");
+		if(svc instanceof Map) {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> svcMap = (Map<String, Object>) svc;
+			for(String name : ServerConfigUtil.SERVICE_NAMES) {
+				Object v = svcMap.get(name);
+				if(v instanceof Boolean) {
+					req.getServices().put(name, (Boolean) v);
 				}
 			}
 		}
