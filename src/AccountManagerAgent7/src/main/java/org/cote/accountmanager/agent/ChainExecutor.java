@@ -328,9 +328,9 @@ public class ChainExecutor {
 				// Validate the URI format; scoping will be refined when MCP RAG pipeline lands
 				Am7Uri.parse(vectorReferenceUri);
 				logger.info("RAG scoped to URI: " + vectorReferenceUri);
-				results = vectorUtil.find(toolUser, ragQuery, ragLimit, 60.0);
+				results = vectorUtil.find(VectorUtil.getOrganizationId(toolUser), toolUser, null, ragQuery, ragLimit, 60.0, false);
 			} else {
-				results = vectorUtil.find(toolUser, ragQuery, ragLimit, 60.0);
+				results = vectorUtil.find(VectorUtil.getOrganizationId(toolUser), toolUser, null, ragQuery, ragLimit, 60.0, false);
 			}
 
 			// Format results as MCP context blocks

@@ -220,6 +220,22 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 		ensureBooksUniverse();
 	}
 
+	/// Deployment switches (every one is off on the H2 harness). An AUTO cover create gates on llm (both tiers, as the
+	/// caller, against the generalChat fallback) and a cover render on sd, after the book / grant / purpose gates and
+	/// before the idempotence, pin and series-art 409s these cases pin. A case that reaches those switches on exactly the
+	/// services it uses; every llm caller gets its OWN generalChat on an enabled connection to a closed loopback port, so
+	/// an AUTO compose is the same deterministic LLM miss the harness always gave (no reply), and the render target is the
+	/// same unreachable SD context.
+	private ServiceSwitchFixture.Admission admission;
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(admission != null) {
+			assertTrue("service switches restored (flags + created /System rows removed)", admission.close());
+			admission = null;
+		}
+	}
+
 	// ─────────────────────────────── fixture (TestPictureBookCompositionRoutes' shape + the Workflow / Artifacts groups) ───────────────────────────────
 
 	private void bootstrapOlioRoot() {
@@ -926,6 +942,7 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 	/// no node. The purpose words are route words: `cover`, `title-page`, `TITLE_PAGE` all resolve.
 	@Test
 	public void TestManualCoverIsIdempotentAndViewed() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		Fixture f = createWorldBook(false);
 		try {
 			Map<String, Object> c = ok(create(owner, f.bookOid, "cover", manual()), "manual create");
@@ -1045,6 +1062,7 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 	/// logged, not asserted.
 	@Test
 	public void TestRenderMaterializesNodeAndRefusesPinned() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		Fixture f = createWorldBook(false);
 		String jobId = null;
 		AsyncJob job = null;
@@ -1107,6 +1125,7 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 	/// SERIES_ART, and render is the 404 (there is no composition to render - the render path never creates one).
 	@Test
 	public void TestSeriesArtOnANonChapterIs409() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		Fixture f = createWorldBook(false);
 		try {
 			refused(create(owner, f.bookOid, "series-art", manual()), 409, "is not a chapter of a series", "SERIES_ART create on a non-chapter");
@@ -1162,6 +1181,7 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 	/// book's 404 on both chapters.
 	@Test
 	public void TestSeriesArtOnAChapterIsSharedAndFollowsHostGrants() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD).alsoFor(sibling);
 		SeriesFixture s = createSeriesWithTwoChapters();
 		try {
 			BaseRecord groupA = groupOf(PbBookUtil.bookGroupPath(s.a.slug));
@@ -1287,6 +1307,7 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 	/// SD is logged, not asserted.
 	@Test
 	public void TestSeriesArtRenderIsTheHostsSeenFromEveryChapter() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		SeriesFixture s = createSeriesWithTwoChapters();
 		String jobId = null;
 		AsyncJob job = null;
@@ -1554,6 +1575,7 @@ public class TestPictureBookCoverRoutes extends BaseTest {
 	/// A render after the patch is then admitted without force (the 202 - the node is no longer pinned / fresh).
 	@Test
 	public void TestPatchAfterRenderMarksNodeStale() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		Fixture f = createWorldBook(false);
 		String jobId = null;
 		AsyncJob job = null;

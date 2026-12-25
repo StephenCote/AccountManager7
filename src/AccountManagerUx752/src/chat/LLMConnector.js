@@ -997,6 +997,11 @@ const LLMConnector = {
                 body: { serverUrl, model, serviceType }
             });
         } catch (err) {
+            /// 403: only an administrator may initialize the shared chat library (server message in err.response.error).
+            if (err && err.code === 403) {
+                let msg = (err.response && err.response.error) ? err.response.error : "Chat library not initialized - ask an administrator.";
+                return { status: "forbidden", error: msg };
+            }
             console.error("[LLMConnector] initLibrary failed:", err);
             return null;
         }
@@ -1010,6 +1015,13 @@ const LLMConnector = {
                 withCredentials: true
             });
         } catch (err) {
+            /// 403: only an administrator may seed the prompt library (2026-12-25; Admin > System). The
+            /// priming callers (picker, ChapBook, list) call this for every user, so a refusal is an
+            /// expected answer, not a failure to log.
+            if (err && err.code === 403) {
+                let msg = (err.response && err.response.error) ? err.response.error : "Only an administrator can load the default prompt library.";
+                return { status: "forbidden", error: msg };
+            }
             console.error("[LLMConnector] initPromptLibrary failed:", err);
             return null;
         }

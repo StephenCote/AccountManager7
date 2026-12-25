@@ -69,13 +69,13 @@ WITH semantic_search AS (
     SELECT T1.id, keyId, vaultId, vaulted, T1.organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY embedding <=> ?) AS rank, content, chunk
     FROM ${tableName} T1
     ${tagFilter}
-    WHERE (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)
+    WHERE T1.organizationId = ? AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)
     ORDER BY embedding <=> ?
     LIMIT ?
 ),
 keyword_search AS (
     SELECT id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC), content, chunk
-    FROM (SELECT DISTINCT T2.id, keyId, vaultId, vaulted, T2.organizationId, vectorReference, vectorReferenceType, content, chunk FROM ${tableName} T2 ${tagFilter}), plainto_tsquery('english', ?) query
+    FROM (SELECT DISTINCT T2.id, keyId, vaultId, vaulted, T2.organizationId, vectorReference, vectorReferenceType, content, chunk FROM ${tableName} T2 ${tagFilter} WHERE T2.organizationId = ?), plainto_tsquery('english', ?) query
     WHERE to_tsvector('english', content) @@ query
     AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)
     ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC
@@ -130,12 +130,19 @@ LIMIT ?
 		embedUtil = new EmbeddingUtil(type, url, token);
 	}
 	
-	public List<BaseRecord> findByTag(String modelName, BaseRecord[] tags){
+	/// Bound to one organization like findByEmbedding: the tag participation join matches on participantId
+	/// only, so without the org condition a vector row in another org whose vectorReference id collides
+	/// with a tagged participant id would match.
+	public List<BaseRecord> findByTag(long organizationId, String modelName, BaseRecord[] tags){
 		List<BaseRecord> chunks = new ArrayList<>();
 		if(modelName == null || tags.length == 0) {
 			return chunks;
 		}
-		
+		if(organizationId <= 0L) {
+			logger.error("Vector tag search refused: no organization scope");
+			return chunks;
+		}
+
 		String tableName = IOSystem.getActiveContext().getDbUtil().getTableName(modelName);
 		String sql = "SELECT DISTINCT T.id, keyId, vaultId, vaulted, T.organizationId, vectorReference, vectorReferenceType, content, chunk FROM " + tableName + " T "
 		+ "INNER JOIN "
@@ -144,6 +151,7 @@ LIMIT ?
 			+ " TP on TP.participantId = vectorReference  AND TP.participationId IN ("
 			+ Arrays.asList(tags).stream().map(t -> Long.toString((long)t.get(FieldNames.FIELD_ID))).collect(Collectors.joining(","))
 			+ ")"
+			+ " WHERE T.organizationId = " + organizationId
 		;
 
 		try (Connection con = IOSystem.getActiveContext().getDbUtil().getDataSource().getConnection(); Statement stat = con.createStatement()){
@@ -164,27 +172,55 @@ LIMIT ?
 		return chunks;
     }
 	
+	/// Organization scope of a vector search (F1, 2026-12-25). Every hybrid search is bound to exactly one
+	/// organization (`T1.organizationId = ?` / `T2.organizationId = ?` in HYBRID_SQL). The org always comes
+	/// from the caller — the requesting user's org, or the org of a reference record the caller already
+	/// resolved — never from process-global state. The reference-only overloads below derive it from the
+	/// reference record, so a null reference with no explicit org is REFUSED (empty result), never searched
+	/// across every tenant.
+	public static long getOrganizationId(BaseRecord rec) {
+		if(rec == null || !rec.hasField(FieldNames.FIELD_ORGANIZATION_ID)) {
+			return 0L;
+		}
+		Long oid = rec.get(FieldNames.FIELD_ORGANIZATION_ID);
+		return (oid != null ? oid : 0L);
+	}
 	public List<BaseRecord> find(BaseRecord model, String query){
 		return find(model, new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query);
 	}
 	public List<BaseRecord> find(BaseRecord model, String[] vectorModels, String query){
-		return findByEmbedding(model, (model != null ? model.getSchema() : null), new BaseRecord[0], vectorModels, query, 10, 60, false);
+		return findByEmbedding(getOrganizationId(model), model, (model != null ? model.getSchema() : null), new BaseRecord[0], vectorModels, query, 10, 60, false);
 	}
 	public List<BaseRecord> find(BaseRecord model, String query, int limit, double k){
 		return find(model, null, query, limit, k, false);
 	}
 	public List<BaseRecord> find(BaseRecord model, String modelName, String query, int limit, double k, boolean distinct){
-		return find(model, modelName, new BaseRecord[0], new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query, limit, k, distinct);
+		return find(getOrganizationId(model), model, modelName, query, limit, k, distinct);
+	}
+	public List<BaseRecord> find(long organizationId, BaseRecord model, String modelName, String query, int limit, double k, boolean distinct){
+		return find(organizationId, model, modelName, new BaseRecord[0], new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query, limit, k, distinct);
 	}
 	public List<BaseRecord> find(BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
-		return findByEmbedding(model, modelName, tags, vectorModels, query, limit, k, distinct);
-	}	
-	private List<BaseRecord> findByEmbedding(BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
+		return findByEmbedding(getOrganizationId(model), model, modelName, tags, vectorModels, query, limit, k, distinct);
+	}
+	public List<BaseRecord> find(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
+		return findByEmbedding(organizationId, model, modelName, tags, vectorModels, query, limit, k, distinct);
+	}
+	private List<BaseRecord> findByEmbedding(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
 		List<BaseRecord> content = new ArrayList<>();
 		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
 			/// Backstop: the embedding switch is off, so no query embedding is made. Explicit search entry
 			/// points refuse with 503 before reaching here.
 			logger.info("[SERVICE-GATE] embedding=off: vector search skipped");
+			return content;
+		}
+		if(organizationId <= 0L) {
+			logger.error("Vector search refused: no organization scope");
+			return content;
+		}
+		long modelOrg = getOrganizationId(model);
+		if(model != null && modelOrg > 0L && modelOrg != organizationId) {
+			logger.error("Vector search refused: reference organization does not match the search organization");
 			return content;
 		}
 		long id = 0L;
@@ -220,26 +256,29 @@ LIMIT ?
 	        		return content;
 	        	}
 
-		        stat.setObject(1, new PGvector(queryEmbedding));
-		        stat.setLong(2, id);
-		        stat.setLong(3, id);
-		        stat.setString(4, refType);
-		        stat.setString(5, refType);
-		        stat.setObject(6, new PGvector(queryEmbedding));
-		        stat.setInt(7, limit);
-		        stat.setString(8, query);
-		        stat.setLong(9, id);
-		        stat.setLong(10, id);
-		        stat.setString(11, refType);
-		        stat.setString(12, refType);
-		        stat.setInt(13, limit);
-		        stat.setDouble(14, k);
-		        stat.setDouble(15, k);
-		        stat.setInt(16, limit);
-		        
+		        int p = 1;
+		        stat.setObject(p++, new PGvector(queryEmbedding));
+		        stat.setLong(p++, organizationId);
+		        stat.setLong(p++, id);
+		        stat.setLong(p++, id);
+		        stat.setString(p++, refType);
+		        stat.setString(p++, refType);
+		        stat.setObject(p++, new PGvector(queryEmbedding));
+		        stat.setInt(p++, limit);
+		        stat.setLong(p++, organizationId);
+		        stat.setString(p++, query);
+		        stat.setLong(p++, id);
+		        stat.setLong(p++, id);
+		        stat.setString(p++, refType);
+		        stat.setString(p++, refType);
+		        stat.setInt(p++, limit);
+		        stat.setDouble(p++, k);
+		        stat.setDouble(p++, k);
+		        stat.setInt(p++, limit);
+
 		        if(distinct) {
-		        	stat.setDouble(17, k);
-		        	stat.setInt(18, limit);	
+		        	stat.setDouble(p++, k);
+		        	stat.setInt(p++, limit);
 		        }
 		        
 		        ResultSet rs = stat.executeQuery();

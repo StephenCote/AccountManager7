@@ -292,8 +292,10 @@ public class TestServiceDisabledGates extends BaseTest {
 				call(() -> vec.vectorReference("q", ModelNames.MODEL_NOTE, oid, 5, 0.5, false, as(stranger), new HttpServletResponseMock())).getStatus());
 			assert503("vector reference, owner", ServerConfigUtil.SERVER_EMBEDDING,
 				call(() -> vec.vectorReference("q", ModelNames.MODEL_NOTE, oid, 5, 0.5, false, as(owner), new HttpServletResponseMock())));
-			assert503("unscoped vector search", ServerConfigUtil.SERVER_EMBEDDING,
-				call(() -> vec.vectorReference("q", "null", "null", 5, 0.5, false, as(owner), new HttpServletResponseMock())));
+			/// F1 (2026-12-25): an unscoped search is no longer a search at all - a missing reference is a 400,
+			/// answered before the embedding gate like the 404s above (it used to reach the gate, then search every org).
+			assertEquals("unscoped vector search: 400 before the gate", 400,
+				call(() -> vec.vectorReference("q", "null", "null", 5, 0.5, false, as(owner), new HttpServletResponseMock())).getStatus());
 
 			PageIndexService pi = inject(new PageIndexService());
 			Response strangerPi = call(() -> pi.retrieve("q", ModelNames.MODEL_NOTE, oid, 5, as(stranger), new HttpServletResponseMock()));

@@ -140,7 +140,17 @@ public class ChatPersonaUtil {
 		String last = (String) t.get("lastName");
 		String name = personName(first, last);
 		BaseRecord existing = findInGroup(user, OlioModelNames.MODEL_CHAR_PERSON, charDir, name);
-		if (existing != null) return existing;
+		if (existing != null) {
+			/// A system character created before the template carried statistics has all-zero stats.
+			/// Fill them from the template only when every template statistic is still 0 (never overwrite edits).
+			if (t.get(OlioFieldNames.FIELD_STATISTICS) instanceof Map) {
+				Map<String, Object> tstats = (Map<String, Object>) t.get(OlioFieldNames.FIELD_STATISTICS);
+				if (statisticsAllZero(user, existing, tstats.keySet())) {
+					applyTemplateStatistics(user, existing, tstats, name);
+				}
+			}
+			return existing;
+		}
 
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, CHARACTERS_PATH);
 		plist.parameter(FieldNames.FIELD_NAME, name);
@@ -162,10 +172,93 @@ public class ChatPersonaUtil {
 			return null;
 		}
 		BaseRecord full = findInGroup(user, OlioModelNames.MODEL_CHAR_PERSON, charDir, name);
+		if (full != null && t.get(OlioFieldNames.FIELD_STATISTICS) instanceof Map) {
+			applyTemplateStatistics(user, full, (Map<String, Object>) t.get(OlioFieldNames.FIELD_STATISTICS), name);
+		}
 		if (full != null && t.get("portrait") != null) {
 			attachPortrait(user, full, (String) t.get("portrait"), name);
 		}
 		return full != null ? full : created;
+	}
+
+	/// The person's statistics reference (id + objectId), read fresh as the user.
+	static BaseRecord statisticsRef(BaseRecord user, BaseRecord person) {
+		Query pq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_PERSON, FieldNames.FIELD_ID, person.get(FieldNames.FIELD_ID));
+		pq.setRequest(new String[] {FieldNames.FIELD_ID, OlioFieldNames.FIELD_STATISTICS});
+		pq.setCache(false);
+		BaseRecord p = IOSystem.getActiveContext().getAccessPoint().find(user, pq);
+		return p != null ? p.get(OlioFieldNames.FIELD_STATISTICS) : null;
+	}
+
+	/// True when the person's statistics record exists and every named int statistic reads 0 (fresh read, as the user).
+	static boolean statisticsAllZero(BaseRecord user, BaseRecord person, java.util.Set<String> names) {
+		try {
+			BaseRecord sref = statisticsRef(user, person);
+			if (sref == null || sref.get(FieldNames.FIELD_ID) == null) return false;
+			org.cote.accountmanager.schema.ModelSchema ms = org.cote.accountmanager.record.RecordFactory.getSchema(OlioModelNames.MODEL_CHAR_STATISTICS);
+			List<String> req = new ArrayList<>();
+			req.add(FieldNames.FIELD_ID);
+			for (String n : names) {
+				org.cote.accountmanager.schema.FieldSchema fs = ms.getFieldSchema(n);
+				if (fs != null && "int".equalsIgnoreCase(fs.getType())) req.add(n);
+			}
+			if (req.size() == 1) return false;
+			Query sq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_STATISTICS, FieldNames.FIELD_ID, sref.get(FieldNames.FIELD_ID));
+			sq.setRequest(req.toArray(new String[0]));
+			sq.setCache(false);
+			BaseRecord s = IOSystem.getActiveContext().getAccessPoint().find(user, sq);
+			if (s == null) return false;
+			for (String n : req.subList(1, req.size())) {
+				Object v = s.get(n);
+				if (v instanceof Number && ((Number) v).intValue() != 0) return false;
+			}
+			return true;
+		} catch (Exception e) {
+			logger.warn("Could not read statistics for " + person.get(FieldNames.FIELD_NAME) + ": " + e.getMessage());
+			return false;
+		}
+	}
+
+	/// Write the template's default base statistics onto the character's olio.statistics record: a
+	/// field-level patch on the statistics record itself, as the user (a parent-level create/patch does
+	/// not carry nested field values — model-api.md "PATCH does not cascade"). Only int statistics the
+	/// schema declares are applied. A failure is logged and never fails the customize.
+	static boolean applyTemplateStatistics(BaseRecord user, BaseRecord person, Map<String, Object> values, String name) {
+		try {
+			BaseRecord stats = statisticsRef(user, person);
+			if (stats == null || stats.get(FieldNames.FIELD_ID) == null) {
+				logger.warn("Character " + name + " has no statistics record; template statistics not applied");
+				return false;
+			}
+			org.cote.accountmanager.schema.ModelSchema ms = org.cote.accountmanager.record.RecordFactory.getSchema(OlioModelNames.MODEL_CHAR_STATISTICS);
+			List<String> fields = new ArrayList<>();
+			fields.add(FieldNames.FIELD_ID);
+			fields.add(FieldNames.FIELD_OBJECT_ID);
+			for (Map.Entry<String, Object> e : values.entrySet()) {
+				org.cote.accountmanager.schema.FieldSchema fs = ms.getFieldSchema(e.getKey());
+				if (e.getValue() instanceof Number && fs != null && "int".equalsIgnoreCase(fs.getType())) {
+					fields.add(e.getKey());
+				}
+				else {
+					logger.warn("Ignoring template statistic " + e.getKey() + " for " + name);
+				}
+			}
+			if (fields.size() == 2) return false;
+			BaseRecord patch = org.cote.accountmanager.record.RecordFactory.newInstance(OlioModelNames.MODEL_CHAR_STATISTICS, fields.toArray(new String[0]));
+			patch.set(FieldNames.FIELD_ID, stats.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, stats.get(FieldNames.FIELD_OBJECT_ID));
+			for (String f : fields.subList(2, fields.size())) {
+				patch.set(f, ((Number) values.get(f)).intValue());
+			}
+			if (IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
+				logger.warn("Could not apply template statistics to " + name);
+				return false;
+			}
+			return true;
+		} catch (Exception e) {
+			logger.warn("Template statistics failed for " + name + ": " + e.getMessage(), e);
+			return false;
+		}
 	}
 
 	/// Store the portrait resource as a data.data image in the user's gallery and link it to the

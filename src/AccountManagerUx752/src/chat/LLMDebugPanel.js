@@ -1,8 +1,9 @@
 /**
  * LLMDebugPanel — live view of active LLM requests and summarizations (ESM port).
  * Rendered inline by the App Panel (#!/app). Polls GET /rest/chat/llm/active every 2 seconds
- * while mounted. Shows request metadata and per-row abort controls, plus a "Load default prompts"
- * button that re-runs the prompt library seed (POST /rest/chat/library/prompt/init).
+ * while mounted. Shows request metadata and per-row abort controls. The "Load default prompts" button that
+ * used to sit here (POST /rest/chat/library/prompt/init) moved to Admin > System on 2026-12-25, when the seed
+ * became administrator-only (features/systemAdmin/systemAdminView.js promptLibrarySection).
  * SessionView is the per-chat variant: the chat view's "LLM Debug" drawer, and the App Panel's
  * "Last active chat" section (fed by setLastChatSession).
  */
@@ -86,42 +87,6 @@ function cancelSummarize(sessionId, objectId) {
     }).catch(function(e) {
         console.error("[LLMDebugPanel] cancel summarize failed:", e);
     });
-}
-
-/// Re-run the prompt library seed (POST /rest/chat/library/prompt/init): creates any shipped prompt
-/// config / prompt template missing from the org's library and leaves existing ones untouched.
-/// Response: { status, created[], exists[], failed[] }.
-let _seed = { running: false, result: null, error: null };
-
-function seedPromptLibrary() {
-    if (_seed.running) return Promise.resolve();
-    _seed = { running: true, result: null, error: null };
-    return m.request({
-        method: 'POST',
-        url: applicationPath + "/rest/chat/library/prompt/init",
-        withCredentials: true
-    }).then(function(res) {
-        _seed = { running: false, result: res || null, error: res ? null : "No response" };
-    }).catch(function(e) {
-        console.error("[LLMDebugPanel] prompt library seed failed:", e);
-        _seed = { running: false, result: null, error: (e && e.message) || "Request failed" };
-    });
-}
-
-function seedStatusView() {
-    if (_seed.running) return m("div", { class: "mb-2 text-gray-500", "data-seed-status": "running" }, "Checking prompt library…");
-    if (_seed.error) return m("div", { class: "mb-2 text-red-600 dark:text-red-400", "data-seed-status": "error" }, "Prompt library seed failed: " + _seed.error);
-    let r = _seed.result;
-    if (!r) return null;
-    let created = r.created || [], exists = r.exists || [], failed = r.failed || [];
-    let ok = r.status === "ok";
-    return m("div", { class: "mb-2 " + (ok ? "text-green-700 dark:text-green-400" : "text-red-600 dark:text-red-400"), "data-seed-status": r.status || "unknown" }, [
-        m("div", "Prompt library: " + created.length + " added, " + exists.length + " already present"
-            + (failed.length ? ", " + failed.length + " failed" : "")
-            + (!ok && !created.length && !exists.length && !failed.length ? " (seed could not run)" : "")),
-        created.length ? m("div", { class: "text-gray-600 dark:text-gray-300", "data-seed-created": "1" }, "Added: " + created.join(", ")) : null,
-        failed.length ? m("div", { "data-seed-failed": "1" }, "Failed: " + failed.join(", ")) : null
-    ]);
 }
 
 function truncateId(id) {
@@ -215,13 +180,6 @@ function inlineView() {
     return m("div", { class: "text-xs text-gray-700 dark:text-gray-300", "data-llm-debug": "1" }, [
         m("div", { class: "flex items-center justify-end gap-2 mb-2" }, [
             m("button", {
-                class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700" + (_seed.running ? " opacity-50" : ""),
-                title: "Load default prompts — add any shipped prompt configs / templates missing from the library",
-                disabled: _seed.running,
-                "data-testid": "llm-debug-seed-prompts",
-                onclick: seedPromptLibrary
-            }, m("span", { class: "material-symbols-outlined", style: "font-size: 18px;" }, "library_add")),
-            m("button", {
                 class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700",
                 title: "Abort all",
                 onclick: abortAll
@@ -232,7 +190,6 @@ function inlineView() {
                 onclick: fetchActive
             }, m("span", { class: "material-symbols-outlined", style: "font-size: 18px;" }, "refresh"))
         ]),
-        seedStatusView(),
         isEmpty
             ? m("div", { class: "text-gray-500 text-center py-4" },
                 !_loaded ? "Loading…" : (_data ? "No active requests" : "LLM status unavailable"))

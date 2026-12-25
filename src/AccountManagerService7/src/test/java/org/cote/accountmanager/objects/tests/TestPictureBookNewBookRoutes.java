@@ -104,6 +104,10 @@ public class TestPictureBookNewBookRoutes extends BaseTest {
 	private static final String UNREACHABLE_SD = "http://127.0.0.1:1";
 	private static final String NOT_FOUND = "Book not found";
 	private static final String NO_PRINCIPAL = "No authenticated principal";
+	/// The three render routes check the principal FIRST, in PictureBookService itself, so an anonymous caller never reaches a
+	/// body-shape 400 (commit 25dac4ad, "Principal first (the affectedByRecord order)"); that early 401 says "Unauthorized".
+	/// The facade-level routes (graph build, workflow read) still answer the facade's NO_PRINCIPAL.
+	private static final String ROUTE_UNAUTHORIZED = "Unauthorized";
 	private static final String NO_WORKFLOW = "no workflow";
 	private static final String NO_SCENES = "This book has no scenes yet";
 	private static final String SCENE_NOT_FOUND = "not found in this book";
@@ -131,6 +135,21 @@ public class TestPictureBookNewBookRoutes extends BaseTest {
 		String bookOid;
 		/// The scenes' objectIds in index order.
 		final List<String> sceneOids = new ArrayList<>();
+	}
+
+	/// Deployment switches (every one is off on the H2 harness). The PictureBook routes gate on llm / sd after the book,
+	/// grant and request-value checks and BEFORE the later state answers (409 / 500 / workflow) these cases pin, so a case
+	/// that reaches those switches on exactly the services its routes gate on (ServiceSwitchFixture.admit). llm is checked
+	/// on both tiers as the caller; with no named config the fallback is generalChat, so the caller gets its OWN generalChat
+	/// on an enabled connection to a closed loopback port - the gate admits and no LLM can answer. Restored in @After.
+	private ServiceSwitchFixture.Admission admission;
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(admission != null) {
+			assertTrue("service switches restored (flags + created /System rows removed)", admission.close());
+			admission = null;
+		}
 	}
 
 	@Override
@@ -493,9 +512,9 @@ public class TestPictureBookNewBookRoutes extends BaseTest {
 	@Test
 	public void TestNoPrincipalIs401() {
 		HttpServletRequestMock anon = new HttpServletRequestMock();
-		refused(service.renderScene(NIL_UUID, NIL_UUID, false, null, anon, SD_CONTEXT), 401, NO_PRINCIPAL, "anonymous POST scene render");
+		refused(service.renderScene(NIL_UUID, NIL_UUID, false, null, anon, SD_CONTEXT), 401, ROUTE_UNAUTHORIZED, "anonymous POST scene render");
 		refused(service.buildGraph(NIL_UUID, anon), 401, NO_PRINCIPAL, "anonymous POST graph build");
-		refused(service.renderAll(NIL_UUID, null, anon, SD_CONTEXT), 401, NO_PRINCIPAL, "anonymous POST render-all");
+		refused(service.renderAll(NIL_UUID, null, anon, SD_CONTEXT), 401, ROUTE_UNAUTHORIZED, "anonymous POST render-all");
 		refused(service.getWorkflow(NIL_UUID, anon), 401, NO_PRINCIPAL, "anonymous GET workflow");
 	}
 
@@ -624,6 +643,7 @@ public class TestPictureBookNewBookRoutes extends BaseTest {
 	/// second render of a scene whose node exists reports `nodeMaterialized:false` with the same node.
 	@Test
 	public void TestNewBookRendersWithoutAGraphBuild() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		Fixture f = createWorldBook(false);
 		try {
 			final int n = 3;

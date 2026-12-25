@@ -16,6 +16,7 @@ import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.objects.tests.BaseTest;
 import org.cote.accountmanager.olio.OlioUtil;
+import org.cote.accountmanager.olio.schema.OlioFieldNames;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
@@ -260,19 +261,33 @@ public class TestChatLibrarySeedAndPersona extends BaseTest {
 		assertFalse("no longer missing a pair: " + c, c.contains(MemoryDiagnostics.NO_CHARACTER_PAIR));
 		assertEquals("customized config is not offered customize again", Boolean.FALSE, MemoryDiagnostics.report(cfg).get("canCustomize"));
 
-		/// The system default character: female dragon (custom race O), 25, with the portrait.
+		/// The system default character: female basilisk (custom race O), 25, with the portrait.
 		BaseRecord sysRef = cfg.get("systemCharacter");
 		Query pq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_PERSON, FieldNames.FIELD_ID, sysRef.get(FieldNames.FIELD_ID));
 		OlioUtil.planMost(pq);
 		pq.setCache(false);
 		BaseRecord sys = IOSystem.getActiveContext().getAccessPoint().find(u, pq);
 		assertNotNull("user can read the system character", sys);
-		assertEquals("Argenta", sys.get(FieldNames.FIELD_FIRST_NAME));
+		assertEquals("Basi", sys.get(FieldNames.FIELD_FIRST_NAME));
+		assertEquals("Lisk", sys.get("lastName"));
 		assertEquals("female", sys.get(FieldNames.FIELD_GENDER));
 		assertEquals(25, num(sys, FieldNames.FIELD_AGE));
 		List<String> race = sys.get("race");
 		assertTrue("custom race O: " + race, race != null && race.contains("O"));
-		assertEquals("dragon", sys.get("raceLabel"));
+		assertEquals("basilisk", sys.get("raceLabel"));
+		/// The template's default statistics, not zeros. Read the statistics record itself, fresh.
+		BaseRecord statRef = sys.get(OlioFieldNames.FIELD_STATISTICS);
+		assertNotNull("statistics", statRef);
+		Query sq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_STATISTICS, FieldNames.FIELD_ID, statRef.get(FieldNames.FIELD_ID));
+		sq.setRequest(new String[] {FieldNames.FIELD_ID, "intelligence", "physicalStrength", "agility", "charisma", "luck"});
+		sq.setCache(false);
+		BaseRecord stats = IOSystem.getActiveContext().getAccessPoint().find(u, sq);
+		assertNotNull("statistics readable", stats);
+		assertEquals(18, num(stats, "intelligence"));
+		assertEquals(12, num(stats, "physicalStrength"));
+		assertEquals(16, num(stats, "agility"));
+		assertEquals(18, num(stats, "charisma"));
+		assertEquals(4, num(stats, "luck"));
 		BaseRecord profRef = sys.get(FieldNames.FIELD_PROFILE);
 		assertNotNull("profile", profRef);
 		/// Read the profile itself, fresh: the charPerson plan does not carry profile.portrait.

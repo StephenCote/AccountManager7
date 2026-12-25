@@ -74,6 +74,10 @@ public class TestPictureBookRenderChatConfigRoutes extends BaseTest {
 	private static final String MALFORMED = "Malformed request body";
 	private static final String NOT_FOUND = "Book not found";
 	private static final String NO_PRINCIPAL = "No authenticated principal";
+	/// The three render routes check the principal FIRST, in PictureBookService itself, so an anonymous caller never reaches a
+	/// body-shape 400 (commit 25dac4ad, "Principal first (the affectedByRecord order)"); that early 401 says "Unauthorized".
+	/// The facade-level routes (graph build, workflow read) still answer the facade's NO_PRINCIPAL.
+	private static final String ROUTE_UNAUTHORIZED = "Unauthorized";
 	private static final String NO_SCENES = "This book has no scenes yet";
 
 	private static final ServletContext SD_CONTEXT = initParams(Map.of("sd.server.apiType", "SWARM", "sd.server", UNREACHABLE_SD));
@@ -83,6 +87,21 @@ public class TestPictureBookRenderChatConfigRoutes extends BaseTest {
 	private BaseRecord owner;
 	private BaseRecord stranger;
 	private long orgId;
+
+	/// Deployment switches (every one is off on the H2 harness). The PictureBook routes gate on llm / sd after the book,
+	/// grant and request-value checks and BEFORE the later state answers (409 / 500 / workflow) these cases pin, so a case
+	/// that reaches those switches on exactly the services its routes gate on (ServiceSwitchFixture.admit). llm is checked
+	/// on both tiers as the caller; with no named config the fallback is generalChat, so the caller gets its OWN generalChat
+	/// on an enabled connection to a closed loopback port - the gate admits and no LLM can answer. Restored in @After.
+	private ServiceSwitchFixture.Admission admission;
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(admission != null) {
+			assertTrue("service switches restored (flags + created /System rows removed)", admission.close());
+			admission = null;
+		}
+	}
 
 	@Override
 	@Before
@@ -328,9 +347,9 @@ public class TestPictureBookRenderChatConfigRoutes extends BaseTest {
 	public void TestAnonymousWithAConfigNameIs401() {
 		HttpServletRequestMock anon = new HttpServletRequestMock();
 		String named = json("chatConfigName", MISSING_CONFIG);
-		refused(service.renderScene(NIL_UUID, NIL_UUID, false, named, anon, SD_CONTEXT), 401, NO_PRINCIPAL, "anonymous scene render");
-		refused(service.renderPlanScene(NIL_UUID, NIL_UUID, named, anon, SD_CONTEXT), 401, NO_PRINCIPAL, "anonymous render-plan");
-		refused(service.renderAll(NIL_UUID, named, anon, SD_CONTEXT), 401, NO_PRINCIPAL, "anonymous render-all");
+		refused(service.renderScene(NIL_UUID, NIL_UUID, false, named, anon, SD_CONTEXT), 401, ROUTE_UNAUTHORIZED, "anonymous scene render");
+		refused(service.renderPlanScene(NIL_UUID, NIL_UUID, named, anon, SD_CONTEXT), 401, ROUTE_UNAUTHORIZED, "anonymous render-plan");
+		refused(service.renderAll(NIL_UUID, named, anon, SD_CONTEXT), 401, ROUTE_UNAUTHORIZED, "anonymous render-all");
 	}
 
 	// ─────────────────────────────── the name, after the gates ───────────────────────────────
@@ -411,15 +430,20 @@ public class TestPictureBookRenderChatConfigRoutes extends BaseTest {
 	/// owner's config by name either (owner-filtered lookup): still "Book not found".
 	@Test
 	public void TestOwnersConfigPassesTheGateAndBlankIsAbsent() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		BaseRecord book = createBareBook();
 		List<BaseRecord> scenes = new ArrayList<>();
 		BaseRecord cfg = null;
+		BaseRecord cfgConn = null;
 		try {
 			scenes.add(addScene(book, 0, SETTING));
 			String bookOid = oid(book);
 			String sceneOid = oid(scenes.get(0));
 			String name = "pbrcc-known-" + UUID.randomUUID().toString().substring(0, 8);
-			cfg = createOwnerChatConfig(name);
+			/// Tier 2: a config that passes the llm gate must reference an ENABLED connection (unroutable: nothing is called).
+			BaseRecord[] pair = ServiceSwitchFixture.ownChatConfig(owner, name);
+			cfg = pair[0];
+			cfgConn = pair[1];
 			/// A scene render requires a described style (PbServiceFacade.STYLE_REQUIRED_MESSAGE, 409, checked after the
 			/// config and before the workflow), so the owner gives the bare book one through the production style PUT path.
 			assertNotNull("book style", org.cote.accountmanager.olio.picturebook.PbServiceFacade.putStyle(owner, bookOid,
@@ -440,6 +464,7 @@ public class TestPictureBookRenderChatConfigRoutes extends BaseTest {
 		}
 		finally {
 			cleanup(book, scenes, cfg);
+			ServiceSwitchFixture.deleteQuietly(owner, cfgConn);
 		}
 	}
 }

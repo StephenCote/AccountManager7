@@ -18,7 +18,10 @@ import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.GroupEnumType;
+import org.cote.accountmanager.util.AdminMaintenanceException;
+import org.cote.accountmanager.util.AdminMaintenanceUtil;
 import org.cote.accountmanager.util.LibraryUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,6 +43,16 @@ public class ChatLibraryUtil {
 
 	/// Default seeded connection name so new chatConfigs always have something to pick.
 	public static final String DEFAULT_CONNECTION_NAME = "Local Ollama";
+
+	/// THE ONE PLACE that decides the object-level LLM switch (system.connection.enabled) of the library seed's
+	/// default connection (Stephen, 2026-12-25): it MIRRORS THE LLM FEATURE SWITCH AT THE MOMENT THE CONNECTION
+	/// IS CREATED. Setup passes the operator's llm tick explicitly (populateDefaults(..., Boolean)); a later
+	/// POST /rest/chat/library/init, or any other populateDefaults caller, passes null and gets the current
+	/// /System llm switch (ServerConfigUtil.isEnabled). Only a NEWLY created connection is affected: an existing
+	/// one is returned untouched, and after creation the flag is the normal object-level switch.
+	public static boolean libraryConnectionEnabledOnCreate(Boolean explicit) {
+		return explicit != null ? explicit.booleanValue() : ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM);
+	}
 
 	/// Map library type keys to directory names
 	private static final java.util.Map<String, String> LIBRARY_TYPE_MAP = java.util.Map.of(
@@ -166,7 +179,33 @@ public class ChatLibraryUtil {
 		return result;
 	}
 
+	/// Message a non-administrator gets from POST /rest/chat/library/init (the Ux shows it as-is).
+	public static final String LIBRARY_INIT_ADMIN_ONLY = "Chat library not initialized - ask an administrator. Only an administrator can initialize the chat library.";
+
+	/// F2 (2026-12-25): the explicit library seed (populateDefaults) writes the organization's shared library
+	/// AS THE ORG ADMIN, including a caller-supplied serverUrl on the shared connection, so only an
+	/// administrator of the caller's organization (AdminMaintenanceUtil.isAdministrator) may trigger it.
+	/// 401 no principal, 500 no organization, 403 not an administrator (AdminMaintenanceException).
+	/// populateDefaults itself stays ungated: its other caller is initial admin setup (SetupUtil, as the org admin).
+	public static long requireLibraryInitializer(BaseRecord user) {
+		try {
+			return AdminMaintenanceUtil.requireAdministrator(user);
+		}
+		catch (AdminMaintenanceException e) {
+			if (e.getStatus() == 403) {
+				throw new AdminMaintenanceException(403, LIBRARY_INIT_ADMIN_ONLY);
+			}
+			throw e;
+		}
+	}
+
 	public static void populateDefaults(BaseRecord user, String serverUrl, String model, String serviceType) {
+		populateDefaults(user, serverUrl, model, serviceType, null);
+	}
+
+	/// connectionEnabled: the default connection's Enabled flag IF this call creates it; null = the current /System
+	/// llm switch (see libraryConnectionEnabledOnCreate).
+	public static void populateDefaults(BaseRecord user, String serverUrl, String model, String serviceType, Boolean connectionEnabled) {
 		IOContext ctx = IOSystem.getActiveContext();
 		OrganizationContext octx = ctx.getOrganizationContext(user.get(FieldNames.FIELD_ORGANIZATION_PATH), null);
 		if (octx == null) {
@@ -186,7 +225,7 @@ public class ChatLibraryUtil {
 		}
 
 		/// Seed a default connection so new chatConfigs have something to reference/pick.
-		BaseRecord defaultConnection = createLibraryConnection(adminUser, connLibDir, DEFAULT_CONNECTION_NAME, serverUrl, 120);
+		BaseRecord defaultConnection = createLibraryConnection(adminUser, connLibDir, DEFAULT_CONNECTION_NAME, serverUrl, 120, libraryConnectionEnabledOnCreate(connectionEnabled));
 
 		/// Chat config library entries from templates
 		String[] templateNames = ChatUtil.getChatConfigTemplateNames();
@@ -371,6 +410,11 @@ public class ChatLibraryUtil {
 	/// Create (idempotent) a connection record in the connection library and return it.
 	/// serverUrl null falls back to the model default (http://192.168.1.42:11434).
 	public static BaseRecord createLibraryConnection(BaseRecord adminUser, BaseRecord libDir, String name, String serverUrl, int requestTimeout) {
+		return createLibraryConnection(adminUser, libDir, name, serverUrl, requestTimeout, null);
+	}
+
+	/// enabled: null leaves the model default (false); non-null sets the object-level switch on CREATE only.
+	public static BaseRecord createLibraryConnection(BaseRecord adminUser, BaseRecord libDir, String name, String serverUrl, int requestTimeout, Boolean enabled) {
 		/// Check if already exists (idempotent)
 		Query q = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_NAME, name);
 		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
@@ -388,6 +432,9 @@ public class ChatLibraryUtil {
 				conn.set("serverUrl", serverUrl);
 			}
 			conn.set("requestTimeout", requestTimeout);
+			if (enabled != null) {
+				conn.set(FieldNames.FIELD_ENABLED, enabled.booleanValue());
+			}
 
 			return IOSystem.getActiveContext().getAccessPoint().create(adminUser, conn);
 		} catch (FactoryException | FieldException | ValueException | ModelNotFoundException e) {
@@ -429,24 +476,6 @@ public class ChatLibraryUtil {
 			logger.error("Failed to set enabled on connection '" + name + "': " + e.getMessage());
 			return false;
 		}
-	}
-
-	/// Setup helper: turn the named /Library/Connections connection of adminUser's organization on or off.
-	/// False when the library or connection does not exist (never creates) or the update is rejected.
-	public static boolean setLibraryConnectionEnabled(BaseRecord adminUser, String name, boolean enabled) {
-		BaseRecord libDir = findLibraryDir(adminUser, LIBRARY_CONNECTIONS);
-		if (libDir == null) {
-			return false;
-		}
-		Query q = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_NAME, name);
-		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
-		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ENABLED });
-		q.setCache(false);
-		BaseRecord conn = IOSystem.getActiveContext().getAccessPoint().find(adminUser, q);
-		if (conn == null) {
-			return false;
-		}
-		return setConnectionEnabled(adminUser, conn, enabled);
 	}
 
 	private static String createLibraryPromptConfig(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {

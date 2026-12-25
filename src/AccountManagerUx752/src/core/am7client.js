@@ -4,6 +4,7 @@ import { am7model } from './model.js';
 import Base64 from './base64.js';
 import { cacheDb } from './cacheDb.js';
 import { serviceDisabledInfo } from './serviceSwitches.js';
+import { requestErrorText } from './requestError.js';
 
 	var cache = {};
 	var _cacheDbReady = false;
@@ -932,6 +933,25 @@ import { serviceDisabledInfo } from './serviceSwitches.js';
 		return true;
 	}
 
+	/// A 400 (a REST method's own refusal, e.g. a body it could not parse) or a 5xx (often a Tomcat / nginx HTML
+	/// page with no JSON at all) used to end here as a console.error only: get/post/patch/del resolve undefined and
+	/// most callers show nothing. Surface it through the handler pageClient registers (am7client.onRequestError ->
+	/// a toast, de-duplicated by message). 401 (forceLogin), 503 service_disabled (its own notice), and 403 / 404 /
+	/// 409 (answers callers routinely branch on, e.g. "absent") are deliberately not reported here.
+	function _handleRequestError(e, url, method) {
+		let code = (e && typeof e.code === "number") ? e.code : 0;
+		if (code !== 400 && code < 500) return false;
+		let path = String(url || "").split("?")[0];
+		let ri = path.indexOf("/rest/");
+		if (ri >= 0) path = path.substring(ri + 5);
+		let info = { code, method, path, message: requestErrorText(e, "Request failed.") };
+		console.warn("[am7client] " + method + " " + path + " failed (" + code + "): " + info.message);
+		if (typeof am7client.onRequestError === "function") {
+			try { am7client.onRequestError(info); } catch (err) { /* never let the notice break the caller */ }
+		}
+		return true;
+	}
+
 	function get(url, fH){
 		return m.request({
 			method: 'GET',
@@ -944,7 +964,7 @@ import { serviceDisabledInfo } from './serviceSwitches.js';
 			return x;
 		}).catch((x) =>{
 			if (_handle401(x, url)) return;
-			_handleServiceDisabled(x, url);
+			if (!_handleServiceDisabled(x, url)) _handleRequestError(x, url, "GET");
 			console.error("Failed to get " + url);
 			if(fH){
 				fH();
@@ -964,6 +984,7 @@ import { serviceDisabledInfo } from './serviceSwitches.js';
 			return x;
 		}).catch((e) => {
 			if (_handle401(e, url)) return null;
+			if (!_handleServiceDisabled(e, url)) _handleRequestError(e, url, "DELETE");
 			console.error("Failed to delete " + url, e);
 			if(fH){
 				fH(null);
@@ -985,7 +1006,7 @@ import { serviceDisabledInfo } from './serviceSwitches.js';
 			return x;
 		}).catch((x) =>{
 			if (_handle401(x, url)) return;
-			_handleServiceDisabled(x, url);
+			if (!_handleServiceDisabled(x, url)) _handleRequestError(x, url, "POST");
 			console.error("Failed to post " + url, x);
 			if(fH){
 				fH();
@@ -1006,6 +1027,7 @@ import { serviceDisabledInfo } from './serviceSwitches.js';
 			return x;
 		}).catch((x) => {
 			if (_handle401(x, url)) return;
+			if (!_handleServiceDisabled(x, url)) _handleRequestError(x, url, "PATCH");
 			console.error("Failed to patch " + url, x);
 			if(fH){
 				fH();

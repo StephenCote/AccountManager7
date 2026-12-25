@@ -127,6 +127,21 @@ public class TestPictureBookWardrobeRoutes extends BaseTest {
 		BaseRecord store;
 	}
 
+	/// Deployment switches (every one is off on the H2 harness). The PictureBook routes gate on llm / sd after the book,
+	/// grant and request-value checks and BEFORE the later state answers (409 / 500 / workflow) these cases pin, so a case
+	/// that reaches those switches on exactly the services its routes gate on (ServiceSwitchFixture.admit). llm is checked
+	/// on both tiers as the caller; with no named config the fallback is generalChat, so the caller gets its OWN generalChat
+	/// on an enabled connection to a closed loopback port - the gate admits and no LLM can answer. Restored in @After.
+	private ServiceSwitchFixture.Admission admission;
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(admission != null) {
+			assertTrue("service switches restored (flags + created /System rows removed)", admission.close());
+			admission = null;
+		}
+	}
+
 	@Override
 	@Before
 	public void setup() {
@@ -667,6 +682,7 @@ public class TestPictureBookWardrobeRoutes extends BaseTest {
 	/// job was claimed.
 	@Test
 	public void TestOwnerWardrobeDefaultAndRefusals() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		Fixture f = createWorldBook(false);
 		try {
 			HttpServletRequestMock o = requestAs(owner);

@@ -1181,7 +1181,7 @@ public class ChatUtil {
 			Set<Long> chatIds = new HashSet<>();
 			if (ref.getSchema().equals(OlioModelNames.MODEL_CHAR_PERSON)) {
 				BaseRecord tag = DocumentUtil.getCreateTag(user, ref.get(FieldNames.FIELD_NAME), ref.getSchema());
-				List<BaseRecord> chats = vu.findByTag(OlioModelNames.MODEL_VECTOR_CHAT_HISTORY, new BaseRecord[] {tag});
+				List<BaseRecord> chats = vu.findByTag(VectorUtil.getOrganizationId(user), OlioModelNames.MODEL_VECTOR_CHAT_HISTORY, new BaseRecord[] {tag});
 				chatIds = chats.stream().map(c -> (long)c.get(FieldNames.FIELD_ID)).collect(Collectors.toSet());
 				store.addAll(chats);
 			}
@@ -1477,6 +1477,8 @@ public class ChatUtil {
 		List<String> dataRef = creq.get(FieldNames.FIELD_DATA);
 		List<String> dataCit = new ArrayList<>();
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
+		/// Every citation vector search is bound to the requesting user's organization (F1).
+		long callerOrgId = VectorUtil.getOrganizationId(user);
 		List<BaseRecord> vects = new ArrayList<>();
 		String msg = creq.getMessage();
 		List<BaseRecord> tags = new ArrayList<>();
@@ -1541,8 +1543,8 @@ public class ChatUtil {
 		}
 		if(tags.size() > 0 && frecs.size() == 0) {
 			logger.info("Find by tags only");
-			vects.addAll(vu.find(null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 20, 0.6, false));
-			vects.addAll(vu.find(null, null, tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
+			vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 20, 0.6, false));
+			vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
 		}
 		else {
 			for(BaseRecord frec : frecs) {
@@ -1577,9 +1579,9 @@ public class ChatUtil {
 							logger.info("Adding character description for " + frec.get(FieldNames.FIELD_NAME));
 							dataCit.add(charCit);
 						}
-						vects.addAll(vu.find(null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 3, 0.6, false));
+						vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 3, 0.6, false));
 					}
-					vects.addAll(vu.find(frec, frec.getSchema(), tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
+					vects.addAll(vu.find(callerOrgId, frec, frec.getSchema(), tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
 					//if(findSummaryNote) {
 					if(!frec.getSchema().equals(ModelNames.MODEL_TAG)) {
 						String uname = getSummaryName(frec);
@@ -2003,6 +2005,87 @@ public class ChatUtil {
 			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
 				"The LLM connection '" + connName + "' used by chat configuration" + cfgLabel
 				+ " is turned off. Anyone who can edit that connection can turn it on (set Enabled on the connection).");
+		}
+		return conn;
+	}
+
+	/// Tier 2 for a LOCAL system task (F5, 2026-12-25). The worker has no request principal, so the chatConfig
+	/// carried in the task cannot be re-authorized; instead every internal read is pinned to the chatConfig's
+	/// own organizationId (and the connection reference's objectId when it carries one), so a task whose
+	/// chatConfig names an arbitrary connection id cannot have a different organization's row checked.
+	/// Fail-closed: a chatConfig with no organization, no connection, or a connection that does not match is refused.
+	public static BaseRecord requireTaskLlmConnectionEnabled(BaseRecord chatConfig) {
+		final String svc = ServerConfigUtil.SERVER_LLM;
+		final String tier = org.cote.accountmanager.exceptions.ServiceDisabledException.TIER_CONNECTION;
+		if(chatConfig == null) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier, MSG_NO_CHAT_CONFIG);
+		}
+		long orgId = VectorUtil.getOrganizationId(chatConfig);
+		BaseRecord connRef = (chatConfig.hasField("connection") ? chatConfig.get("connection") : null);
+		if(orgId <= 0L || connRef == null) {
+			/// A partial chatConfig: re-read organizationId + the FK, pinned to the id/objectId it carries.
+			Query q = null;
+			Long cid = (chatConfig.hasField(FieldNames.FIELD_ID) ? chatConfig.get(FieldNames.FIELD_ID) : null);
+			String coid = (chatConfig.hasField(FieldNames.FIELD_OBJECT_ID) ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null);
+			if(cid != null && cid > 0L) {
+				q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, cid);
+				if(coid != null) {
+					q.field(FieldNames.FIELD_OBJECT_ID, coid);
+				}
+			}
+			else if(coid != null) {
+				q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_OBJECT_ID, coid);
+			}
+			if(q != null) {
+				if(orgId > 0L) {
+					q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+				}
+				q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_NAME, "connection" });
+				q.setCache(false);
+				BaseRecord cfg = null;
+				try {
+					cfg = IOSystem.getActiveContext().getSearch().findRecord(q);
+				}
+				catch(Exception e) {
+					logger.warn("Failed to read the task chatConfig connection reference: " + e.getMessage());
+				}
+				if(cfg != null) {
+					orgId = VectorUtil.getOrganizationId(cfg);
+					connRef = cfg.get("connection");
+				}
+			}
+		}
+		long connId = 0L;
+		if(connRef != null && connRef.hasField(FieldNames.FIELD_ID)) {
+			Long cid = connRef.get(FieldNames.FIELD_ID);
+			connId = (cid != null ? cid : 0L);
+		}
+		if(orgId <= 0L || connId <= 0L) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
+				"The task chat configuration has no organization or no connection.");
+		}
+		Query cq = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_ID, connId);
+		cq.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		String connOid = (connRef.hasField(FieldNames.FIELD_OBJECT_ID) ? connRef.get(FieldNames.FIELD_OBJECT_ID) : null);
+		if(connOid != null) {
+			cq.field(FieldNames.FIELD_OBJECT_ID, connOid);
+		}
+		cq.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_ENABLED });
+		cq.setCache(false);
+		BaseRecord conn = null;
+		try {
+			conn = IOSystem.getActiveContext().getSearch().findRecord(cq);
+		}
+		catch(Exception e) {
+			logger.warn("Failed to read the task connection switch (id=" + connId + "): " + e.getMessage());
+		}
+		if(conn == null) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
+				"The task chat configuration's connection was not found in its organization.");
+		}
+		if(!isConnectionEnabled(conn)) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
+				"The LLM connection '" + conn.get(FieldNames.FIELD_NAME) + "' used by the task chat configuration is turned off.");
 		}
 		return conn;
 	}

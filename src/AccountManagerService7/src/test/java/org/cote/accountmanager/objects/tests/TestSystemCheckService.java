@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.cote.accountmanager.data.security.UserPrincipal;
 import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.ParameterList;
+import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
+import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.AccessSchema;
 import org.cote.accountmanager.schema.FieldNames;
@@ -132,16 +134,26 @@ public class TestSystemCheckService extends BaseTest {
 		return null;
 	}
 
+	/// Probe targets are this test's OWN connections, created with the object-level (tier 2) switch ON so the
+	/// probe runs; an existing row is switched on through the normal PBAC patch, as its owner.
 	private BaseRecord connection(BaseRecord user, String name, String url) throws Exception {
+		return connection(user, name, url, true);
+	}
+
+	private BaseRecord connection(BaseRecord user, String name, String url, boolean enabled) throws Exception {
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
 		plist.parameter(FieldNames.FIELD_NAME, name);
 		BaseRecord existing = ioContext.getAccessPoint().findByNameInGroup(user, ModelNames.MODEL_CONNECTION, ioContext.getPathUtil().makePath(user, ModelNames.MODEL_GROUP, "~/Chat", "DATA", user.get(FieldNames.FIELD_ORGANIZATION_ID)).get(FieldNames.FIELD_OBJECT_ID), name);
 		if(existing != null) {
+			if(ChatUtil.isConnectionEnabled(existing) != enabled) {
+				assertTrue("set enabled=" + enabled + " on " + name, ChatLibraryUtil.setConnectionEnabled(user, existing, enabled));
+			}
 			return existing;
 		}
 		BaseRecord c = ioContext.getFactory().newInstance(ModelNames.MODEL_CONNECTION, user, null, plist);
 		c.set("serverUrl", url);
 		c.set(FieldNames.FIELD_DIALECT, ConnectionDialectEnumType.OLLAMA);
+		c.set(FieldNames.FIELD_ENABLED, enabled);
 		BaseRecord created = ioContext.getAccessPoint().create(user, c);
 		assertNotNull("create connection " + name, created);
 		return created;
@@ -256,6 +268,16 @@ public class TestSystemCheckService extends BaseTest {
 			Response deep = service.testConnection(closed.get(FieldNames.FIELD_OBJECT_ID), true, requestAs(admin));
 			assertEquals(200, deep.getStatus());
 			assertFalse("a deep request with llm off acquires nothing", SystemCheckUtil.isDeepChatBusy());
+
+			/// Tier 2: llm on, but this connection's own Enabled flag off -> disabled, no probe, connection-level text.
+			setSwitch(ServerConfigUtil.SERVER_LLM, true);
+			BaseRecord off = connection(admin, "ss-svc-conn-off", CLOSED_URL, false);
+			Response or = service.testConnection(off.get(FieldNames.FIELD_OBJECT_ID), false, requestAs(admin));
+			assertEquals(200, or.getStatus());
+			Map<String, Object> orow = body(or);
+			assertEquals("connection off: no probe: " + orow, SystemCheckUtil.STATUS_DISABLED, orow.get("status"));
+			assertEquals(SystemCheckUtil.DETAIL_LLM_CONNECTION_OFF, orow.get("detail"));
+			assertEquals("the llm-off row names the system tier", SystemCheckUtil.DETAIL_LLM_SYSTEM_OFF, row.get("detail"));
 		}
 		finally {
 			restoreSwitches(snapshot);

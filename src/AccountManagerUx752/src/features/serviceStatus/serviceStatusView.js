@@ -28,6 +28,7 @@ import { page } from '../../core/pageClient.js';
 import { serviceStatusClient } from './serviceStatusClient.js';
 import { systemAdminClient } from '../systemAdmin/systemAdminClient.js';
 import { normalizeSwitches, switchForCheck, serviceLabel } from '../../core/serviceSwitches.js';
+import { serverErrorText, requestErrorText } from '../../core/requestError.js';
 
 export const DEPLOYMENT_ORDER = ['db', 'embedding', 'embedding.config', 'vectors', 'sd', 'face', 'tag', 'voice.tts'];
 
@@ -152,20 +153,20 @@ export function detailText(check) {
     return parts.join(' ');
 }
 
-/** Map a rejected m.request to the message shown to the admin. */
+/**
+ * Map a rejected m.request to the message shown to the admin. 403 / 409 keep the view's own wording; otherwise the
+ * server's {error} sentence wins (a 400 may be "Unknown check name" or a body the method could not parse), and a
+ * body with no JSON (a Tomcat / nginx HTML page) becomes a short status line, never the markup (core/requestError.js).
+ */
 export function errorText(e, fallback) {
     let code = e && typeof e === 'object' ? e.code : undefined;
     if (code === 403) return MSG_FORBIDDEN;
     if (code === 409) return MSG_BUSY;
+    let s = serverErrorText(e);
+    if (s) return s;
     if (code === 404) return 'Not found or not readable';
-    if (code === 400) return 'Unknown check name';
-    if (e && typeof e === 'object') {
-        if (e.error && typeof e.error === 'string') return e.error;
-        if (code === 401) return 'Not signed in';
-        if (e.message) return e.message;
-    }
-    if (typeof e === 'string') return e;
-    return fallback;
+    if (code === 401) return 'Not signed in';
+    return requestErrorText(e, fallback);
 }
 
 /** The switch state for `name` from a normalized switch list: true / false, or undefined when unknown. */
@@ -195,14 +196,17 @@ export function switchOnlyRows(report, switches) {
     return switches.filter(s => s && s.name && !names.has(s.name));
 }
 
-/** Map a rejected toggle to its message (403 names the /System restriction). */
+/**
+ * Map a rejected toggle to its message (403 names the /System restriction). The PUT answers 400 for two different
+ * reasons — a name outside the seven ("Unknown service name") and a body it could not read as {"enabled": bool},
+ * which the server checks first — so a 400 shows the server's own sentence rather than assuming the name.
+ */
 export function switchErrorText(e) {
     let code = e && typeof e === 'object' ? e.code : undefined;
     if (code === 403) return MSG_SWITCH_FORBIDDEN;
-    if (code === 400) return 'Unknown service name';
-    let r = e && typeof e === 'object' ? e.response : null;
-    if (r && typeof r === 'object' && typeof r.error === 'string') return r.error;
-    return errorText(e, 'Could not change the switch.');
+    let s = serverErrorText(e);
+    if (s) return s;
+    return requestErrorText(e, 'Could not change the switch.');
 }
 
 /** Merge one probe result over an existing row, keeping the row's descriptive fields. */

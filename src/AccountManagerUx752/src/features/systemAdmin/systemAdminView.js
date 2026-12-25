@@ -4,6 +4,10 @@
  *   Thumbnails: count / wipe every data.thumbnail (they are a derived cache and regenerate on demand).
  *   Chat library: check / repair the shared /Library chat configs against the shipped templates (fills
  *               gaps such as missing chatOptions or a zero memory interval; never overwrites a set value).
+ *   Prompt library: load the default prompts (POST /rest/chat/library/prompt/init) — create any shipped prompt
+ *               config / prompt template missing from this organization's /Library. Moved here from the LLM
+ *               Debug panel 2026-12-25; administrators only (the server answers 403 {error} to anyone else).
+ *               Always the caller's own organization; the scope control does not apply.
  *   Audit:      list / search / view system.audit records; trim to the last N days; purge.
  *
  * Scope: "This organization" or, for administrators of the /System organization only, "All
@@ -21,6 +25,7 @@
 import m from 'mithril';
 import { page } from '../../core/pageClient.js';
 import { systemAdminClient } from './systemAdminClient.js';
+import { serverErrorText, requestErrorText } from '../../core/requestError.js';
 
 const ACTIONS = ['', 'ADD', 'EXECUTE', 'DELETE', 'MODIFY', 'PATCH', 'READ', 'REQUEST', 'RESPONSE', 'GRANT', 'DENY',
     'REJECT', 'APPROVE', 'AUTHENTICATE', 'AUTHORIZE', 'CLOSE', 'OPEN', 'REOPEN', 'VECTORIZE', 'PAGE_INDEX', 'EXPORT', 'UNKNOWN'];
@@ -36,6 +41,9 @@ let allOrganizations = false;
 let thumbs = { count: null, loading: false, result: null, error: null };
 
 let chatLib = { check: null, loading: false, result: null, error: null };
+
+// Prompt library seed: always the caller's organization, so a scope change does not reset it.
+let promptSeed = { running: false, result: null, error: null };
 
 let audit = {
     count: null,
@@ -61,14 +69,13 @@ function isAdmin() {
 }
 
 function errorText(e, fallback) {
-    // Mithril extends the rejected Error with the JSON body's fields, so {"error":"..."} surfaces as e.error.
-    if (e && typeof e === 'object') {
-        if (e.error && typeof e.error === 'string') return e.error;
-        if (e.message) return e.message;
-        if (e.code === 401 || e.code === 403) return 'Not permitted.';
-    }
-    if (typeof e === 'string') return e;
-    return fallback;
+    // Mithril 2.2.8 rejects with message = the RAW body and response = the parsed JSON (there is no e.error), so
+    // the old `e.message` branch showed a raw {"error":...} string, or a whole Tomcat HTML page. requestErrorText
+    // prefers the server's {error} sentence and falls back to a short status line.
+    let s = serverErrorText(e);
+    if (s) return s;
+    if (e && typeof e === 'object' && (e.code === 401 || e.code === 403)) return 'Not permitted.';
+    return requestErrorText(e, fallback);
 }
 
 /** Reset every scope-dependent result when the scope changes. Exported for tests. */
@@ -194,6 +201,38 @@ async function repairChatLibrary() {
     }
     chatLib.loading = false;
     m.redraw();
+}
+
+/// Create-only and idempotent (existing entries are left untouched), so no confirmation, as on the LLM Debug
+/// panel it moved from. A 403 surfaces the server's sentence through errorText.
+async function seedPromptLibrary() {
+    if (promptSeed.running) return;
+    promptSeed = { running: true, result: null, error: null };
+    m.redraw();
+    try {
+        let r = await systemAdminClient.seedPromptLibrary();
+        promptSeed.result = r || null;
+        if (!r) promptSeed.error = 'The prompt library seed returned no result.';
+    } catch (e) {
+        promptSeed.error = errorText(e, 'Loading the default prompts failed.');
+    }
+    promptSeed.running = false;
+    m.redraw();
+}
+
+/** One-line summary of a prompt seed result {status, created[], exists[], failed[]}. Exported for tests. */
+export function promptSeedSummary(r) {
+    if (!r) return null;
+    let created = r.created || [], exists = r.exists || [], failed = r.failed || [];
+    let ran = created.length || exists.length || failed.length;
+    return {
+        ok: r.status === 'ok',
+        text: 'Prompt library: ' + created.length + ' added, ' + exists.length + ' already present'
+            + (failed.length ? ', ' + failed.length + ' failed' : '')
+            + (r.status !== 'ok' && !ran ? ' (the seed could not run)' : '') + '.',
+        created: created,
+        failed: failed
+    };
 }
 
 async function loadAuditCount() {
@@ -445,6 +484,25 @@ function chatLibrarySection() {
     ]);
 }
 
+function promptLibrarySection() {
+    let sum = promptSeedSummary(promptSeed.result);
+    let orgLabel = (scope && scope.organizationPath) ? scope.organizationPath : 'this organization';
+    return card('Prompt library', 'library_add', [
+        m('p', { class: 'text-sm text-gray-500 dark:text-gray-400' },
+            'Adds any shipped prompt config or prompt template missing from the shared /Library of ' + orgLabel
+            + '. Entries that already exist are left as they are. Always applies to your own organization.'),
+        m('div', { class: 'flex flex-wrap items-center gap-3' }, [
+            button('Load default prompts', 'library_add', seedPromptLibrary, { id: 'systemAdminPromptSeed', busy: promptSeed.running })
+        ]),
+        errorBox(promptSeed.error),
+        sum ? m('div', { id: 'systemAdminPromptSeedResult', 'data-seed-status': promptSeed.result.status || 'unknown' }, [
+            sum.ok ? successBox(sum.text) : errorBox(sum.text),
+            sum.created.length ? m('div', { class: 'text-xs text-gray-600 dark:text-gray-300 mt-1', 'data-seed-created': '1' }, 'Added: ' + sum.created.join(', ')) : null,
+            sum.failed.length ? m('div', { class: 'text-xs text-red-600 dark:text-red-400 mt-1', 'data-seed-failed': '1' }, 'Failed: ' + sum.failed.join(', ')) : null
+        ]) : null
+    ]);
+}
+
 function select(id, value, options, onchange) {
     return m('select', {
         id: id,
@@ -631,6 +689,7 @@ export const systemAdminView = {
             scope ? scopeControl() : (scopeError ? null : m('div', { class: 'text-sm text-gray-500 dark:text-gray-400' }, 'Loading scope…')),
             scope ? thumbnailSection() : null,
             scope ? chatLibrarySection() : null,
+            scope ? promptLibrarySection() : null,
             scope ? auditSection() : null
         ]);
     }

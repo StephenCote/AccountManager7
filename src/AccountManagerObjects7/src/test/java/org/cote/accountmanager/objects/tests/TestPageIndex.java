@@ -34,6 +34,7 @@ import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.PageIndexNodeEnumType;
 import org.cote.accountmanager.util.DocumentUtil;
 import org.cote.accountmanager.util.PageIndexUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.junit.Test;
 
 /// Real end-to-end integration test for the PageIndex capability (AccountManagerObjects7).
@@ -437,8 +438,7 @@ public class TestPageIndex extends BaseTest {
 	/// level-1 SECTION per chapter heading, titled with the document's own heading text, with every chapter
 	/// span ending at the next heading; the LLM TOC only adds deeper sub-sections inside those spans. Before
 	/// the pre-pass, the LLM chose its own scene titles and most chapter headings never became sections.
-	@Test
-	public void TestPageIndexPlainHeadingChapters() {
+	private void plainHeadingChapters() {
 		assumeTrue("PAGEINDEX_LLM not set — skipping live LLM PageIndex test", llmEnabled());
 		logger.info("=== TestPageIndex plain-text chapter headings (heading pre-pass + per-chapter LLM sub-TOC) === server="
 			+ testProperties.getProperty("test.llm.ollama.server") + " route=" + testProperties.getProperty("test.llm.route")
@@ -447,6 +447,10 @@ public class TestPageIndex extends BaseTest {
 		BaseRecord testUser = pageIndexTestUser();
 		OrganizationContext octx = getTestOrganization("/Development/PageIndex");
 		ensureOllamaContentAnalysis(octx, testUser);
+		/// Both LLM tiers must admit the build the REST route would admit: the /System llm switch and the
+		/// Enabled flag of the contentAnalysis config's connection (this test's own, created enabled).
+		PageIndexUtil.requireBuildLlmAdmission(testUser);
+		logger.info("[SERVICE-GATE] [CHAPTERS] PageIndex build admitted on both llm tiers (system + connection)");
 
 		String[] heads = {"Chapter 1 - 100%", "Chapter 2 - 98.5%", "Chapter 3 - 91%", "Chapter 4 - 87.25%"};
 		String text = buildChapteredPlainDoc(heads);
@@ -518,6 +522,25 @@ public class TestPageIndex extends BaseTest {
 			assertTrue("[CHAPTERS] sub-section at " + so + " is not inside any chapter span", ch >= 0);
 			assertTrue("[CHAPTERS] sub-section [" + so + "," + eo + ") crosses the next chapter heading at " + headStarts[ch + 1],
 				eo <= headStarts[ch + 1]);
+		}
+	}
+
+	/// Skips with a logged reason when the /System llm switch is off (the service-switch test policy). Set
+	/// PAGEINDEX_SWITCH_LLM=1 to have THIS test turn llm on for its own duration (snapshot, then restore in
+	/// finally, deleting the /System row if the test created it) instead of skipping.
+	@Test
+	public void TestPageIndexPlainHeadingChapters() {
+		assumeTrue("PAGEINDEX_LLM not set — skipping live LLM PageIndex test", llmEnabled());
+		Map<String, Boolean> snapshot = ServiceTestGate.snapshot();
+		try {
+			if(System.getenv("PAGEINDEX_SWITCH_LLM") != null) {
+				assertTrue("turn llm on for this test", ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_LLM, true));
+			}
+			ServiceTestGate.require(ServerConfigUtil.SERVER_LLM);
+			plainHeadingChapters();
+		}
+		finally {
+			ServiceTestGate.restore(snapshot);
 		}
 	}
 

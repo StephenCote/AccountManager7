@@ -154,7 +154,7 @@ public class MemoryUtil {
 			logger.warn("Vector support not available for memory search");
 			return new ArrayList<>();
 		}
-		return vu.find(user, ModelNames.MODEL_VECTOR_MEMORY, query, limit, threshold, true);
+		return vu.find(VectorUtil.getOrganizationId(user), user, ModelNames.MODEL_VECTOR_MEMORY, query, limit, threshold, true);
 	}
 
 	public static List<BaseRecord> searchMemoriesByTag(BaseRecord user, BaseRecord[] tags, int limit) {
@@ -162,7 +162,7 @@ public class MemoryUtil {
 		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
 			return new ArrayList<>();
 		}
-		List<BaseRecord> results = vu.findByTag(ModelNames.MODEL_VECTOR_MEMORY, tags);
+		List<BaseRecord> results = vu.findByTag(VectorUtil.getOrganizationId(user), ModelNames.MODEL_VECTOR_MEMORY, tags);
 		if (results.size() > limit) {
 			return results.subList(0, limit);
 		}
@@ -582,7 +582,7 @@ public class MemoryUtil {
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
 		if (vu != null && VectorUtil.isEmbeddingEnabled()) {
 			try {
-				List<BaseRecord> similar = vu.find(user, "tool.vectorMemory", newContent, 1, 0.92, true);
+				List<BaseRecord> similar = vu.find(VectorUtil.getOrganizationId(user), user, "tool.vectorMemory", newContent, 1, 0.92, true);
 				if (similar != null && !similar.isEmpty()) {
 					/// Verify the match is in our existing memory set (same person pair)
 					BaseRecord match = similar.get(0);

@@ -27,8 +27,10 @@ import org.cote.accountmanager.schema.type.PbBookStatusEnumType;
 import org.cote.accountmanager.schema.type.PbBookTypeEnumType;
 import org.cote.accountmanager.schema.type.PbCompositionPurposeEnumType;
 import org.cote.accountmanager.util.JSONUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.rest.services.ChapBookService;
 import org.cote.service.util.ServiceUtil;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -87,6 +89,32 @@ public class TestChapBookServiceRenderPath extends BaseTest {
 		orgId = orgContext.getOrganizationId();
 		user = getCreateUser(USER_NAME);
 		assertNotNull("Test user is null", user);
+		/// Both render routes gate on llm and sd AFTER the book/scene gates and BEFORE the workflow / skip checks this class
+		/// pins, so the H2 harness (every switch off) needs both on. llm is checked on BOTH tiers against the chatConfig the
+		/// render will use; without an explicit one the route falls back to whatever shared-library default the persistent
+		/// H2 happens to hold (contentAnalysis -> a disabled 'Local Ollama' when another class seeded it), so each case names
+		/// its own config whose connection is enabled and unroutable. Neither case makes an LLM call (a genuine stored
+		/// prompt is authoritative; an un-prompted page is skipped first).
+		switches = ServiceSwitchFixture.enable(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+		String sfx = UUID.randomUUID().toString().substring(0, 8);
+		cfgName = "cbrp-cfg-" + sfx;
+		conn = ServiceSwitchFixture.enabledConnection(user, "cbrp-conn-" + sfx);
+		chatCfg = ServiceSwitchFixture.chatConfigWithConnection(user, cfgName, conn);
+	}
+
+	private ServiceSwitchFixture.Snapshot switches;
+	private String cfgName;
+	private BaseRecord conn;
+	private BaseRecord chatCfg;
+
+	private String cfgBody() {
+		return "{\"chatConfig\":\"" + cfgName + "\"}";
+	}
+
+	@After
+	public void restoreSwitches() {
+		ServiceSwitchFixture.deleteQuietly(user, chatCfg, conn);
+		assertTrue("service switches restored (flags + created /System rows removed)", ServiceSwitchFixture.restore(switches));
 	}
 
 	/// The routes read exactly two init-params and nothing else off the ServletContext
@@ -217,7 +245,7 @@ public class TestChapBookServiceRenderPath extends BaseTest {
 		BaseRecord book = createChapBook();
 		BaseRecord page = addPage(book, 0, GENUINE_PROMPT);
 		try {
-			Response rs = service.renderChapBookScene(oid(page), "{}", requestAs(user), SD_CONTEXT);
+			Response rs = service.renderChapBookScene(oid(page), cfgBody(), requestAs(user), SD_CONTEXT);
 			Map<String, Object> bs = body(rs);
 			assertEquals("page render on a world-less v3 ChapBook: " + bs, 500, rs.getStatus());
 			assertTrue("the error names the workflow: " + bs, String.valueOf(bs.get("error")).startsWith("Failed to create a workflow for book"));
@@ -225,13 +253,20 @@ public class TestChapBookServiceRenderPath extends BaseTest {
 			assertFalse("an error body carries no job: " + bs, bs.containsKey("jobId"));
 
 			for (boolean async : new boolean[] { true, false }) {
-				Response rb = service.renderChapBook(oid(book), async, "{}", requestAs(user), SD_CONTEXT);
+				Response rb = service.renderChapBook(oid(book), async, cfgBody(), requestAs(user), SD_CONTEXT);
 				Map<String, Object> bb = body(rb);
 				assertEquals("bulk render (async=" + async + ") on a world-less v3 ChapBook: " + bb, 500, rb.getStatus());
 				assertTrue("the error names the workflow: " + bb, String.valueOf(bb.get("error")).startsWith("Failed to create a workflow for book"));
 				assertFalse("an error body carries no job: " + bb, bb.containsKey("jobId"));
 			}
 			assertNull("No node may have been linked to the page", sceneNodeOf(oid(page)));
+
+			/// With a switch off the same admitted request is the 503 naming it (the gate precedes the workflow 500).
+			ServiceSwitchFixture.assert503("page render, llm off", ServerConfigUtil.SERVER_LLM,
+				ServiceSwitchFixture.callWithOff(ServerConfigUtil.SERVER_LLM, () -> service.renderChapBookScene(oid(page), cfgBody(), requestAs(user), SD_CONTEXT)));
+			ServiceSwitchFixture.assert503("bulk render, sd off", ServerConfigUtil.SERVER_SD,
+				ServiceSwitchFixture.callWithOff(ServerConfigUtil.SERVER_SD, () -> service.renderChapBook(oid(book), false, cfgBody(), requestAs(user), SD_CONTEXT)));
+			assertNull("the refused renders linked no node either", sceneNodeOf(oid(page)));
 		}
 		finally {
 			deleteFixture(book, page);
@@ -245,7 +280,7 @@ public class TestChapBookServiceRenderPath extends BaseTest {
 		BaseRecord book = createChapBook();
 		BaseRecord page = addPage(book, 0, null);
 		try {
-			Response r = service.renderChapBookScene(oid(page), "{}", requestAs(user), SD_CONTEXT);
+			Response r = service.renderChapBookScene(oid(page), cfgBody(), requestAs(user), SD_CONTEXT);
 			Map<String, Object> b = body(r);
 			assertEquals("A skipped page is 200: " + b, 200, r.getStatus());
 			assertFalse("The body names no render path: " + b, b.containsKey("renderPath"));

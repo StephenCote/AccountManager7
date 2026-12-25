@@ -1728,7 +1728,9 @@ public final class SystemCheckUtil {
 
 	private static void auditSwitch(BaseRecord user, String name, boolean enabled, boolean ok) {
 		try {
-			BaseRecord audit = AuditUtil.startAudit(user, ActionEnumType.MODIFY, user, null);
+			/// F8: the caller is the actor; the switch's system.connection record (identity only) is the target.
+			BaseRecord target = ServerConfigUtil.getSwitchAuditTarget(name);
+			BaseRecord audit = AuditUtil.startAudit(user, ActionEnumType.MODIFY, user, target);
 			if(audit == null) {
 				logger.warn("Could not open an audit for the service switch " + name);
 				return;

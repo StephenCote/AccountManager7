@@ -5,7 +5,7 @@
  *
  *  - A quick chat on the shared library "Open Chat" (no characters) shows a red status badge on the Memories
  *    tab and names the blocker (NO_CHARACTER_PAIR) with a Customize action — matching GET /rest/memory/status.
- *  - Customize creates the system default character (Argenta, a dragon) + a user character and a personal
+ *  - Customize creates the system default character (Basi Lisk, a basilisk) + a user character and a personal
  *    Open Chat carrying both, and moves the session onto it. Verified on the SERVER: the session's context
  *    config, its characters, and the status report (no pair / cadence blockers).
  *
@@ -71,7 +71,7 @@ test.describe('Chat memory status + Customize', () => {
         await api.dispose();
     });
 
-    test('library Open Chat shows the missing-pair blocker; Customize gives the session a dragon/user pair', async ({ page }) => {
+    test('library Open Chat shows the missing-pair blocker; Customize gives the session a basilisk/user pair', async ({ page }) => {
         test.setTimeout(180000);
         let stamp = Date.now();
         let text = 'MemStatus-' + stamp + ' hello';
@@ -133,10 +133,16 @@ test.describe('Chat memory status + Customize', () => {
         expect(after.userCharacter && after.userCharacter.objectId, 'user character set').toBeTruthy();
 
         let sys = await json(await api.get(REST + '/model/olio.charPerson/' + after.systemCharacter.objectId + '/full'), 'system char');
-        expect(sys.firstName).toBe('Argenta');
+        expect(sys.firstName).toBe('Basi');
+        expect(sys.lastName).toBe('Lisk');
         expect(String(sys.gender).toLowerCase()).toBe('female');
         expect(sys.age).toBe(25);
-        expect(sys.raceLabel).toBe('dragon');
+        expect(sys.raceLabel).toBe('basilisk');
+        /// Template default statistics (charPerson.systemDefault.json), not zeros.
+        expect(sys.statistics, 'statistics on /full').toBeTruthy();
+        expect(sys.statistics.intelligence).toBe(18);
+        expect(sys.statistics.agility).toBe(16);
+        expect(sys.statistics.charisma).toBe(18);
         expect((sys.race || []).map(r => String(r).toUpperCase())).toContain('O');
 
         let fixed = await status(mine.objectId);
@@ -154,9 +160,9 @@ test.describe('Chat memory status + Customize', () => {
         if (fixed.status === 'ok') await expect(badge).toHaveCount(0);
         else await expect(badge).toHaveAttribute('data-status', fixed.status);
 
-        /// Characters tab shows the dragon as the assistant character.
+        /// Characters tab shows the basilisk as the assistant character.
         let chars = await openChatPanelTab(page, 'characters');
-        await expect(chars.locator('[data-testid="chat-panel-characters"]')).toContainText('Argenta', { timeout: 15000 });
+        await expect(chars.locator('[data-testid="chat-panel-characters"]')).toContainText('Basi', { timeout: 15000 });
         await expect(chars.locator('[data-testid="chat-char-customize"]')).toHaveCount(0);
     });
 });

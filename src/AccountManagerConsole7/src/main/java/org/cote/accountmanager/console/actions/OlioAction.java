@@ -139,16 +139,18 @@ public class OlioAction extends CommonAction implements IAction{
 		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID, "serverUrl", "dialect", FieldNames.FIELD_ENABLED});
 		BaseRecord conn = IOSystem.getActiveContext().getAccessPoint().find(user, q);
 		if(conn == null) {
-			conn = ChatLibraryUtil.createLibraryConnection(user, libDir, name, serverUrl, 120);
+			/// A newly created library connection mirrors the /System llm switch at creation (same rule as library init).
+			boolean createEnabled = ChatLibraryUtil.libraryConnectionEnabledOnCreate(null);
+			conn = ChatLibraryUtil.createLibraryConnection(user, libDir, name, serverUrl, 120, createEnabled);
 			if(conn == null) {
 				logger.error("Failed to create connection '" + name + "'");
 				return null;
 			}
 			logger.info("Created connection '" + name + "'" + (serverUrl != null ? " at " + serverUrl : ""));
-			/// New connections are created OFF (model default enabled=false); Console7 deliberately does not turn
-			/// them on. LLM calls need both this flag and the /System llm switch.
-			logger.warn("[SERVICE-GATE] Connection '" + name + "' is created disabled (enabled=false). LLM calls through it are refused"
-				+ " until someone who can edit it sets enabled=true (Ux connection editor, or PATCH /rest/model with id, objectId, name, enabled).");
+			if(!createEnabled) {
+				logger.warn("[SERVICE-GATE] Connection '" + name + "' is created disabled (enabled=false, because the /System llm switch is off). LLM calls through it are refused"
+					+ " until someone who can edit it sets enabled=true (Ux connection editor, or PATCH /rest/model with id, objectId, name, enabled).");
+			}
 			serverUrl = null;
 		}
 		else if(!ChatUtil.isConnectionEnabled(conn)) {

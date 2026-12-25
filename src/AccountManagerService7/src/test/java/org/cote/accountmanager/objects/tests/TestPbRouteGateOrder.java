@@ -63,6 +63,29 @@ public class TestPbRouteGateOrder extends BaseTest {
 		assertNotNull("Test user is null", user);
 	}
 
+	/// Deployment switches (every one is off on the H2 harness). The render routes gate on them after the book / scene /
+	/// variants / style checks and BEFORE the pin and no-render 409s these cases pin, so a case that reaches those 409s
+	/// switches on exactly the services its routes gate on; llm is checked on both tiers against the fallback config
+	/// (generalChat), so the user gets its OWN generalChat on an enabled, unroutable connection - which shadows any
+	/// shared-library generalChat for this user only. Nothing here calls a service: every admitted call stops at a gate.
+	private ServiceSwitchFixture.Snapshot switches;
+	private BaseRecord[] llmFixture;
+
+	private void admit(String... services) {
+		switches = ServiceSwitchFixture.enable(services);
+		if(java.util.Arrays.asList(services).contains(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM)) {
+			llmFixture = ServiceSwitchFixture.ownChatConfig(user, ServiceSwitchFixture.GENERAL_CHAT);
+		}
+	}
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(llmFixture != null) {
+			ServiceSwitchFixture.deleteQuietly(user, llmFixture);
+		}
+		assertTrue("service switches restored (flags + created /System rows removed)", ServiceSwitchFixture.restore(switches));
+	}
+
 	private HttpServletRequestMock requestAs(BaseRecord u) {
 		return new HttpServletRequestMock(new UserPrincipal((String)u.get(FieldNames.FIELD_NAME), organizationPath));
 	}
@@ -263,6 +286,7 @@ public class TestPbRouteGateOrder extends BaseTest {
 	/// 409. Nothing renders here: the SD context's server is unreachable and the pin stops every admitted call.
 	@Test
 	public void TestVariantsOverrideGates() throws Exception {
+		admit(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		final String NIL = "00000000-0000-0000-0000-000000000000";
 		final jakarta.servlet.ServletContext sd = initParams(Map.of("sd.server.apiType", "SWARM", "sd.server", "http://127.0.0.1:1"));
 		BaseRecord book = createBareBook(PbBookTypeEnumType.STORY);
@@ -354,6 +378,12 @@ public class TestPbRouteGateOrder extends BaseTest {
 				assertEquals("render-plan: in-range " + okBody + " reaches the pin gate: " + r2.getEntity(), 409, r2.getStatus());
 				assertTrue(String.valueOf(body(r2).get("error")).contains("pinned"));
 			}
+			/// The switch gate sits between the style check and the pin: with sd off the same admitted render is the 503.
+			ServiceSwitchFixture.assert503("render, sd off", org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD,
+				ServiceSwitchFixture.callWithOff(org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD, () -> service.renderScene(bid, sid, false, "{}", requestAs(user), sd)));
+			/// ...while an out-of-range count is still the 400 before it.
+			assertEquals("out-of-range is 400 even with sd off", 400,
+				ServiceSwitchFixture.callWithOff(org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD, () -> service.renderScene(bid, sid, false, "{\"variants\":0}", requestAs(user), sd)).getStatus());
 		}
 		finally {
 			if(node != null) {
@@ -382,6 +412,7 @@ public class TestPbRouteGateOrder extends BaseTest {
 	/// Nothing is submitted: every admitted call stops at a gate, and the SD context's server is unreachable anyway.
 	@Test
 	public void TestRegenerateBackgroundGates() throws Exception {
+		admit(org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		final String NIL = "00000000-0000-0000-0000-000000000000";
 		final jakarta.servlet.ServletContext sd = initParams(Map.of("sd.server.apiType", "SWARM", "sd.server", "http://127.0.0.1:1"));
 		BaseRecord book = createBareBook(PbBookTypeEnumType.STORY);

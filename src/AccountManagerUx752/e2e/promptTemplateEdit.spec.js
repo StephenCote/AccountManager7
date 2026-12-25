@@ -3,7 +3,7 @@
  * Uses shared test user (NEVER admin).
  */
 import { test, expect } from '@playwright/test';
-import { ensureSharedTestUser, apiLogin, apiLogout } from './helpers/api.js';
+import { ensureSharedTestUser, ensureAdminRoleTestUser, apiLogin, apiLogout } from './helpers/api.js';
 import { request as pwRequest } from '@playwright/test';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:8899';
@@ -16,13 +16,24 @@ test('View prompt template sections', async ({ page, request }) => {
     let shared = await ensureSharedTestUser(null);
     await apiLogin(request, { user: shared.testUserName, password: shared.testPassword });
 
-    // Ensure templates are initialized
+    // Ensure templates are initialized. The seed is administrator-only (2026-12-25), so it runs as the
+    // admin-ROLE test user (AccountAdministrators, never `admin`); the reads below stay the shared user's.
+    let featAdmin = await ensureAdminRoleTestUser(null);
+    let seedCtx = await newCtx();
+    await seedCtx.post(REST + '/login', {
+        data: { schema: 'auth.credential', organizationPath: '/Development',
+            name: featAdmin.testUserName, credential: b64(featAdmin.testPassword), type: 'hashed_password' }
+    });
+    let seed = await seedCtx.post(REST + '/chat/library/prompt/init');
+    expect(seed.status(), 'admin-role prompt library seed').toBe(200);
+    await seedCtx.get(REST + '/logout');
+    await seedCtx.dispose();
+
     let ctx = await newCtx();
     await ctx.post(REST + '/login', {
         data: { schema: 'auth.credential', organizationPath: '/Development',
             name: shared.testUserName, credential: b64(shared.testPassword), type: 'hashed_password' }
     });
-    await ctx.post(REST + '/chat/library/prompt/init');
 
     // Find a pictureBook template
     let resp = await ctx.post(REST + '/model/search', {

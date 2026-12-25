@@ -61,9 +61,12 @@ import jakarta.ws.rs.core.Response;
 /// is not enough: composing a scene opens the book's world context) with its own user names, slug prefix and group so
 /// the two classes never share rows.
 ///
-/// LLM. The harness has no `generalChat` chat config in any group the test users can see (asserted as a precondition
-/// in the job case, not assumed): PictureBookUtil.callLlmInternal then raises the hard flag WITHOUT an HTTP call, so
-/// the compose job's outcome on this harness is deterministic - a scene with no composition gets a MIGRATED one from its
+/// LLM. Since the deployment service switches (2026-12-25) a compose needs /System llm ON and a chatConfig whose
+/// connection is enabled, so "no generalChat on the harness" is now a 503, not an LLM miss - and the persistent H2 may
+/// hold a shared-library generalChat seeded by another class anyway. The job cases therefore give the owner its OWN
+/// `generalChat` on an enabled connection to a closed loopback port (ServiceSwitchFixture.admit; asserted as a
+/// precondition, not assumed): the gate admits, PictureBookUtil.callLlmInternal's request is refused at connect and it
+/// raises the hard flag with no reply, so the compose job's outcome on this harness is deterministic - a scene with no composition gets a MIGRATED one from its
 /// own fields (design §9.1 / §29 fallback), a scene that already has one keeps it and the result says hardFailure, and
 /// the location pass that ends the job reports hardFailure for a scene with a setting. The real LLM compose (actors,
 /// elements, mood from a qwen reply) is TestPbComposeJob / TestPbComposeScene in Objects7 against the live stack; what
@@ -128,6 +131,32 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 		assertNotNull("Olio principal is null", olioUser);
 		bootstrapOlioRoot();
 		ensureBooksUniverse();
+	}
+
+	/// Deployment switches (every one is off on the H2 harness). compose / proposeLocations gate on llm (and sd for Quick
+	/// start) after the book and grant gates and BEFORE the no-world 409 / config 404 / scene-less no-op these cases pin,
+	/// so a case that reaches those switches on exactly its services. llm is checked on both tiers against the fallback
+	/// config, so the owner gets its OWN `generalChat` on an enabled connection to a closed loopback port: the gate admits,
+	/// and any LLM call fails at once with no reply - the same hard failure the original "no generalChat on the harness"
+	/// design produced, but no longer dependent on whether another class seeded a shared-library generalChat (which the
+	/// owner's own config shadows, ChatUtil.resolveConfig step 2 before step 3).
+	private ServiceSwitchFixture.Admission admission;
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(admission != null) {
+			assertTrue("service switches restored (flags + created /System rows removed)", admission.close());
+			admission = null;
+		}
+	}
+
+	/// The LLM precondition of the job cases: generalChat resolves to the owner's own fixture config (unroutable connection).
+	private void assertOwnUnroutableGeneralChat() {
+		BaseRecord g = ChatUtil.resolveConfig(owner, OlioModelNames.MODEL_CHAT_CONFIG, ServiceSwitchFixture.GENERAL_CHAT, null);
+		assertNotNull("precondition: generalChat resolves for the owner", g);
+		String got = g.get(FieldNames.FIELD_OBJECT_ID);
+		String want = admission.getGeneralChat().get(FieldNames.FIELD_OBJECT_ID);
+		assertEquals("precondition: generalChat is the owner's own fixture config on an unroutable connection, not a seeded shared one", want, got);
 	}
 
 	// ─────────────────────────────── fixture (TestPictureBookLocationRoutes' shape) ───────────────────────────────
@@ -486,6 +515,7 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 	/// the job reports exactly that: no scene considered, no chunk built, no proposal, and not a hard failure.
 	@Test
 	public void TestProposeOnASceneLessBookReportsNothing() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		Fixture f = createWorldBook(false);
 		try {
 			HttpServletRequestMock o = requestAs(owner);
@@ -533,6 +563,7 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 	/// first (no scenes exist).
 	@Test
 	public void TestBareBookIs409BeforeAnythingIsQueued() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		BaseRecord bare = createBareBook();
 		try {
 			HttpServletRequestMock o = requestAs(owner);
@@ -541,6 +572,12 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 			refused(service.compose(oid(bare), json("force", Boolean.TRUE), o, SD_CONTEXT), 409, noWorld, "bare forced compose");
 			refused(service.proposeLocations(oid(bare), "{}", o), 409, noWorld, "bare propose");
 			refused(service.composeScene(oid(bare), NIL_UUID, "{}", o, NO_SD_CONTEXT), 404, "not found in this book", "bare scene compose");
+			/// With /System llm off the whole-book routes answer the 503 instead: the switch gate sits after the book and grant
+			/// gates and before the no-world check (PbServiceFacade.requireLlmServiceByName), and nothing is queued either way.
+			ServiceSwitchFixture.assert503("bare compose, llm off", org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM,
+				ServiceSwitchFixture.callWithOff(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, () -> service.compose(oid(bare), "{}", o, SD_CONTEXT)));
+			ServiceSwitchFixture.assert503("bare propose, llm off", org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM,
+				ServiceSwitchFixture.callWithOff(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, () -> service.proposeLocations(oid(bare), "{}", o)));
 			assertEquals("nothing queued", 0, AsyncJobRegistry.list(owner).stream().filter(j -> !j.isTerminal()).count());
 		}
 		finally {
@@ -554,6 +591,7 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 	/// compose-on-open a client may issue on every V3 open.
 	@Test
 	public void TestOwnerValueChecksAndSceneLessNoOp() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		Fixture f = createWorldBook(false);
 		try {
 			HttpServletRequestMock o = requestAs(owner);
@@ -599,7 +637,7 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 		}
 	}
 
-	/// The whole lifecycle of one scene through the three routes, with the LLM unreachable (no chat config resolvable -
+	/// The whole lifecycle of one scene through the three routes, with the LLM unreachable (generalChat is the owner's own config on a refused port -
 	/// asserted, see the class comment):
 	///   1. compose           -> 202; the job's migration pass (P4-10) writes a MIGRATED composition from the scene's own
 	///                           fields BEFORE the loop, so the loop finds an existing row and the LLM miss is a hardFailure
@@ -613,11 +651,11 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 	///   5. propose           -> 202, its own job: the pass on the one setting is the same hard failure, nothing proposed
 	@Test
 	public void TestOwnerComposeJobLifecycle() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		Fixture f = createWorldBook(false);
 		try {
 			HttpServletRequestMock o = requestAs(owner);
-			assertNull("precondition: this case relies on no 'generalChat' chat config being resolvable as the owner on this harness",
-				ChatUtil.resolveConfig(owner, OlioModelNames.MODEL_CHAT_CONFIG, "generalChat", null));
+			assertOwnUnroutableGeneralChat();
 			BaseRecord scene = addScene(f, 1);
 			String sceneOid = oid(scene);
 
@@ -777,7 +815,7 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 	}
 
 	/// P4-12: the synchronous per-scene route on a NEVER-composed scene whose legacy sdPrompt is locked, with the LLM
-	/// unreachable (no `generalChat` resolvable - asserted). The facade composes migrate-first: the MIGRATED row is
+	/// unreachable (the owner's own `generalChat` on a refused port - asserted). The facade composes migrate-first: the MIGRATED row is
 	/// written from the scene's own fields BEFORE the LLM attempt (the only path that copies sdPrompt -> promptOverride
 	/// and keeps promptLocked), and the LLM miss over it is NOT the "existing composition left untouched" hardFailure
 	/// the raw compose reports - the MIGRATED row stands and the body says so: written, migratedFallback, migratedFirst,
@@ -786,11 +824,11 @@ public class TestPictureBookComposeRoutes extends BaseTest {
 	/// finds the row: the plain hardFailure, nothing re-migrated (migratedFirst false), revision still 1, nothing staled.
 	@Test
 	public void TestOwnerComposeSceneMigratesLockedPromptFirst() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
 		Fixture f = createWorldBook(false);
 		try {
 			HttpServletRequestMock o = requestAs(owner);
-			assertNull("precondition: this case relies on no 'generalChat' chat config being resolvable as the owner on this harness",
-				ChatUtil.resolveConfig(owner, OlioModelNames.MODEL_CHAT_CONFIG, "generalChat", null));
+			assertOwnUnroutableGeneralChat();
 			BaseRecord scene = addScene(f, 1);
 			String sceneOid = oid(scene);
 			String token = "PBTOKEN-" + UUID.randomUUID().toString().substring(0, 8);

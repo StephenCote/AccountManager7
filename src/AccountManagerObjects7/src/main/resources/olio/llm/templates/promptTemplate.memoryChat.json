@@ -4,13 +4,13 @@
 	"description": "Chat template with full memory injection support for cross-session continuity",
 	"templateVersion": 1,
 	"role": "system",
-	"sectionOrder": ["intro", "character", "memoryContext", "memoryDetails", "rules", "scene"],
+	"sectionOrder": ["intro", "character", "memoryContext", "memoryDetails", "rules"],
 	"sections": [
 		{
 			"sectionName": "intro",
 			"role": "system",
 			"lines": [
-				"This is a fully immersive${episodic} ${rating}/${ratingMpa}-rated role-playing conversation/game."
+				"This is a ${rating}/${ratingMpa}-rated conversation."
 			],
 			"priority": 10
 		},
@@ -54,14 +54,6 @@
 				"${dynamicRules}"
 			],
 			"priority": 40
-		},
-		{
-			"sectionName": "scene",
-			"role": "system",
-			"lines": [
-				"${scene.auto}"
-			],
-			"priority": 50
 		},
 		{
 			"sectionName": "userIntro",

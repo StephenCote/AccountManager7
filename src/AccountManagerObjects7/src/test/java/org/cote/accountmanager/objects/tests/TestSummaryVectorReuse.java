@@ -29,6 +29,9 @@ import org.junit.Test;
 ///
 /// The check is on vector RECORD IDS: a replaced store has new ids even when the chunk count is the same.
 /// LLM-dependent (the summary itself is a real LLM call); quote the [LLM-GATE] line with the result.
+/// Needs both /System switches: embedding (the vector store) and llm (the summary). Off = SKIPPED with a
+/// `[SERVICE-GATE] name=off` reason (BaseTest + ServiceTestGate), never a pass.
+@RequiresService({"embedding", "llm"})
 public class TestSummaryVectorReuse extends BaseTest {
 
 	private static final String TEXT =

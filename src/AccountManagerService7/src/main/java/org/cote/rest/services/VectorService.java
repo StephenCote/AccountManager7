@@ -110,24 +110,35 @@ public class VectorService {
 		BaseRecord rec = null;
 		if(type.equals("null")) type = null;
 		if(objectId.equals("null")) objectId = null;
-		if(type != null && objectId != null) {
-			rec = IOSystem.getActiveContext().getAccessPoint().findByObjectId(user, type, objectId);
-			if(rec == null) {
-				return Response.status(404).build();
-			}
+		/// F1 (2026-12-25): a reference is required. With no reference this route used to search every
+		/// vector row in every organization. 400 when missing; 404 (unchanged shape) when not found or denied.
+		if(type == null || objectId == null) {
+			return Response.status(400).entity("A reference type and objectId are required").build();
+		}
+		rec = IOSystem.getActiveContext().getAccessPoint().findByObjectId(user, type, objectId);
+		if(rec == null) {
+			return Response.status(404).build();
 		}
 		/// An explicit vector search: 503 when embedding is off (after the reference record's 404).
 		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
-		//String[] tables = new String[0];
+		long orgId = VectorUtil.getOrganizationId(user);
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		if(type != null && type.equals(OlioModelNames.MODEL_CHAR_PERSON)) {
-			vects.addAll(vu.find(rec, ModelNames.MODEL_DATA, new BaseRecord[0], new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, statement, count, dist, distinct));
+		if(type.equals(OlioModelNames.MODEL_CHAR_PERSON)) {
+			vects.addAll(vu.find(orgId, rec, ModelNames.MODEL_DATA, new BaseRecord[0], new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, statement, count, dist, distinct));
 		}
-		vects.addAll(vu.find(rec, type, statement, count, dist, distinct));
-		List<BaseRecord> ovects = vu.sortAndLimit(vects, count);
+		vects.addAll(vu.find(orgId, rec, type, statement, count, dist, distinct));
+		List<BaseRecord> ovects = new ArrayList<>();
+		/// Project out vault/key identifiers and the organization id: a caller needs the chunk, not storage internals.
+		for(BaseRecord v : vu.sortAndLimit(vects, count)) {
+			ovects.add(v.copyRecord(REFERENCE_RESULT_FIELDS));
+		}
 		logger.info("Found " + ovects.size() + " chunks");
-		return Response.status(200).entity(JSONUtil.exportObject(ovects, RecordSerializerConfig.getForeignUnfilteredModuleRecurse())).build();
+		return Response.status(200).entity(JSONUtil.exportObject(ovects, RecordSerializerConfig.getFilteredModule())).build();
 	}
+	private static final String[] REFERENCE_RESULT_FIELDS = new String[] {
+		FieldNames.FIELD_ID, FieldNames.FIELD_VECTOR_REFERENCE, FieldNames.FIELD_VECTOR_REFERENCE_TYPE,
+		FieldNames.FIELD_SCORE, FieldNames.FIELD_CHUNK, FieldNames.FIELD_CONTENT
+	};
 	/*
 	@RolesAllowed({"user"})
 	@POST

@@ -41,6 +41,11 @@ export const systemAdminClient = {
     checkChatLibrary: (all) => req('GET', scoped(ADMIN + '/chat/library/check', all)),
     repairChatLibrary: (all) => req('POST', scoped(ADMIN + '/chat/library/repair', all)),
 
+    // Prompt library seed (ChatService, not AdminService): create any shipped prompt config / prompt template
+    // missing from THIS organization's /Library (the caller's organization; there is no all-organizations form).
+    // Administrators only — 403 {error} for anyone else. Returns {status, created[], exists[], failed[]}.
+    seedPromptLibrary: () => req('POST', REST + '/chat/library/prompt/init'),
+
     countAudit: (all) => req('GET', scoped(ADMIN + '/audit/count', all)),
     // filter: {allOrganizations, startRecord, recordCount, action, response, resourceType, subjectType, text, since, until}
     // dates are epoch millis. Returns an io.queryResult: {results:[...], count, totalCount}.

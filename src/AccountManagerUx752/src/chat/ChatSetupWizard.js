@@ -55,6 +55,8 @@ async function submit() {
             _visible = false;
             page.toast("success", "Chat library initialized");
             if (_onComplete) _onComplete();
+        } else if (result && result.status === "forbidden") {
+            _error = result.error;
         } else {
             _error = "Setup failed. Please check your settings.";
         }

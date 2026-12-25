@@ -13,6 +13,8 @@ import java.util.UUID;
 import org.cote.accountmanager.exceptions.ServiceDisabledException;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.OrganizationContext;
+import org.cote.accountmanager.io.Query;
+import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.io.SystemTaskQueue;
 import org.cote.accountmanager.objects.tests.olio.OlioTestUtil;
 import org.cote.accountmanager.objects.tests.olio.OlioTestUtil.ConnectionTarget;
@@ -30,6 +32,7 @@ import org.cote.accountmanager.schema.type.RoleEnumType;
 import org.cote.accountmanager.schema.type.SystemTaskEnumType;
 import org.cote.accountmanager.util.AdminMaintenanceUtil;
 import org.cote.accountmanager.util.ServerConfigUtil;
+import org.cote.accountmanager.util.SetupUtil;
 import org.cote.accountmanager.util.SystemCheckUtil;
 import org.junit.Test;
 
@@ -244,5 +247,91 @@ public class TestLlmTwoTierGate extends BaseTest {
 			SystemCheckUtil.invalidate();
 			assertTrue(ServiceTestGate.restore(snapshot));
 		}
+	}
+
+	/// Library init (Stephen, 2026-12-25): the shared library's default connection ('Local Ollama') is created with
+	/// Enabled = the LLM feature switch AT CREATION. (1) POST /rest/chat/library/init's populateDefaults with llm ON
+	/// creates it enabled; (2) with llm OFF, disabled; (3) Setup's applyInitialChatLibrary passes the operator's tick
+	/// explicitly, so a ticked llm creates it enabled even while the switch still reads off; (4) an EXISTING connection
+	/// is never touched by a re-seed. Runs in its own org; the org admin is the seeding actor only (that is who
+	/// populateDefaults and Setup act as) and never the subject of a switch read. Switches are snapshot/restored and the
+	/// created connection plus the library chatConfigs that reference it are deleted between and after legs.
+	@Test
+	public void TestLibraryInitConnectionMirrorsLlmSwitch() throws Exception {
+		Map<String, Boolean> snapshot = ServiceTestGate.snapshot();
+		OrganizationContext o = getTestOrganization("/Development/LlmTier2LibInit");
+		assertNotNull(o);
+		BaseRecord admin = o.getAdminUser();
+		try {
+			removeSeededLibrary(admin);
+
+			assertTrue(ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_LLM, true));
+			assertTrue(ChatLibraryUtil.libraryConnectionEnabledOnCreate(null));
+			ChatLibraryUtil.populateDefaults(admin, DEAD_URL, "qwen3:8b", "ollama");
+			assertTrue("library init with llm ON creates the connection enabled", seededEnabled(admin));
+
+			/// (4) existing connection untouched by a re-seed with llm off.
+			assertTrue(ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_LLM, false));
+			ChatLibraryUtil.populateDefaults(admin, DEAD_URL, "qwen3:8b", "ollama");
+			assertTrue("an existing connection is not changed by a later init", seededEnabled(admin));
+			removeSeededLibrary(admin);
+
+			assertFalse(ChatLibraryUtil.libraryConnectionEnabledOnCreate(null));
+			ChatLibraryUtil.populateDefaults(admin, DEAD_URL, "qwen3:8b", "ollama");
+			assertFalse("library init with llm OFF creates the connection disabled", seededEnabled(admin));
+			removeSeededLibrary(admin);
+
+			/// (3) Setup: the operator's tick is explicit and wins over the (still off) switch, both ways.
+			assertTrue(SetupUtil.applyInitialChatLibrary(admin, DEAD_URL, "qwen3:8b", "ollama", Boolean.TRUE));
+			assertTrue("setup with llm ticked creates the connection enabled", seededEnabled(admin));
+			removeSeededLibrary(admin);
+			assertTrue(ServiceTestGate.setEnabled(ServerConfigUtil.SERVER_LLM, true));
+			assertTrue(SetupUtil.applyInitialChatLibrary(admin, DEAD_URL, "qwen3:8b", "ollama", Boolean.FALSE));
+			assertFalse("setup with llm unticked creates the connection disabled", seededEnabled(admin));
+		}
+		finally {
+			removeSeededLibrary(admin);
+			assertTrue(ServiceTestGate.restore(snapshot));
+		}
+	}
+
+	private BaseRecord seededConnection(BaseRecord admin) throws Exception {
+		BaseRecord libDir = ChatLibraryUtil.findLibraryDir(admin, ChatLibraryUtil.LIBRARY_CONNECTIONS);
+		if(libDir == null) {
+			return null;
+		}
+		Query q = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_NAME, ChatLibraryUtil.DEFAULT_CONNECTION_NAME);
+		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
+		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ENABLED });
+		q.setCache(false);
+		return IOSystem.getActiveContext().getSearch().findRecord(q);
+	}
+
+	private boolean seededEnabled(BaseRecord admin) throws Exception {
+		BaseRecord c = seededConnection(admin);
+		assertNotNull("library init created '" + ChatLibraryUtil.DEFAULT_CONNECTION_NAME + "'", c);
+		return ChatUtil.isConnectionEnabled(c);
+	}
+
+	/// Delete the seeded connection and the library chatConfigs that reference it (so the next leg creates both
+	/// afresh and no chatConfig is left pointing at a deleted connection). Prompt configs/templates do not reference
+	/// the connection and are left as ordinary idempotent library content.
+	private void removeSeededLibrary(BaseRecord admin) throws Exception {
+		BaseRecord chatDir = ChatLibraryUtil.findLibraryDir(admin, ChatLibraryUtil.LIBRARY_CHAT_CONFIGS);
+		if(chatDir != null) {
+			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_GROUP_ID, chatDir.get(FieldNames.FIELD_ID));
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, (long) admin.get(FieldNames.FIELD_ORGANIZATION_ID));
+			q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID });
+			q.setRequestRange(0, 500);
+			q.setCache(false);
+			for(BaseRecord r : IOSystem.getActiveContext().getSearch().find(q).getResults()) {
+				delete(admin, r, OlioModelNames.MODEL_CHAT_CONFIG);
+			}
+		}
+		BaseRecord c = seededConnection(admin);
+		if(c != null) {
+			delete(admin, c, ModelNames.MODEL_CONNECTION);
+		}
+		assertNull("seeded connection removed", seededConnection(admin));
 	}
 }

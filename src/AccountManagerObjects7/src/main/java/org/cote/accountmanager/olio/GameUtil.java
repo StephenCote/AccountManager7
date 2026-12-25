@@ -50,11 +50,25 @@ public class GameUtil {
 		return IOSystem.getActiveContext().getSearch().findRecord(q);
 	}
 
-	public static BaseRecord findChatConfig(String objectId) {
+	/// The chatConfig as the caller sees it: AccessPoint (PBAC) with an explicit organizationId condition,
+	/// so a record in another organization, or one the caller may not read, comes back null. Use this from
+	/// any request path (F6, 2026-12-25).
+	public static BaseRecord findChatConfig(BaseRecord user, String objectId) {
+		if(user == null || objectId == null || objectId.isEmpty()) {
+			return null;
+		}
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_OBJECT_ID, objectId);
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
 		q.planMost(false);
-		return IOSystem.getActiveContext().getSearch().findRecord(q);
+		try {
+			return IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		}
+		catch(Exception e) {
+			logger.warn("Failed to resolve chat config: " + e.getMessage());
+			return null;
+		}
 	}
+
 
 	public static BaseRecord claimCharacter(BaseRecord person) {
 		if (person == null) {

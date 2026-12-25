@@ -136,7 +136,8 @@ public class SystemTaskQueue extends Threaded {
 				/// Per-task deployment service gate, evaluated against THIS worker's switches (the deployment
 				/// that would make the outbound call). A refused task is completed with an INVALID response —
 				/// locally via completeTasks, or returned to the remote as an rtask — never left active.
-				String refusedService = refusedService(task);
+				/// A remotely-polled task skips tier 2 (its ids are the origin's); see refusedService(task, remoteTask).
+				String refusedService = refusedService(task, remotePoll);
 				if(refusedService != null) {
 					logger.warn("[SERVICE-GATE] task " + task.get("id") + " refused: " + refusedService + " is turned off (the deployment switch, or for llm the connection of the task chatConfig)");
 					BaseRecord resp = refusedResponse(task);
@@ -234,12 +235,18 @@ public class SystemTaskQueue extends Threaded {
 	/// no chatConfig, or whose chatConfig has no connection, is refused. The worker has no request principal (the
 	/// Chat it would build is `new Chat(null, config, null)`), so the connection flag is read with the internal
 	/// search; nothing but the flag and the name reaches the log.
-	public static String refusedService(BaseRecord task) {
+	///
+	/// remoteTask (F5, 2026-12-25): a task fetched from a REMOTE server (remotePoll) skips tier 2. Its chatConfig
+	/// and connection ids belong to the ORIGIN's database, not this one, so reading them here would check an
+	/// unrelated local row (or nothing); the origin already enforced tier 2 when it admitted the request, before
+	/// it pended the task. Tier 1 (this worker's own deployment switch) is still checked. A LOCAL task's tier 2
+	/// is read pinned to the chatConfig's organizationId / objectId (ChatUtil.requireTaskLlmConnectionEnabled).
+	public static String refusedService(BaseRecord task, boolean remoteTask) {
 		for(String s : servicesForTask(task)) {
 			if(!ServerConfigUtil.isEnabled(s)) {
 				return s;
 			}
-			if(ServerConfigUtil.SERVER_LLM.equals(s)) {
+			if(ServerConfigUtil.SERVER_LLM.equals(s) && !remoteTask) {
 				BaseRecord cfg = null;
 				try {
 					Object d = (task.hasField("data") ? task.get("data") : null);
@@ -249,7 +256,7 @@ public class SystemTaskQueue extends Threaded {
 					cfg = null;
 				}
 				try {
-					org.cote.accountmanager.olio.llm.ChatUtil.requireLlmConnectionEnabled(null, cfg);
+					org.cote.accountmanager.olio.llm.ChatUtil.requireTaskLlmConnectionEnabled(cfg);
 				}
 				catch(org.cote.accountmanager.exceptions.ServiceDisabledException e) {
 					logger.warn("[SERVICE-GATE] task " + task.get("id") + " llm connection tier: " + e.getMessage());
@@ -258,6 +265,11 @@ public class SystemTaskQueue extends Threaded {
 			}
 		}
 		return null;
+	}
+
+	/// A LOCAL task (both tiers). See refusedService(task, remoteTask).
+	public static String refusedService(BaseRecord task) {
+		return refusedService(task, false);
 	}
 
 	/// An INVALID task response carrying the task id and type, used to complete a refused task.

@@ -74,6 +74,21 @@ public class TestPictureBookRenderPlanRoute extends BaseTest {
 	private BaseRecord stranger;
 	private long orgId;
 
+	/// Deployment switches (every one is off on the H2 harness). The PictureBook routes gate on llm / sd after the book,
+	/// grant and request-value checks and BEFORE the later state answers (409 / 500 / workflow) these cases pin, so a case
+	/// that reaches those switches on exactly the services its routes gate on (ServiceSwitchFixture.admit). llm is checked
+	/// on both tiers as the caller; with no named config the fallback is generalChat, so the caller gets its OWN generalChat
+	/// on an enabled connection to a closed loopback port - the gate admits and no LLM can answer. Restored in @After.
+	private ServiceSwitchFixture.Admission admission;
+
+	@org.junit.After
+	public void restoreSwitches() {
+		if(admission != null) {
+			assertTrue("service switches restored (flags + created /System rows removed)", admission.close());
+			admission = null;
+		}
+	}
+
 	@Override
 	@Before
 	public void setup() {
@@ -332,6 +347,7 @@ public class TestPictureBookRenderPlanRoute extends BaseTest {
 	/// never a leaked server URL. The same call on a real book is TestPbRenderPlanExecutor.
 	@Test
 	public void TestWorldLessBookIsALoud500NamingTheWorkflow() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		BaseRecord book = createBareBook();
 		List<BaseRecord> scenes = new ArrayList<>();
 		try {
@@ -356,6 +372,7 @@ public class TestPictureBookRenderPlanRoute extends BaseTest {
 	/// style, the same call passes the predicate and reaches this harness's workflow 500.
 	@Test
 	public void TestStyleLessBookIs409WithTheStyleMessage() throws Exception {
+		admission = ServiceSwitchFixture.admit(owner, org.cote.accountmanager.util.ServerConfigUtil.SERVER_SD);
 		BaseRecord book = createBareBook();
 		List<BaseRecord> scenes = new ArrayList<>();
 		try {

@@ -113,7 +113,17 @@ public class TestChatChainStatus extends BaseTest {
 	public void TestChainPastTheActiveJobCapIs429() throws Exception {
 		final CountDownLatch release = new CountDownLatch(1);
 		AsyncJob[] held = new AsyncJob[AsyncJobRegistry.MAX_ACTIVE_JOBS_PER_PRINCIPAL];
+		/// The chain route checks both llm tiers (ChatUtil.requireLlmEnabled against the chain's chatConfig) BEFORE the job
+		/// cap, so this case switches /System llm on and names its own chatConfig whose connection is enabled (and
+		/// unroutable - the cap refuses before anything could use it). Restored, and the restore asserted, in finally.
+		ServiceSwitchFixture.Snapshot switches = ServiceSwitchFixture.enable(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
+		String sfx = UUID.randomUUID().toString().substring(0, 8);
+		BaseRecord conn = null;
+		BaseRecord cfg = null;
 		try {
+			conn = ServiceSwitchFixture.enabledConnection(owner, "chain-cap-conn-" + sfx);
+			cfg = ServiceSwitchFixture.chatConfigWithConnection(owner, "chain-cap-cfg-" + sfx, conn);
+			final String chainBody = "{\"planQuery\":\"cap probe\",\"chatConfigObjectId\":\"" + cfg.get(FieldNames.FIELD_OBJECT_ID) + "\"}";
 			for (int i = 0; i < held.length; i++) {
 				held[i] = AsyncJobRegistry.submit(owner, "test.hold", "hold-" + i, j -> {
 					release.await(10000L, TimeUnit.MILLISECONDS);
@@ -123,7 +133,12 @@ public class TestChatChainStatus extends BaseTest {
 			}
 			assertEquals(AsyncJobRegistry.MAX_ACTIVE_JOBS_PER_PRINCIPAL, AsyncJobRegistry.activeCount(owner));
 
-			Response r = service.chain("{\"planQuery\":\"cap probe\"}", true, requestAs(owner));
+			/// With /System llm off the same over-cap request is the 503 (the switch gate precedes the cap), and registers nothing.
+			ServiceSwitchFixture.assert503("over-cap async chain, llm off", org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM,
+				ServiceSwitchFixture.callWithOff(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM, () -> service.chain(chainBody, true, requestAs(owner))));
+			assertEquals("the 503 registered nothing", AsyncJobRegistry.MAX_ACTIVE_JOBS_PER_PRINCIPAL, AsyncJobRegistry.activeCount(owner));
+
+			Response r = service.chain(chainBody, true, requestAs(owner));
 			assertEquals("over-cap async chain: " + r.getEntity(), 429, r.getStatus());
 			Object err = bodyOf(r).get("error");
 			assertTrue("body must say why: " + r.getEntity(), err instanceof String && ((String) err).contains("Too many active async jobs"));
@@ -134,6 +149,8 @@ public class TestChatChainStatus extends BaseTest {
 			}
 		} finally {
 			release.countDown();
+			ServiceSwitchFixture.deleteQuietly(owner, cfg, conn);
+			assertTrue("service switches restored (flags + created /System rows removed)", ServiceSwitchFixture.restore(switches));
 		}
 		long deadline = System.currentTimeMillis() + 10000L;
 		while (AsyncJobRegistry.activeCount(owner) > 0 && System.currentTimeMillis() < deadline) {

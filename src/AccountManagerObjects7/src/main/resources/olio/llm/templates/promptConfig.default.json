@@ -41,7 +41,7 @@
 		"Setting: In this land, people generally ${event.alignment}. ${system.firstName} and ${user.firstName} are currently located in ${location.terrains}. ${population.people} ${population.animals}"
 	],
 	"system": [
-		"This is a fully immersive${episodic} ${rating}/${ratingMpa}-rated role-playing conversation/game.",
+		"This is a ${rating}/${ratingMpa}-rated conversation.",
 		"You (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}",
 		"${episode}",
 		"${memory.context}",

@@ -33,6 +33,9 @@ import org.junit.Test;
 
 /// Phase 15 Tests: contextRefs, auto-vectorize, auto-summarize, getDataCitations merge.
 /// Tests the complete RAG pipeline from vectorization through citation retrieval.
+/// The vector cases declare @RequiresService("embedding") and the summary cases also "llm": with a switch off they are
+/// SKIPPED with a `[SERVICE-GATE] name=off` reason (BaseTest + ServiceTestGate), never a pass. The contextRefs field /
+/// persistence cases and the empty-contextRefs citation case touch neither service and always run.
 public class TestContextRefs extends BaseTest {
 
 	/// Test that the contextRefs field exists on the chatRequest model and can hold data.
@@ -197,6 +200,7 @@ public class TestContextRefs extends BaseTest {
 	/// Test VectorUtil with CardFox.pdf — vectorize, count, find.
 	/// Regression test for existing vector store capabilities.
 	@Test
+	@RequiresService("embedding")
 	public void testVectorizeDocument() {
 		logger.info("testVectorizeDocument");
 		Factory mf = ioContext.getFactory();
@@ -244,6 +248,7 @@ public class TestContextRefs extends BaseTest {
 
 	/// Test composeSummary (map-reduce) with CardFox.pdf — regression test.
 	@Test
+	@RequiresService({"embedding", "llm"})
 	public void testComposeSummary() {
 		logger.info("testComposeSummary");
 		Factory mf = ioContext.getFactory();
@@ -297,6 +302,7 @@ public class TestContextRefs extends BaseTest {
 
 	/// Test createSummary (single-document summary) and getSummary retrieval.
 	@Test
+	@RequiresService({"embedding", "llm"})
 	public void testCreateAndGetSummary() {
 		logger.info("testCreateAndGetSummary");
 		Factory mf = ioContext.getFactory();
@@ -357,6 +363,7 @@ public class TestContextRefs extends BaseTest {
 	/// Creates a chatRequest with contextRefs pointing to a vectorized document,
 	/// then verifies getDataCitations returns citations.
 	@Test
+	@RequiresService("embedding")
 	public void testGetDataCitationsWithContextRefs() {
 		logger.info("testGetDataCitationsWithContextRefs");
 		Factory mf = ioContext.getFactory();
@@ -437,6 +444,7 @@ public class TestContextRefs extends BaseTest {
 	/// Test getDataCitations with BOTH ephemeral data[] and persisted contextRefs[].
 	/// Verifies deduplication: same objectId in both lists should produce only one set of citations.
 	@Test
+	@RequiresService("embedding")
 	public void testGetDataCitationsMergeDedup() {
 		logger.info("testGetDataCitationsMergeDedup");
 		Factory mf = ioContext.getFactory();
@@ -513,6 +521,7 @@ public class TestContextRefs extends BaseTest {
 
 	/// Test getDataCitations with tag in contextRefs — tags scope vector queries.
 	@Test
+	@RequiresService("embedding")
 	public void testGetDataCitationsWithTag() {
 		logger.info("testGetDataCitationsWithTag");
 		Factory mf = ioContext.getFactory();
@@ -613,6 +622,7 @@ public class TestContextRefs extends BaseTest {
 
 	/// Test contextRefs with multiple different document types.
 	@Test
+	@RequiresService("embedding")
 	public void testMultiRefContextRefs() {
 		logger.info("testMultiRefContextRefs");
 		Factory mf = ioContext.getFactory();

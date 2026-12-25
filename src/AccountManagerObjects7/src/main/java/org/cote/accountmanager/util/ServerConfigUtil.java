@@ -549,6 +549,50 @@ public class ServerConfigUtil {
 		}
 	}
 
+	/// Audit target for a service switch toggle (F8): a FRESH identity-only system.connection record (id,
+	/// objectId, groupId, organizationId, name) copied from the /System switch record. It never carries
+	/// serverUrl or apiKey (apiKey is not even requested, so EncryptFieldProvider never runs), which keeps the
+	/// "no system.connection record leaves this class" rule above. Null when the record does not exist.
+	/// Read-only (never creates a record).
+	public static BaseRecord getSwitchAuditTarget(String name) {
+		if(!isServiceName(name)) {
+			return null;
+		}
+		try {
+			IOContext ctx = IOSystem.getActiveContext();
+			OrganizationContext octx = (ctx != null ? ctx.getOrganizationContext(OrganizationContext.SYSTEM_ORGANIZATION, OrganizationEnumType.SYSTEM) : null);
+			if(octx == null || octx.getOrganizationId() <= 0L || octx.getAdminUser() == null) {
+				return null;
+			}
+			long orgId = octx.getOrganizationId();
+			BaseRecord dir = ctx.getPathUtil().findPath(octx.getAdminUser(), ModelNames.MODEL_GROUP,
+				ChatLibraryUtil.LIBRARY_PATH_CONNECTION, GroupEnumType.DATA.toString(), orgId);
+			if(dir == null) {
+				return null;
+			}
+			String[] fields = new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID,
+				FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_NAME };
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_NAME, name);
+			q.field(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+			q.setRequest(fields);
+			q.setCache(false);
+			BaseRecord conn = ctx.getSearch().findRecord(q);
+			if(conn == null) {
+				return null;
+			}
+			BaseRecord target = org.cote.accountmanager.record.RecordFactory.newInstance(ModelNames.MODEL_CONNECTION, fields);
+			for(String f : fields) {
+				target.set(f, conn.get(f));
+			}
+			return target;
+		}
+		catch(Exception e) {
+			logger.warn("Failed to resolve the audit target for service switch '" + name + "': " + e.getMessage());
+			return null;
+		}
+	}
+
 	/// All seven switches, in SERVICE_NAMES order. Read-only (never creates a record).
 	public static Map<String, Boolean> listServiceSwitches() {
 		Map<String, Boolean> out = new java.util.LinkedHashMap<>();

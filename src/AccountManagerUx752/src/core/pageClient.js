@@ -382,6 +382,13 @@ am7client.forceLogin = forceLogin;
 am7client.onServiceDisabled = function (info) {
     if (info && info.message) addToast("warn", info.message, 8000);
 };
+// A 400 or 5xx that get/post/patch/del would otherwise swallow (am7client._handleRequestError): a 400 is the
+// REST method's own refusal (warn), a 5xx is a server / Tomcat / proxy failure, often an HTML page with no JSON
+// (error). The text is the server's {error} sentence when it sent one (core/requestError.js), never the markup.
+am7client.onRequestError = function (info) {
+    if (!info || !info.message) return;
+    addToast(info.code === 400 ? "warn" : "error", info.message + (info.path ? " (" + info.method + " " + info.path + ")" : ""), 8000);
+};
 
 async function wssSend(name, message, recipient, schema) {
     try {

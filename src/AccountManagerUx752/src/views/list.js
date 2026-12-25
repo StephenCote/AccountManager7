@@ -698,6 +698,7 @@ function newListControl() {
                     grp = await LLMConnector.getLibraryGroup(libType);
                     if (grp) { navigateToPathId(grp); return; }
                 }
+                if (result && result.status === 'forbidden') { page.toast('warn', result.error); return; }
                 page.toast('error', 'Failed to initialize prompt library');
             } else if (libType.match(/^(policy|rule|pattern|fact|operation|function)$/)) {
                 page.toast('info', 'Initializing policy library...');

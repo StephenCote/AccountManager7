@@ -215,7 +215,7 @@ public class TestPromptTemplate extends BaseTest {
 			/// promptConfig's responseRules / malePerspective / femalePerspective via ${dynamicRules}.
 			assertTrue("RPG should carry its own response rules", composed.contains("Respond ONLY FOR " + sysFirstName));
 			assertTrue("RPG should carry its own revision rules", composed.contains("ALWAYS Revise Response When You (assistant playing"));
-			assertTrue("RPG should carry the consent boundary rule", composed.contains("without clear prior consent or established mutual context"));
+			assertTrue("RPG should carry the consent boundary rule", composed.contains("set the direction and pace of the relationship"));
 			String sysGender = chatConfig.get("systemCharacter.gender");
 			String malePerspective = "rather than defaulting to aggression or status-seeking";
 			String femalePerspective = "rather than defaulting to pet names or emotional framing";

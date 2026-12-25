@@ -21,6 +21,7 @@ import org.cote.accountmanager.mcp.McpContextFilter;
 import org.cote.accountmanager.mcp.McpContextParser;
 import org.cote.accountmanager.mcp.McpFilterResult;
 import org.cote.accountmanager.objects.tests.BaseTest;
+import org.cote.accountmanager.objects.tests.RequiresService;
 import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.LLMServiceEnumType;
@@ -38,6 +39,9 @@ import org.junit.Test;
  * Demonstrates vectorization, document-scoped search, cross-content isolation,
  * MCP context formatting, summarization, and LLM-assisted question answering.
  */
+/// Every case embeds (VectorUtil), so the class needs the /System embedding switch; the two cases that call the LLM
+/// also declare llm. Off = SKIPPED with a `[SERVICE-GATE] name=off` reason (BaseTest + ServiceTestGate), never a pass.
+@RequiresService("embedding")
 public class TestMcpMemory extends BaseTest {
 
 	public static final Logger logger = LogManager.getLogger(TestMcpMemory.class);
@@ -67,6 +71,13 @@ public class TestMcpMemory extends BaseTest {
 		} catch (Exception e) {
 			assumeTrue("Embedding service not available at " + server + " - skipping test", false);
 		}
+	}
+
+	/// "The Verse.docx" is uncommitted example content and intentionally absent from most checkouts; the cases that
+	/// read it skip (never pass) without it, instead of failing in getCreateDocument with "Content was null".
+	private void assumeVerseFixture() {
+		assumeTrue("SKIPPED: " + VERSE_PATH + " is not present (uncommitted example content). This is NOT a pass.",
+			new java.io.File(VERSE_PATH).isFile());
 	}
 
 	private BaseRecord getTestUser() {
@@ -114,6 +125,8 @@ public class TestMcpMemory extends BaseTest {
 		logger.info("CardFox.pdf chunk count: " + cardFoxCount);
 		assertTrue("CardFox should have chunks", cardFoxCount > 0);
 
+		/// The CardFox half above always runs; the Verse half needs the uncommitted fixture.
+		assumeVerseFixture();
 		BaseRecord verse = getOrCreateVectorizedDocument(user, vu, VERSE_PATH);
 		int verseCount = vu.countVectorStore(verse);
 		logger.info("The Verse.docx chunk count: " + verseCount);
@@ -126,6 +139,7 @@ public class TestMcpMemory extends BaseTest {
 
 	@Test
 	public void TestDocumentScopedSearch() throws Exception {
+		assumeVerseFixture();
 		logger.info("TestDocumentScopedSearch");
 		assumeEmbeddingAvailable();
 
@@ -160,6 +174,7 @@ public class TestMcpMemory extends BaseTest {
 
 	@Test
 	public void TestCrossContentIsolation() throws Exception {
+		assumeVerseFixture();
 		logger.info("TestCrossContentIsolation");
 		assumeEmbeddingAvailable();
 
@@ -253,6 +268,7 @@ public class TestMcpMemory extends BaseTest {
 	// --- TEST 5: MCP Summarization ---
 
 	@Test
+	@RequiresService("llm")
 	public void TestMcpSummarization() throws Exception {
 		logger.info("TestMcpSummarization");
 		assumeEmbeddingAvailable();
@@ -358,6 +374,7 @@ public class TestMcpMemory extends BaseTest {
 	// --- TEST 7: LLM With MCP Document Context ---
 
 	@Test
+	@RequiresService("llm")
 	public void TestLlmWithMcpDocumentContext() throws Exception {
 		logger.info("TestLlmWithMcpDocumentContext");
 		assumeEmbeddingAvailable();
@@ -417,6 +434,7 @@ public class TestMcpMemory extends BaseTest {
 
 	@Test
 	public void TestMultiDocumentMcpContext() throws Exception {
+		assumeVerseFixture();
 		logger.info("TestMultiDocumentMcpContext");
 		assumeEmbeddingAvailable();
 

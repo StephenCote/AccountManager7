@@ -169,25 +169,31 @@ public class Am7ToolProvider implements IToolProvider {
 		BaseRecord user = session.getUser();
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
 
+		/// F1 (2026-12-25): the search is always scoped to a reference record the caller is authorized to
+		/// read. A missing reference used to search every vector store row in every organization.
+		if (type == null || type.isEmpty() || objectId == null || objectId.isEmpty()) {
+			return McpJsonRpc.ToolResult.error("'type' and 'objectId' parameters are required");
+		}
 		BaseRecord refRecord = null;
-		if (type != null && objectId != null) {
-			try {
-				Query rq = QueryUtil.createQuery(type, FieldNames.FIELD_OBJECT_ID, objectId);
-				rq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-				rq.planMost(true);
-				refRecord = IOSystem.getActiveContext().getAccessPoint().find(user, rq);
-			}
-			catch (Exception e) {
-				logger.warn("Failed to resolve reference record: " + type + "/" + objectId, e);
-			}
+		try {
+			Query rq = QueryUtil.createQuery(type, FieldNames.FIELD_OBJECT_ID, objectId);
+			rq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+			rq.planMost(true);
+			refRecord = IOSystem.getActiveContext().getAccessPoint().find(user, rq);
+		}
+		catch (Exception e) {
+			logger.warn("Failed to resolve reference record: " + type + "/" + objectId, e);
+		}
+		if (refRecord == null) {
+			/// Same message for absent, denied and malformed, so the tool is not an existence oracle.
+			return McpJsonRpc.ToolResult.error("Reference not found");
 		}
 
 		/// An explicit vector search refuses (rather than returning an empty result) when embedding is off.
 		if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
 			return serviceDisabled(ServerConfigUtil.SERVER_EMBEDDING);
 		}
-		String searchType = (type != null) ? type : ModelNames.MODEL_DATA;
-		List<BaseRecord> results = vu.find(refRecord, searchType, query, limit, distance, false);
+		List<BaseRecord> results = vu.find(VectorUtil.getOrganizationId(user), refRecord, type, query, limit, distance, false);
 		List<BaseRecord> sorted = vu.sortAndLimit(results, limit);
 
 		StringBuilder sb = new StringBuilder();
@@ -747,11 +753,11 @@ public class Am7ToolProvider implements IToolProvider {
 		props.put("query", Map.of("type", "string", "description", "Search query text"));
 		props.put("limit", Map.of("type", "integer", "description", "Maximum number of results (default: 10)", "default", 10));
 		props.put("distance", Map.of("type", "number", "description", "Minimum similarity threshold (default: 0.6)", "default", 0.6));
-		props.put("type", Map.of("type", "string", "description", "Optional model type filter (e.g., 'data.data')"));
-		props.put("objectId", Map.of("type", "string", "description", "Optional reference document object ID to scope search"));
+		props.put("type", Map.of("type", "string", "description", "Model type of the reference document (e.g., 'data.data')"));
+		props.put("objectId", Map.of("type", "string", "description", "Object ID of the reference document to search within"));
 
 		schema.put("properties", props);
-		schema.put("required", List.of("query"));
+		schema.put("required", List.of("query", "type", "objectId"));
 		return schema;
 	}
 

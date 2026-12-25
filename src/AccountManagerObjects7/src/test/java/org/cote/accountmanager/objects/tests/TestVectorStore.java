@@ -20,6 +20,9 @@ import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.util.VectorUtil;
 import org.cote.accountmanager.util.VectorUtil.ChunkEnumType;
 import org.junit.Test;
+/// Every case embeds (VectorUtil / the vector list factories), so the class needs the /System embedding switch: off =
+/// SKIPPED with a `[SERVICE-GATE] embedding=off` reason (BaseTest + ServiceTestGate), never a pass.
+@RequiresService("embedding")
 public class TestVectorStore extends BaseTest {
 	
 	private boolean resetStore = true;
@@ -129,6 +132,9 @@ public class TestVectorStore extends BaseTest {
 		BaseRecord testUser1 = mf.getCreateUser(testOrgContext.getAdminUser(), "testUser1", testOrgContext.getOrganizationId());
 
 		String path = "./media/The Verse.docx";
+		/// Uncommitted example content, intentionally absent from most checkouts: skip (never pass) without it.
+		org.junit.Assume.assumeTrue("SKIPPED: " + path + " is not present (uncommitted example content). This is NOT a pass.",
+			new java.io.File(path).isFile());
 		BaseRecord doc = getCreateDocument(testUser1, path);
 		IOSystem.getActiveContext().getReader().populate(doc, new String[] {FieldNames.FIELD_BYTE_STORE, FieldNames.FIELD_CONTENT_TYPE});
 		VectorUtil vu = new VectorUtil(LLMServiceEnumType.valueOf(testProperties.getProperty("test.embedding.type").toUpperCase()), testProperties.getProperty("test.embedding.server"), testProperties.getProperty("test.embedding.authorizationToken"));

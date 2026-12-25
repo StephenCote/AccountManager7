@@ -19,6 +19,9 @@ import org.cote.accountmanager.util.VectorUtil;
 import org.cote.accountmanager.util.VectorUtil.ChunkEnumType;
 import org.junit.Test;
 
+/// Both live cases reach the embedding server, so the class needs the /System embedding switch; the summarizer also
+/// needs llm. Off = SKIPPED with a `[SERVICE-GATE] name=off` reason (BaseTest + ServiceTestGate), never a pass.
+@RequiresService("embedding")
 public class TestDocumentSearch extends BaseTest {
 
 	/*
@@ -87,6 +90,7 @@ public class TestDocumentSearch extends BaseTest {
 	*/
 	
 	@Test
+	@RequiresService("llm")
 	public void TestDocumentSummarizer() {
 		
 		VectorUtil vu = new VectorUtil(LLMServiceEnumType.valueOf(testProperties.getProperty("test.embedding.type").toUpperCase()), testProperties.getProperty("test.embedding.server"), testProperties.getProperty("test.embedding.authorizationToken"));

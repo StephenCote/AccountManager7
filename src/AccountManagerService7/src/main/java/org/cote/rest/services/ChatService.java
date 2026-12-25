@@ -59,6 +59,8 @@ import org.cote.accountmanager.thread.AsyncJob;
 import org.cote.accountmanager.thread.AsyncJobLimitException;
 import org.cote.accountmanager.thread.AsyncJobRegistry;
 import org.cote.accountmanager.util.DocumentUtil;
+import org.cote.accountmanager.util.AdminMaintenanceException;
+import org.cote.accountmanager.util.AdminMaintenanceUtil;
 import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.util.VectorUtil;
 import org.cote.accountmanager.util.VectorUtil.ChunkEnumType;
@@ -259,12 +261,35 @@ public class ChatService {
 		return Response.status(200).entity(json).build();
 	}
 
+	/// Message a non-administrator gets from POST /rest/chat/library/prompt/init (the Ux shows it as-is).
+	public static final String PROMPT_LIBRARY_INIT_ADMIN_ONLY = "Only an administrator can load the default prompt library. Ask an administrator to run it from Admin > System.";
+
+	/// {"error": message} with the exception's status, for the administrator-only library seeds.
+	private static Response libraryInitRefusal(AdminMaintenanceException e, String fallback) {
+		String body = "{\"error\":\"" + fallback + "\"}";
+		try {
+			body = new ObjectMapper().writeValueAsString(java.util.Map.of("error", String.valueOf(e.getMessage())));
+		} catch (Exception je) {
+			logger.warn("Failed to serialize library init refusal: " + je.getMessage());
+		}
+		return Response.status(e.getStatus()).entity(body).build();
+	}
+
 	@RolesAllowed({"admin","user"})
 	@POST
 	@Path("/library/init")
 	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
 	public Response initializeLibrary(String json, @Context HttpServletRequest request){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		/// F2 (2026-12-25): administrators only. The seed writes the organization's shared library AS THE ORG
+		/// ADMIN, including the shared connection's caller-supplied serverUrl, so a plain user must not reach
+		/// it. Initial admin setup already seeds the library (SetupUtil step 5b). Checked before the body is read.
+		try {
+			ChatLibraryUtil.requireLibraryInitializer(user);
+		}
+		catch (AdminMaintenanceException e) {
+			return libraryInitRefusal(e, "Chat library initialization failed");
+		}
 		String serverUrl = null;
 		String model = null;
 		String serviceType = null;
@@ -311,6 +336,20 @@ public class ChatService {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response initializePromptLibrary(@Context HttpServletRequest request){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		/// 2026-12-25: administrators only (the Ux control lives in Admin > System). The seed creates
+		/// /Library/PromptConfigs and /Library/PromptTemplates and writes the shipped entries AS THE ORG ADMIN,
+		/// so it gets the same gate as POST /library/init (AdminMaintenanceUtil.requireAdministrator: the org
+		/// admin user, or a SystemAdministrators / DataAdministrators / AccountAdministrators member of the
+		/// caller's own organization). Checked before anything is created.
+		try {
+			AdminMaintenanceUtil.requireAdministrator(user);
+		}
+		catch (AdminMaintenanceException e) {
+			if (e.getStatus() == 403) {
+				e = new AdminMaintenanceException(403, PROMPT_LIBRARY_INIT_ADMIN_ONLY);
+			}
+			return libraryInitRefusal(e, "Prompt library initialization failed");
+		}
 		/// Reports what the seed did: {status, created[], exists[], failed[]}. status is "error" when the
 		/// seed could not run (no org context / library dir) or any entry failed, otherwise "ok".
 		java.util.Map<String, java.util.List<String>> seed = ChatLibraryUtil.populatePromptDefaults(user);

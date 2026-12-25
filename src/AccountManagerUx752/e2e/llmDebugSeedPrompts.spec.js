@@ -1,51 +1,39 @@
 /**
- * App Panel > LLM Debug "Load default prompts" button (src/chat/LLMDebugPanel.js, seedPromptLibrary).
+ * "Load default prompts" — the prompt library seed (POST /rest/chat/library/prompt/init).
  *
- * Proves, in a real browser as the shared (non-admin) user against the live stack:
- *   - clicking the button POSTs /rest/chat/library/prompt/init and the server answers 200 with
- *     {status:"ok", created[], exists[], failed[]} and no failures;
- *   - every seeded name is reported as created or already present, including the chat-session templates
- *     (rpg, openChat, sms, memoryChat) that were added to the seed list — and NOT magic8;
- *   - the panel renders the status line from that result;
- *   - a second click creates nothing (the seed is create-only and idempotent) and reports the chat
- *     templates as already present.
+ * 2026-12-25: the control moved from the App Panel's LLM Debug card (src/chat/LLMDebugPanel.js) to
+ * Admin > System (features/systemAdmin/systemAdminView.js promptLibrarySection), and the endpoint became
+ * administrator-only (ChatService.initializePromptLibrary -> AdminMaintenanceUtil.requireAdministrator).
+ *
+ * Proves, in a real browser against the live stack:
+ *   - as the admin-ROLE test user (`ensureAdminRoleTestUser`, an AccountAdministrators member of /Development —
+ *     never `admin`), clicking "Load default prompts" on Admin > System POSTs prompt/init, the server answers 200
+ *     {status:"ok", created[], exists[], failed[]} with no failures, every chat-session template (rpg, openChat,
+ *     sms, memoryChat) is reported created-or-present and magic8 is not, the card renders the summary, and a
+ *     second click creates nothing (create-only, idempotent);
+ *   - the LLM Debug card no longer offers the button;
+ *   - the shared plain user (`ensureSharedTestUser`) is refused with 403 {error} naming Admin > System.
+ *
+ * The 403 test needs the Service7 build that carries the gate; against an older deployed WAR it fails (the old
+ * route answers 200 to any user). That is a deployment gap, not a test to relax.
  *
  * Run (Docker stack — MUST use 127.0.0.1, localhost resolves to unmapped IPv6 ::1):
  *   PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443 npx playwright test e2e/llmDebugSeedPrompts.spec.js --workers=1 --project=chromium
  */
-import { test, expect } from '@playwright/test';
-import { apiLogin, ensureSharedTestUser } from './helpers/api.js';
+import { test, expect } from './helpers/fixtures.js';
+import { login } from './helpers/auth.js';
+import { ensureAdminRoleTestUser, ensureSharedTestUser, apiLogin } from './helpers/api.js';
 
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://127.0.0.1:9443';
+const REST = BASE + '/AccountManagerService7/rest';
 const CHAT_TEMPLATES = ['rpg', 'openChat', 'sms', 'memoryChat'];
-let shared = null;
 
-async function loginAsSharedUser(page) {
-    const resp = await apiLogin(page.request, { user: shared.testUserName, password: shared.testPassword });
-    expect(resp.ok() || resp.status() === 204, 'shared user login failed: ' + resp.status()).toBe(true);
-    await page.addInitScript(() => {
-        window.WebSocket = class StubWS {
-            constructor(url) {
-                this.url = url; this.readyState = 0;
-                this.onopen = null; this.onclose = null; this.onmessage = null; this.onerror = null;
-                this.bufferedAmount = 0; this.extensions = ''; this.protocol = '';
-                setTimeout(() => { this.readyState = 1; if (this.onopen) this.onopen({ type: 'open', target: this }); }, 50);
-            }
-            send() {} close() { this.readyState = 3; }
-            addEventListener() {} removeEventListener() {} dispatchEvent() { return true; }
-        };
-        window.WebSocket.CONNECTING = 0; window.WebSocket.OPEN = 1;
-        window.WebSocket.CLOSING = 2; window.WebSocket.CLOSED = 3;
-    });
-    await page.goto('/', { timeout: 30000 });
-    await page.waitForFunction(
-        () => window.location.hash.includes('/main') && document.querySelector('[role="main"]'),
-        { timeout: 30000 }
-    );
-}
+let featAdmin, shared;
 
 async function clickSeed(page) {
-    const button = page.locator('[data-testid="llm-debug-seed-prompts"]');
-    await expect(button, 'seed button not rendered in the LLM Debug card').toBeVisible({ timeout: 15000 });
+    const button = page.locator('#systemAdminPromptSeed');
+    await expect(button, 'seed button not rendered on Admin > System').toBeVisible({ timeout: 30000 });
+    await expect(button).toBeEnabled({ timeout: 60000 });
     const [resp] = await Promise.all([
         page.waitForResponse(r => r.url().includes('/rest/chat/library/prompt/init') && r.request().method() === 'POST', { timeout: 60000 }),
         button.click()
@@ -54,14 +42,18 @@ async function clickSeed(page) {
     return await resp.json();
 }
 
-test.describe('LLM Debug — load default prompts', () => {
+test.describe('Admin > System — load default prompts', () => {
+
     test.beforeAll(async ({ request }) => {
+        featAdmin = await ensureAdminRoleTestUser(request);
         shared = await ensureSharedTestUser(request);
+        expect(featAdmin.roleAssigned, 'the AccountAdministrators role could not be assigned').toBe(true);
     });
 
-    test('seeds the prompt library, reports the result, and is idempotent', async ({ page }) => {
-        await loginAsSharedUser(page);
-        await page.goto('/#!/app');
+    test('an administrator seeds the prompt library from the admin panel; the result is shown and idempotent', async ({ page }) => {
+        await login(page, { user: featAdmin.testUserName, password: featAdmin.testPassword });
+        await page.goto('/#!/admin/system');
+        await expect(page.locator('h2', { hasText: 'Prompt library' })).toBeVisible({ timeout: 30000 });
 
         const first = await clickSeed(page);
         console.log('[seed-1] ' + JSON.stringify({ created: first.created, failed: first.failed, existsCount: first.exists.length }));
@@ -73,8 +65,9 @@ test.describe('LLM Debug — load default prompts', () => {
         }
         expect(seen1).not.toContain('promptTemplate:magic8');
 
-        const status = page.locator('[data-seed-status]');
+        const status = page.locator('#systemAdminPromptSeedResult');
         await expect(status).toBeVisible({ timeout: 10000 });
+        await expect(status).toHaveAttribute('data-seed-status', 'ok');
         await expect(status).toContainText(first.created.length + ' added');
         await expect(status).toContainText(first.exists.length + ' already present');
 
@@ -87,5 +80,22 @@ test.describe('LLM Debug — load default prompts', () => {
             expect(second.exists).toContain('promptTemplate:' + n);
         }
         await expect(status).toContainText('0 added');
+    });
+
+    test('the LLM Debug card no longer offers the seed button', async ({ page }) => {
+        await login(page, { user: shared.testUserName, password: shared.testPassword });
+        await page.goto('/#!/app');
+        await expect(page.locator('[data-llm-debug]').first()).toBeVisible({ timeout: 30000 });
+        await expect(page.locator('[data-testid="llm-debug-seed-prompts"]')).toHaveCount(0);
+    });
+
+    test('REST: the shared plain user is refused with 403 {error}', async ({ request }) => {
+        await apiLogin(request, { user: shared.testUserName, password: shared.testPassword });
+        const r = await request.post(REST + '/chat/library/prompt/init');
+        const text = await r.text();
+        console.log('[seed-plain] ' + r.status() + ' ' + text.substring(0, 200));
+        expect(r.status(), 'a plain user must not seed the prompt library').toBe(403);
+        const body = JSON.parse(text);
+        expect(body.error).toContain('Admin > System');
     });
 });

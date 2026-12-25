@@ -712,12 +712,13 @@ public class SetupUtil {
 			createInitialUserStep(req, res);
 		}
 
-		/// Step 5b - OPTIONAL default chat library, so chat-dependent features (PictureBook, ChapBook,
+		/// Step 5b - default chat library, ALWAYS (Stephen, 2026-12-25; with no chat URL/model it uses the
+		/// library-init defaults), so chat-dependent features (PictureBook, ChapBook,
 		/// chat) work on a fresh install without anyone having to find the chat-config list's wizard.
 		/// Seeded for every CHAT_LIBRARY_ORGANIZATIONS entry (/Public and /Development), so neither the
 		/// org admins nor an initial user in either org is sent to the wizard afterwards.
 		/// Non-fatal: a failure is a warning and never blocks the marker.
-		if(req.wantsChatLibrary()) {
+		{
 			for(String org : CHAT_LIBRARY_ORGANIZATIONS) {
 				OrganizationContext octx = null;
 				try {
@@ -727,15 +728,11 @@ public class SetupUtil {
 					logger.error("Unknown organization for the chat library: " + org);
 				}
 				BaseRecord orgAdmin = (octx != null ? octx.getAdminUser() : null);
-				if(applyInitialChatLibrary(orgAdmin, req.getChatServerUrl(), req.getChatModel(), req.getChatServiceType())) {
+				/// LLM tier 2: the default connection this creates mirrors the operator's llm tick (Stephen,
+				/// 2026-12-25), passed explicitly rather than read back from the switch written in step 4b.
+				boolean llmTicked = Boolean.TRUE.equals(req.getServices().get(ServerConfigUtil.SERVER_LLM));
+				if(applyInitialChatLibrary(orgAdmin, req.getChatServerUrl(), req.getChatModel(), req.getChatServiceType(), llmTicked)) {
 					res.getChatLibraryOrganizations().add(org);
-					/// LLM tier 2: the default connection is created OFF (model default). When the operator
-					/// ticked the llm service, turn that connection on too, so the seeded library works at once.
-					if(Boolean.TRUE.equals(req.getServices().get(ServerConfigUtil.SERVER_LLM))
-						&& !ChatLibraryUtil.setLibraryConnectionEnabled(orgAdmin, ChatLibraryUtil.DEFAULT_CONNECTION_NAME, true)) {
-						res.getWarnings().add("The default connection '" + ChatLibraryUtil.DEFAULT_CONNECTION_NAME + "' in " + org
-							+ " could not be enabled; enable it in the connection editor before using the LLM");
-					}
 				}
 				else {
 					res.getWarnings().add("The default chat library was not created for " + org
@@ -948,27 +945,38 @@ public class SetupUtil {
 	/// against a test organization without tripping the one-shot setup latch.
 	///
 	/// Contract:
-	///  - URL and model both blank -> true (clean no-op).
 	///  - orgAdmin == null or invalid settings -> false (logged).
+	///  - URL and model both blank -> seeded with the same defaults as POST /rest/chat/library/init with no body.
 	///  - otherwise -> whether the org's chat library is populated afterwards. populateDefaults is
 	///    idempotent: an organization that already has a library keeps it unchanged (and reports true).
 	/// Never throws.
 	public static boolean applyInitialChatLibrary(BaseRecord orgAdmin, String serverUrl, String model, String serviceType) {
-		if(isBlank(serverUrl) && isBlank(model)) {
-			return true;
-		}
+		return applyInitialChatLibrary(orgAdmin, serverUrl, model, serviceType, null);
+	}
+
+	/// connectionEnabled: the Enabled flag of the default connection IF this call creates it (null = the current
+	/// /System llm switch; ChatLibraryUtil.libraryConnectionEnabledOnCreate). An existing connection is untouched.
+	public static boolean applyInitialChatLibrary(BaseRecord orgAdmin, String serverUrl, String model, String serviceType, Boolean connectionEnabled) {
 		if(orgAdmin == null) {
 			logger.error("Cannot create the default chat library: no organization administrator was supplied");
 			return false;
 		}
-		String err = validateChatLibrary(serverUrl, model, serviceType);
+		/// URL and model both blank: seed anyway (Stephen, 2026-12-25), exactly as POST /rest/chat/library/init
+		/// does with no body - populateDefaults(user, null, null, null), i.e. the model defaults.
+		boolean useDefaults = isBlank(serverUrl) && isBlank(model);
+		String err = useDefaults ? null : validateChatLibrary(serverUrl, model, serviceType);
 		if(err != null) {
 			logger.error("Cannot create the default chat library: " + err);
 			return false;
 		}
 		try {
-			LLMServiceEnumType type = resolveChatServiceType(serviceType);
-			ChatLibraryUtil.populateDefaults(orgAdmin, serverUrl.trim(), model.trim(), type.name().toLowerCase(Locale.ROOT));
+			if(useDefaults) {
+				ChatLibraryUtil.populateDefaults(orgAdmin, null, null, null, connectionEnabled);
+			}
+			else {
+				LLMServiceEnumType type = resolveChatServiceType(serviceType);
+				ChatLibraryUtil.populateDefaults(orgAdmin, serverUrl.trim(), model.trim(), type.name().toLowerCase(Locale.ROOT), connectionEnabled);
+			}
 			boolean ok = ChatLibraryUtil.isLibraryPopulated(orgAdmin);
 			if(!ok) {
 				logger.error("The default chat library is still not populated after seeding");

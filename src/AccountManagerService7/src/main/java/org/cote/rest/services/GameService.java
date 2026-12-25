@@ -1044,7 +1044,13 @@ public class GameService {
 		BaseRecord chatConfig = null;
 		String chatConfigId = (String) params.get("chatConfigId");
 		if(chatConfigId != null) {
-			chatConfig = GameUtil.findChatConfig(chatConfigId);
+			/// F6 (2026-12-25): resolved as the caller through AccessPoint (PBAC), never the unauthenticated
+			/// GameUtil.findChatConfig, and 404 when absent or denied BEFORE any tier-2 message, which names the
+			/// config: otherwise another organization's chatConfig objectId is an existence oracle.
+			chatConfig = GameUtil.findChatConfig(user, chatConfigId);
+			if(chatConfig == null) {
+				return Response.status(404).entity("{\"error\":\"Chat config not found\"}").build();
+			}
 		}
 
 		/// llm switch after the 400 / 404 checks, before the evaluation LLM call.
