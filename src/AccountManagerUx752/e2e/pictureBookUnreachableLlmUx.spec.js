@@ -115,11 +115,19 @@ async function ensureUnreachableContentAnalysisConfig(request) {
         const conn = connId ? await searchOne(request, 'system.connection', [
             { name: 'id', comparator: 'EQUALS', value: connId },
             { name: 'organizationId', comparator: 'EQUALS', value: orgId }
-        ], ['id', 'objectId', 'name', 'serverUrl']) : null;
+        ], ['id', 'objectId', 'name', 'serverUrl', 'enabled']) : null;
         const url = conn && conn.serverUrl;
         expect(url, PBDOWN_USER + "'s " + CHAT_CONFIG_NAME + ' chatConfig (id=' + existing.id
             + ') must point at ' + UNREACHABLE_LLM + ' but points at ' + url
             + ' — delete it and re-run').toBe(UNREACHABLE_LLM);
+        // llm tier 2 (2026-12-24): the connection must be Enabled for LLM calls: without it the flow gets 503 service_disabled instead of the unreachable-host failure this
+        // spec exists to show. A pre-switch row reads enabled=false.
+        if (conn.enabled !== true) {
+            const en = await request.patch(REST + '/model', {
+                data: { schema: 'system.connection', id: conn.id, objectId: conn.objectId, name: conn.name, enabled: true }
+            });
+            expect(en.ok(), 'connection enabled patch failed: ' + en.status()).toBe(true);
+        }
         console.log('[ux-llm-down] reusing ' + CHAT_CONFIG_NAME + ' chatConfig id=' + existing.id + ' -> ' + url);
         return { orgId };
     }
@@ -131,7 +139,8 @@ async function ensureUnreachableContentAnalysisConfig(request) {
             groupId: chatDir.id,
             groupPath: chatDir.path,
             serverUrl: UNREACHABLE_LLM,
-            requestTimeout: 60
+            requestTimeout: 60,
+            enabled: true    // llm tier 2 (2026-12-24): the connection must be Enabled for LLM calls
         }
     });
     const connBody = await connResp.text();

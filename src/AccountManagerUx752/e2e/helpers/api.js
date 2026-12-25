@@ -580,6 +580,12 @@ export function resolveChatRoute() {
 // and, when any requested service is off, calls test.skip with that reason. A [SERVICE-GATE] skip is a
 // skip, not a pass: quote the line when reporting.
 //
+// llm has TWO tiers (Stephen, 2026-12-24): the /System `llm` switch AND the `enabled` field of the
+// system.connection the chatConfig points at. requireServices(['llm']) checks ONLY tier 1 (the /summary
+// `disabled` list). Tier 2 is the test's own fixture: every helper that creates or reuses a test connection
+// (ensureChatConfig, ensureUnreachableChatConfig) sets enabled:true on THAT connection, exactly as it sets its
+// serverUrl, and a spec that creates a connection directly must do the same.
+//
 // Judgment calls (flagged in the hand-back): the summary is read once per worker process (the switches
 // change only through serviceSwitches.spec.js, which restores them in `finally`); pass {fresh:true} to
 // re-read. When the summary cannot be read, or carries no `disabled` list (a server that predates the
@@ -697,7 +703,9 @@ async function searchByNameOrgCtx(ctx, type, name, orgId, fields, groupId) {
  *                path so the default Ollama records are never reused), serverUrl, model, analyzeModel,
  *                serviceType (wire-lowercase enum), dialect (system.connection.dialect, e.g.
  *                'openai_compat' for LiteLLM), upstream, apiKey (Bearer token stored on the connection),
- *                requestTimeout (seconds; the connection's hard per-call timeout, default 300).
+ *                requestTimeout (seconds; the connection's hard per-call timeout, default 300),
+ *                enabled (the connection's llm tier-2 switch; default true — pass false only to build a
+ *                deliberately disabled connection).
  *                With NO serverUrl the connection shape and model defaults come from resolveChatRoute()
  *                (LiteLLM-first; see the block comment above). With an explicit serverUrl the caller
  *                owns the whole shape: dialect/upstream/apiKey are sent only if given, and the models
@@ -730,8 +738,10 @@ export async function ensureChatConfig(request, orgId, opts = {}) {
     // serviceType is the deprecated fallback Chat consults only when dialect is UNKNOWN; keep it in step.
     const serviceType = opts.serviceType || dialect || 'ollama';
     const requestTimeout = opts.requestTimeout || 300;
+    // llm tier 2: the connection a chatConfig points at must be Enabled for LLM calls (default off server-side).
+    const enabled = opts.enabled !== false;
 
-    const CONN_FIELDS = ['id', 'objectId', 'name', 'serverUrl', 'dialect', 'upstream', 'requestTimeout'];
+    const CONN_FIELDS = ['id', 'objectId', 'name', 'serverUrl', 'dialect', 'upstream', 'requestTimeout', 'enabled'];
     const CFG_FIELDS = ['id', 'objectId', 'name', 'model', 'analyzeModel', 'serviceType', 'connection'];
 
     let ctx = await newApiContext();
@@ -761,7 +771,8 @@ export async function ensureChatConfig(request, orgId, opts = {}) {
                 groupId: groupId,
                 groupPath: groupPath,
                 serverUrl: serverUrl,
-                requestTimeout: requestTimeout
+                requestTimeout: requestTimeout,
+                enabled: enabled
             };
             if (dialect) connBody.dialect = dialect;
             if (upstream) connBody.upstream = upstream;
@@ -774,18 +785,22 @@ export async function ensureChatConfig(request, orgId, opts = {}) {
             if (dialect && !enumEq(conn.dialect, dialect)) changed.dialect = dialect;
             if (upstream && !enumEq(conn.upstream, upstream)) changed.upstream = upstream;
             if (opts.requestTimeout && conn.requestTimeout !== requestTimeout) changed.requestTimeout = requestTimeout;
+            // A connection left by a run before the switches existed reads enabled=false (the column default).
+            if ((conn.enabled === true) !== enabled) changed.enabled = enabled;
             if (Object.keys(changed).length) {
                 // The key rides along with any drift on this route (it cannot be read back to compare).
                 if (apiKey) changed.apiKey = apiKey;
                 console.log('[e2e-llm] reconciling system.connection ' + connectionName + ' ('
                     + conn.serverUrl + ' dialect=' + conn.dialect + ' upstream=' + conn.upstream + ') -> '
-                    + serverUrl + ' dialect=' + dialect + ' upstream=' + upstream);
+                    + serverUrl + ' dialect=' + dialect + ' upstream=' + upstream
+                    + (changed.enabled !== undefined ? ' enabled=' + enabled : ''));
                 await patchModelCtx(ctx, 'system.connection', conn, changed, 'system.connection ' + connectionName);
                 conn = await searchByNameOrgCtx(ctx, 'system.connection', connectionName, resolvedOrgId, CONN_FIELDS, groupId);
                 if (!conn || conn.serverUrl !== serverUrl
                     || (dialect && !enumEq(conn.dialect, dialect))
                     || (upstream && !enumEq(conn.upstream, upstream))
-                    || (opts.requestTimeout && conn.requestTimeout !== requestTimeout)) {
+                    || (opts.requestTimeout && conn.requestTimeout !== requestTimeout)
+                    || ((conn.enabled === true) !== enabled)) {
                     throw new Error('[e2e-llm] system.connection ' + connectionName
                         + ' did not read back the patched shape: ' + JSON.stringify(conn));
                 }
@@ -908,7 +923,7 @@ export async function ensureUnreachableChatConfig(request, opts = {}) {
                             { name: 'id', comparator: 'equals', value: Number(connId) },
                             { name: 'organizationId', comparator: 'equals', value: orgId }
                         ],
-                        request: ['id', 'objectId', 'name', 'serverUrl']
+                        request: ['id', 'objectId', 'name', 'serverUrl', 'enabled']
                     }
                 });
                 const body = await safeJson(resp);
@@ -918,6 +933,12 @@ export async function ensureUnreachableChatConfig(request, opts = {}) {
             if (url !== serverUrl) {
                 throw new Error('[e2e-llm-down] ' + user + "'s " + configName + ' chatConfig (id=' + existing.id
                     + ') must point at ' + serverUrl + ' but points at ' + url + ' — delete it and re-run');
+            }
+            // llm tier 2: the connection must be Enabled, or the flow gets 503 service_disabled instead of
+            // the unreachable-host failure it exists to produce. A pre-switch record reads enabled=false.
+            if (conn.enabled !== true) {
+                await patchModelCtx(ctx, 'system.connection', conn, { enabled: true }, 'system.connection ' + conn.name);
+                console.log('[e2e-llm-down] enabled ' + user + "'s connection " + conn.name + ' (id=' + conn.id + ')');
             }
             console.log('[e2e-llm-down] reusing ' + user + ' ' + configName + ' chatConfig id=' + existing.id + ' -> ' + url);
             await logoutCtx(ctx);
@@ -931,7 +952,8 @@ export async function ensureUnreachableChatConfig(request, opts = {}) {
                 groupId: chatDir.id,
                 groupPath: chatDir.path,
                 serverUrl: serverUrl,
-                requestTimeout: 60
+                requestTimeout: 60,
+                enabled: true
             }
         });
         const conn = await safeJson(connResp);

@@ -16,7 +16,6 @@
 import m from 'mithril';
 import { am7model } from './model.js';
 import { PageIndexTree } from '../components/pageIndexTree.js';
-import { isDeploymentConnection } from './serviceSwitches.js';
 
     /// Forms are keyed by the model's SIMPLE name (model.js prepareInstance: am7model.forms[schema.split(".").pop()],
     /// views/object.js setInst, tableListEditor/tableEntry persist paths) — e.g. auth.group → forms.group — never
@@ -5765,15 +5764,14 @@ import { isDeploymentConnection } from './serviceSwitches.js';
                 label: "Request Timeout (sec)",
                 hint: "Hard timeout for connections. 0=no timeout."
             },
-            // Deployment service switch (scratch/service-switches/plan.md). Shown only on the seven /System
-            // /Library/Connections switch records; on any other connection the field is inert, so it is hidden.
+            // Service switch, two tiers (Stephen, 2026-12-24). Shown on EVERY system.connection: on the seven /System
+            // /Library/Connections records it is that service's deployment switch; on any other connection an LLM call
+            // through it needs it on (as well as the /System llm switch). Anyone who may edit the connection toggles it
+            // through the ordinary editor save (PATCH /rest/model).
             enabled: {
                 layout: "one",
-                label: "Service Enabled",
-                hint: "Deployment switch for this service. Off = calls are refused. Takes effect in the running server within 30 s. Admin > Service Status also toggles it (and records who did).",
-                showWhen: function (entity) {
-                    return isDeploymentConnection(entity, am7model._page?.user?.organizationPath);
-                }
+                label: "Enabled",
+                hint: "Off by default. On a /System deployment record (/Library/Connections, named after the service) it is that service's switch for the whole deployment; Admin > Service Status also toggles it. On any other connection, LLM calls through it are refused unless it is on and the /System llm switch is on. The running server picks up a change within 30 s."
             }
         },
         forms: ["groupinfo", "attributes"]

@@ -16,15 +16,35 @@ public class ServiceDisabledException extends RuntimeException {
 	public static final int STATUS = 503;
 	public static final String REASON = "service_disabled";
 
+	/// Which switch refused. TIER_SYSTEM: the /System deployment record (all seven services).
+	/// TIER_CONNECTION: the object-level `enabled` on the system.connection a chatConfig references
+	/// (llm only, ChatUtil.requireLlmEnabled). Both tiers must be on for an LLM call.
+	public static final String TIER_SYSTEM = "system";
+	public static final String TIER_CONNECTION = "connection";
+
 	private final String service;
+	private final String tier;
 
 	public ServiceDisabledException(String service) {
 		super(messageFor(service));
 		this.service = service;
+		this.tier = TIER_SYSTEM;
+	}
+
+	/// Refusal with a caller-supplied message (tier 2: names the connection). The message may name the
+	/// connection but must NEVER carry its URL, host or token.
+	public ServiceDisabledException(String service, String tier, String message) {
+		super(message != null ? message : messageFor(service));
+		this.service = service;
+		this.tier = (tier != null ? tier : TIER_SYSTEM);
 	}
 
 	public String getService() {
 		return service;
+	}
+
+	public String getTier() {
+		return tier;
 	}
 
 	public int getStatus() {

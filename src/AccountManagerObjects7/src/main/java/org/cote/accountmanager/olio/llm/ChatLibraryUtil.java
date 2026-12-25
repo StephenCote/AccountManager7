@@ -14,6 +14,7 @@ import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
+import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.GroupEnumType;
@@ -393,6 +394,59 @@ public class ChatLibraryUtil {
 			logger.error("Failed to create library connection '" + name + "': " + e.getMessage());
 		}
 		return null;
+	}
+
+	/// Set the object-level (tier 2) LLM switch on a connection AS {@code actor}, through normal PBAC: an
+	/// explicit-field patch of id + objectId + name + enabled (never the bare newInstance overload; `name` is
+	/// set from the loaded record so common.name validation passes). Returns true only when the update was
+	/// accepted; a caller without update rights gets false (AUDIT DENY) and the value is unchanged.
+	public static boolean setConnectionEnabled(BaseRecord actor, BaseRecord conn, boolean enabled) {
+		if (actor == null || conn == null) {
+			return false;
+		}
+		Long id = conn.hasField(FieldNames.FIELD_ID) ? conn.get(FieldNames.FIELD_ID) : null;
+		String objectId = conn.hasField(FieldNames.FIELD_OBJECT_ID) ? conn.get(FieldNames.FIELD_OBJECT_ID) : null;
+		String name = conn.hasField(FieldNames.FIELD_NAME) ? conn.get(FieldNames.FIELD_NAME) : null;
+		if (id == null || id <= 0L || objectId == null || name == null) {
+			logger.error("setConnectionEnabled needs a connection carrying id, objectId and name");
+			return false;
+		}
+		try {
+			BaseRecord patch = RecordFactory.newInstance(ModelNames.MODEL_CONNECTION,
+				new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_ENABLED });
+			patch.set(FieldNames.FIELD_ID, id);
+			patch.set(FieldNames.FIELD_OBJECT_ID, objectId);
+			patch.set(FieldNames.FIELD_NAME, name);
+			patch.set(FieldNames.FIELD_ENABLED, enabled);
+			BaseRecord upd = IOSystem.getActiveContext().getAccessPoint().update(actor, patch);
+			if (upd == null) {
+				logger.warn("Connection '" + name + "' enabled=" + enabled + " was not written for " + actor.get(FieldNames.FIELD_NAME) + " (update rejected)");
+				return false;
+			}
+			logger.info("[SERVICE-SWITCH] connection '" + name + "' enabled=" + enabled + " by " + actor.get(FieldNames.FIELD_NAME));
+			return true;
+		} catch (FieldException | ValueException | ModelNotFoundException e) {
+			logger.error("Failed to set enabled on connection '" + name + "': " + e.getMessage());
+			return false;
+		}
+	}
+
+	/// Setup helper: turn the named /Library/Connections connection of adminUser's organization on or off.
+	/// False when the library or connection does not exist (never creates) or the update is rejected.
+	public static boolean setLibraryConnectionEnabled(BaseRecord adminUser, String name, boolean enabled) {
+		BaseRecord libDir = findLibraryDir(adminUser, LIBRARY_CONNECTIONS);
+		if (libDir == null) {
+			return false;
+		}
+		Query q = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_NAME, name);
+		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
+		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ENABLED });
+		q.setCache(false);
+		BaseRecord conn = IOSystem.getActiveContext().getAccessPoint().find(adminUser, q);
+		if (conn == null) {
+			return false;
+		}
+		return setConnectionEnabled(adminUser, conn, enabled);
 	}
 
 	private static String createLibraryPromptConfig(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {

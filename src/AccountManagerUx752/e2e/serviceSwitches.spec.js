@@ -9,7 +9,8 @@
  *     reads `disabled` and the report carries `switches`; a gated call answers 503 {reason:"service_disabled"}.
  *   - Ux: Admin > Service Status shows the switch column (enabled for the /System admin, read-only for a
  *     /Development admin), switch-only rows for llm and voice.stt, toggling re-runs the report and disables Test;
- *     the generic connection editor shows `enabled` on a deployment record and hides it on a per-org connection.
+ *     the generic connection editor shows `enabled` ("Enabled") on the /System deployment record AND on a per-org
+ *     connection (llm is two tiers, Stephen 2026-12-24), and the owner of a per-org connection toggles it and it persists.
  *
  * Actors — never `admin` as a test subject:
  *   - /System administrator: ensureAdminRoleTestUser({org:'/System'}) (e2etest_featadmin in /System, holding
@@ -22,7 +23,8 @@
  *
  *   PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443 npx playwright test e2e/serviceSwitches.spec.js --workers=1 --project=chromium
  *
- * Written 2026-12-24 against the plan's contract BEFORE the backend was deployed; it has not been run yet.
+ * Written 2026-12-24 against the plan's contract; revised the same day after the first run (unknown-name 404 vs 400,
+ * task=portrait, two-tier editor). The revised tests have not been run yet.
  */
 import { test, expect } from './helpers/fixtures.js';
 import { login } from './helpers/auth.js';
@@ -136,7 +138,9 @@ test.describe.serial('Deployment service switches', () => {
             const want = !snapshot[PROBE];
             expect((await putSwitch(dev, PROBE, want)).status(), '/Development admin').toBe(403);
             expect((await putSwitch(plain, PROBE, want)).status(), 'plain user').toBe(403);
-            expect((await putSwitch(sys, 'not-a-service', true)).status(), 'unknown name').toBe(400);
+            // The route is @Path("/service/{name:[a-z\\.]+}"): a name outside that pattern ('not-a-service') never
+            // reaches the method and is a routing 404. 'word' fits the pattern but is not a service -> 400.
+            expect((await putSwitch(sys, 'word', true)).status(), 'unknown name').toBe(400);
             // nothing changed
             expect((await getSwitches(sys))[PROBE]).toBe(snapshot[PROBE]);
         } finally {
@@ -176,7 +180,8 @@ test.describe.serial('Deployment service switches', () => {
         try {
             await setSwitch(sys, 'sd', false);
             // IllustrationService listModels is sd-gated (plan, Service7 gate list), after auth.
-            const r = await plain.get(REST + '/olio/illustration/models?task=scene');
+            // task must be a known model task (scene is 400 "Unknown model task"); portrait is one.
+            const r = await plain.get(REST + '/olio/illustration/models?task=portrait');
             const text = await r.text();
             expect(r.status(), 'HTTP ' + r.status() + ' ' + text.slice(0, 300)).toBe(503);
             const body = JSON.parse(text);
@@ -231,7 +236,12 @@ test.describe.serial('Deployment service switches', () => {
         await expect(page.locator('[data-testid="svc-switch-llm"]')).toBeDisabled();
     });
 
-    test('Ux: the connection editor shows `enabled` on a deployment record and hides it on a per-org connection', async ({ page }) => {
+    // The checkbox the editor renders for `enabled` (formFieldRenderers.checkbox: input[name=enabled]). A field
+    // whose showField is false still renders a grey label (views/object.js modelFieldContainer) and gives the
+    // input a `hidden` class, so assert on the input control, never on the label text.
+    const enabledBox = (page) => page.locator('input[type="checkbox"][name="enabled"]');
+
+    test('Ux: the connection editor shows `enabled` on the /System deployment record AND on a per-org connection, editable by its owner', async ({ page }) => {
         // the /System deployment record for PROBE (PUT above created it if it was missing)
         const lib = await jsonOf(await sys.get(REST + '/path/find/auth.group/data/B64-' + b64('/Library/Connections').replace(/=/g, '%3D')), 'find /Library/Connections');
         const found = await jsonOf(await sys.post(REST + '/model/search', {
@@ -241,7 +251,8 @@ test.describe.serial('Deployment service switches', () => {
         const rec = found && found.results && found.results[0];
         expect(rec && rec.objectId, 'deployment record ' + PROBE).toBeTruthy();
 
-        // a per-org connection owned by the plain user, NAMED like a switch ("sd") so only org + group tell it apart.
+        // a per-org connection owned by the plain user, NAMED like a switch ("sd"): two tiers (Stephen, 2026-12-24)
+        // mean `enabled` is meaningful on it too, so it must be shown regardless of name/org/group.
         // Idempotent: reuse it on a re-run (a second create of the same name in the same group is refused).
         const plain = await userCtx('/Development', shared.testUserName, shared.testPassword);
         let ownOid;
@@ -263,18 +274,79 @@ test.describe.serial('Deployment service switches', () => {
             await plain.dispose();
         }
 
-        const visibleLabels = () => page.locator('text=Service Enabled').evaluateAll(els => els.filter(e => e.offsetParent !== null).length);
-
         await login(page, { org: '/System', user: sysAdmin.testUserName, password: sysAdmin.testPassword });
         await page.goto('/#!/view/system.connection/' + rec.objectId);
-        await expect(page.getByText('Server URL', { exact: false }).first()).toBeVisible({ timeout: 30000 });
-        await expect.poll(visibleLabels, { timeout: 15000 }).toBe(1);
+        await expect(enabledBox(page), 'Enabled checkbox on the /System deployment record').toBeVisible({ timeout: 30000 });
+        await expect(page.locator('label[for="enabled"]')).toHaveText('Enabled');
 
         await page.context().clearCookies();
         await login(page, { org: '/Development', user: shared.testUserName, password: shared.testPassword });
         await page.goto('/#!/view/system.connection/' + ownOid);
-        await expect(page.getByText('Server URL', { exact: false }).first()).toBeVisible({ timeout: 30000 });
-        // named like a switch, but not in /System /Library/Connections: `enabled` is inert there and hidden
-        expect(await visibleLabels()).toBe(0);
+        await expect(enabledBox(page), 'Enabled checkbox on a per-org connection').toBeVisible({ timeout: 30000 });
+        await expect(enabledBox(page), 'the owner can edit Enabled').toBeEnabled();
+        await expect(page.locator('label[for="enabled"]')).toHaveText('Enabled');
+    });
+
+    test('Ux: the shared test user toggles Enabled on their own connection in the editor and it persists', async ({ page }) => {
+        const pageErrors = [];
+        page.on('pageerror', (e) => pageErrors.push(String(e && e.message || e)));
+        const plain = await userCtx('/Development', shared.testUserName, shared.testPassword);
+        const name = 'E2E Enabled Toggle ' + Date.now();
+        let conn = null;
+        const readEnabled = async () => {
+            const body = await jsonOf(await plain.post(REST + '/model/search', {
+                data: { schema: 'io.query', type: 'system.connection', cache: false, recordCount: 1, request: ['id', 'objectId', 'name', 'serverUrl', 'enabled'],
+                    fields: [{ name: 'objectId', comparator: 'equals', value: conn.objectId }, { name: 'organizationId', comparator: 'equals', value: Number(conn.organizationId) }] }
+            }), 're-read connection (cache:false)');
+            const r = body && body.results && body.results[0];
+            expect(r, 'connection ' + conn.objectId + ' not found on re-read').toBeTruthy();
+            return r;
+        };
+        try {
+            const dir = await jsonOf(await plain.get(REST + '/path/make/auth.group/data/B64-' + b64('~/Connections').replace(/=/g, '%3D')), 'make ~/Connections');
+            conn = await jsonOf(await plain.post(REST + '/model', {
+                data: { schema: 'system.connection', groupId: dir.id, groupPath: dir.path, name, serverUrl: 'http://192.0.2.1:11434' }
+            }), 'create own connection');
+            expect(conn && conn.objectId, 'create returned no identity').toBeTruthy();
+            conn.organizationId = dir.organizationId;   // create returns identity only; the group carries the org
+            // precondition: a new connection is off (fail-closed default)
+            expect((await readEnabled()).enabled === true, 'a new connection must default to Enabled=off').toBe(false);
+
+            await login(page, { org: '/Development', user: shared.testUserName, password: shared.testPassword });
+            await page.goto('/#!/view/system.connection/' + conn.objectId);
+            const box = enabledBox(page);
+            await expect(box).toBeVisible({ timeout: 30000 });
+            await expect(box).not.toBeChecked();
+            const saveBtn = page.locator('button:has(span.material-symbols-outlined:text("save"))').first();
+
+            const patchDone = () => page.waitForResponse(r => r.request().method() === 'PATCH' && /\/rest\/model$/.test(r.url()), { timeout: 20000 });
+
+            await box.check();
+            let patched = patchDone();
+            await saveBtn.click();
+            expect((await patched).status(), 'PATCH turning Enabled on').toBe(200);
+            await expect(page.locator('.toast-box').filter({ hasText: 'Saved!' }), 'no "Saved!" toast after turning Enabled on').toBeVisible({ timeout: 20000 });
+            let after = await readEnabled();
+            expect(after.enabled, 'Enabled=on not persisted').toBe(true);
+            expect(after.name, 'name must survive the PATCH').toBe(name);
+            expect(after.serverUrl, 'serverUrl must be untouched').toBe('http://192.0.2.1:11434');
+
+            // a fresh editor load shows it on; then turn it back off
+            await page.reload({ timeout: 30000 });
+            await expect(enabledBox(page)).toBeChecked({ timeout: 30000 });
+            await enabledBox(page).uncheck();
+            patched = patchDone();
+            await page.locator('button:has(span.material-symbols-outlined:text("save"))').first().click();
+            expect((await patched).status(), 'PATCH turning Enabled off').toBe(200);
+            after = await readEnabled();
+            expect(after.enabled === true, 'Enabled=off not persisted').toBe(false);
+            expect(pageErrors, 'uncaught page errors: ' + pageErrors.join(' | ')).toEqual([]);
+        } finally {
+            if (conn && conn.objectId) {
+                const d = await plain.delete(REST + '/model/system.connection/' + conn.objectId);
+                if (!d.ok()) console.log('[service-switches] cleanup of ' + name + ' failed: HTTP ' + d.status());
+            }
+            await plain.dispose();
+        }
     });
 });

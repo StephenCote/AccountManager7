@@ -1619,6 +1619,13 @@ public class PageIndexUtil {
 	/// Resolve a connection-configured chatConfig the same way ChatUtil does for summarization: the shared
 	/// library "contentAnalysis" chat config. The Chat client resolves the actual connection (OpenAI or
 	/// local) from it, so summarization is provider-agnostic. Returns null if it can't be resolved.
+	/// LLM admission for a page index build (transport calls it after the caller is authorized, before submit /
+	/// the sync build): tier 1 always; tier 2 against the contentAnalysis chatConfig this build will resolve,
+	/// when one resolves. Read-only.
+	public static void requireBuildLlmAdmission(BaseRecord user) {
+		ChatUtil.requireLlmEnabledIfConfigured(user, resolveChatConfig(user));
+	}
+
 	private static BaseRecord resolveChatConfig(BaseRecord user) {
 		if(user == null) {
 			return null;

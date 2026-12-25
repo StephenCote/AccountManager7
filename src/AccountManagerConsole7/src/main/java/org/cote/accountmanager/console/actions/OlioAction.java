@@ -136,7 +136,7 @@ public class OlioAction extends CommonAction implements IAction{
 		}
 		Query q = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_NAME, name);
 		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
-		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID, "serverUrl", "dialect"});
+		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID, "serverUrl", "dialect", FieldNames.FIELD_ENABLED});
 		BaseRecord conn = IOSystem.getActiveContext().getAccessPoint().find(user, q);
 		if(conn == null) {
 			conn = ChatLibraryUtil.createLibraryConnection(user, libDir, name, serverUrl, 120);
@@ -145,7 +145,14 @@ public class OlioAction extends CommonAction implements IAction{
 				return null;
 			}
 			logger.info("Created connection '" + name + "'" + (serverUrl != null ? " at " + serverUrl : ""));
+			/// New connections are created OFF (model default enabled=false); Console7 deliberately does not turn
+			/// them on. LLM calls need both this flag and the /System llm switch.
+			logger.warn("[SERVICE-GATE] Connection '" + name + "' is created disabled (enabled=false). LLM calls through it are refused"
+				+ " until someone who can edit it sets enabled=true (Ux connection editor, or PATCH /rest/model with id, objectId, name, enabled).");
 			serverUrl = null;
+		}
+		else if(!ChatUtil.isConnectionEnabled(conn)) {
+			logger.warn("[SERVICE-GATE] Connection '" + name + "' is disabled (enabled=false); LLM calls through it are refused until it is enabled.");
 		}
 		String dialect = null;
 		if(cmd.hasOption("serviceType")) {
@@ -185,6 +192,22 @@ public class OlioAction extends CommonAction implements IAction{
 		logger.error("[SERVICE-GATE] " + what + " refused: " + ServiceDisabledException.messageFor(service)
 			+ " (Console7: -serverConfig -serverConfigName " + service + " -serverConfigEnable true)");
 		return false;
+	}
+
+	/// Both llm tiers for a console LLM call that uses chatConfig: the /System llm switch and the `enabled`
+	/// flag on the chatConfig's connection (ChatUtil.requireLlmEnabled). Logs the refusal and returns false.
+	private boolean llmOn(BaseRecord user, BaseRecord chatConfig, String what) {
+		if(!serviceOn(ServerConfigUtil.SERVER_LLM, what)) {
+			return false;
+		}
+		try {
+			ChatUtil.requireLlmEnabled(user, chatConfig);
+			return true;
+		}
+		catch(ServiceDisabledException e) {
+			logger.error("[SERVICE-GATE] " + what + " refused: " + e.getMessage());
+			return false;
+		}
 	}
 
 	@Override
@@ -348,7 +371,7 @@ public class OlioAction extends CommonAction implements IAction{
 						if(cmd.hasOption("promptConfig")) {
 							pcfg = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 						}
-						if(serviceOn(ServerConfigUtil.SERVER_LLM, "auto-scene")) ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
+						if(llmOn(user, cfg, "auto-scene")) ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
 						logger.info("Scene: " + cfg.get("scene"));
 						// cfg.setValue("scene", scene);
 						//Queue.queueUpdate(cfg, new String[] {"scene"});
@@ -635,7 +658,7 @@ public class OlioAction extends CommonAction implements IAction{
 								pcfg = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 							}
 
-							if(serviceOn(ServerConfigUtil.SERVER_LLM, "auto-scene")) ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
+							if(llmOn(user, cfg, "auto-scene")) ChatUtil.generateAutoScene(octx, cfg, pcfg, i2, set, true);
 							logger.info("Scene: " + cfg.get("scene"));
 							
 						}
@@ -689,28 +712,35 @@ public class OlioAction extends CommonAction implements IAction{
 			BaseRecord promptConfig = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(user, cmd.getOptionValue("chatConfig"));
 
-			Chat chat = new Chat(user, chatConfig, promptConfig);
+			/// Tier 2 against the resolved chatConfig's connection (tier 1 was checked above).
+			if(llmOn(user, chatConfig, "chat")) {
+				Chat chat = new Chat(user, chatConfig, promptConfig);
 
-			OpenAIRequest req = null;
-			if(cmd.hasOption("session")) {
-				OpenAIRequest oreq = ChatUtil.getCreateChatSession(user, cmd.getOptionValue("session"), chatConfig, promptConfig);
-				if(oreq != null) {
-					req = oreq;
+				OpenAIRequest req = null;
+				if(cmd.hasOption("session")) {
+					OpenAIRequest oreq = ChatUtil.getCreateChatSession(user, cmd.getOptionValue("session"), chatConfig, promptConfig);
+					if(oreq != null) {
+						req = oreq;
+					}
+					else {
+						logger.warn("Null request for " + cmd.getOptionValue("session"));
+					}
 				}
-				else {
-					logger.warn("Null request for " + cmd.getOptionValue("session"));
+				if(req == null) {
+					req = chat.getChatPrompt();
 				}
+				chat.chatConsole(req);
 			}
-			if(req == null) {
-				req = chat.getChatPrompt();
-			}
-			chat.chatConsole(req);
 		}
 		
 		if(cmd.hasOption("duel") && serviceOn(ServerConfigUtil.SERVER_LLM, "chat duel")) {
 			int iter = Integer.parseInt(cmd.getOptionValue("duel"));
 			BaseRecord promptConfig = ChatUtil.getCreatePromptConfig(user, cmd.getOptionValue("promptConfig"));
 			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(user, cmd.getOptionValue("chatConfig"));
+			/// Tier 2 against the resolved chatConfig's connection (the duel block is the method's last statement).
+			if(!llmOn(user, chatConfig, "chat duel")) {
+				return;
+			}
 			BaseRecord chatConfig2 = chatConfig.copyRecord();
 			chatConfig2.setValue("systemCharacter", chatConfig.get("userCharacter"));
 			//chatConfig2.setValue("systemNarrative", chatConfig.get("userNarrative"));

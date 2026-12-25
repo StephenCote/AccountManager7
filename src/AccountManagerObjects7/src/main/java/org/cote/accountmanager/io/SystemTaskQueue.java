@@ -138,7 +138,7 @@ public class SystemTaskQueue extends Threaded {
 				/// locally via completeTasks, or returned to the remote as an rtask — never left active.
 				String refusedService = refusedService(task);
 				if(refusedService != null) {
-					logger.warn("[SERVICE-GATE] task " + task.get("id") + " refused: " + refusedService + " is turned off for this deployment");
+					logger.warn("[SERVICE-GATE] task " + task.get("id") + " refused: " + refusedService + " is turned off (the deployment switch, or for llm the connection of the task chatConfig)");
 					BaseRecord resp = refusedResponse(task);
 					if(localPoll) {
 						SystemTaskUtil.completeTasks(resp);
@@ -229,10 +229,32 @@ public class SystemTaskQueue extends Threaded {
 	}
 
 	/// First required service that is switched off for this deployment, or null when the task may run.
+	/// llm is checked on BOTH tiers: the /System llm switch, then the `enabled` flag on the connection of the
+	/// chatConfig the task carries in `data` (OlioTaskAgent builds its Chat from exactly that record). A task with
+	/// no chatConfig, or whose chatConfig has no connection, is refused. The worker has no request principal (the
+	/// Chat it would build is `new Chat(null, config, null)`), so the connection flag is read with the internal
+	/// search; nothing but the flag and the name reaches the log.
 	public static String refusedService(BaseRecord task) {
 		for(String s : servicesForTask(task)) {
 			if(!ServerConfigUtil.isEnabled(s)) {
 				return s;
+			}
+			if(ServerConfigUtil.SERVER_LLM.equals(s)) {
+				BaseRecord cfg = null;
+				try {
+					Object d = (task.hasField("data") ? task.get("data") : null);
+					cfg = (d instanceof BaseRecord ? (BaseRecord) d : null);
+				}
+				catch(Exception e) {
+					cfg = null;
+				}
+				try {
+					org.cote.accountmanager.olio.llm.ChatUtil.requireLlmConnectionEnabled(null, cfg);
+				}
+				catch(org.cote.accountmanager.exceptions.ServiceDisabledException e) {
+					logger.warn("[SERVICE-GATE] task " + task.get("id") + " llm connection tier: " + e.getMessage());
+					return s;
+				}
 			}
 		}
 		return null;

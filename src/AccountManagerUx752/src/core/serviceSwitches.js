@@ -2,15 +2,18 @@
  * Deployment service switches (scratch/service-switches/plan.md; aiDocs/ServiceStatusDesign.md).
  *
  * Seven deployment-level on/off switches, each the boolean `enabled` on a /System `/Library/Connections`
- * system.connection record named after the service. Default OFF (fail-closed). The server is the only
+ * system.connection record named after the service. Default OFF (fail-closed). llm has a second tier
+ * (Stephen, 2026-12-24): the `enabled` field of the connection a chatConfig points at must be on too; it is
+ * edited like any other connection field, so this module has no helper for it. The server is the only
  * authority: this module is pure, dependency-free data + parsing shared by the Service Status view, the
- * setup wizard, the generic connection editor and the 503 handlers. It must stay import-free so
- * core/setupSupport.js (and its tests) can use it without pulling in Mithril or the page client.
+ * setup wizard and the 503 handlers. It must stay import-free so core/setupSupport.js (and its tests) can
+ * use it without pulling in Mithril or the page client.
  *
  * A refused call answers 503 with the body {error, reason:"service_disabled", service}; `error` is a fixed,
  * URL-free sentence written by the server ("Image generation (SwarmUI) is turned off for this deployment.
- * A /System administrator can turn it on in Admin > Service Status."). The client shows that sentence
- * verbatim and only falls back to its own wording when the body carries none.
+ * A /System administrator can turn it on in Admin > Service Status.", or for llm's second tier e.g.
+ * "Connection 'X' is disabled…" / "This chat configuration has no connection…"). The client shows that
+ * sentence verbatim and only falls back to its own wording when the body carries none.
  */
 
 /** The switch names, in display order. Mirrors ServerConfigUtil.SERVICE_NAMES. */
@@ -27,10 +30,6 @@ export const SERVICE_SWITCH_LABELS = {
 };
 
 export const SERVICE_DISABLED_REASON = 'service_disabled';
-
-/** The /System organization path, and the directory the deployment records live in. */
-export const SYSTEM_ORGANIZATION = '/System';
-export const DEPLOYMENT_CONNECTION_GROUP = '/Library/Connections';
 
 export function isServiceSwitchName(name) {
     return SERVICE_SWITCH_NAMES.indexOf(String(name)) >= 0;
@@ -132,8 +131,16 @@ export function isServiceDisabled(x) {
     return serviceDisabledInfo(x) !== null;
 }
 
-/** Client wording, used only when the server sent no sentence of its own. */
+/**
+ * Client wording, used only when the server sent no sentence of its own. llm has two tiers (the /System switch
+ * and the chat configuration's connection `enabled`), and without the server's sentence the client cannot tell
+ * which one refused, so the llm wording names both.
+ */
 export function defaultDisabledMessage(service) {
+    if (service === 'llm') {
+        return serviceLabel('llm') + ' is turned off: either the deployment llm switch is off (a /System administrator '
+            + 'can turn it on in Admin > Service Status) or the chat configuration\'s connection is not Enabled.';
+    }
     return (service ? serviceLabel(service) : 'This service') + ' is turned off for this deployment. '
         + 'A /System administrator can turn it on in Admin > Service Status.';
 }
@@ -142,20 +149,4 @@ export function defaultDisabledMessage(service) {
 export function serviceDisabledMessage(x, fallback) {
     let info = serviceDisabledInfo(x);
     return info ? info.message : fallback;
-}
-
-// ── Generic connection editor ───────────────────────────────────────
-
-/**
- * Is this system.connection one of the seven deployment switch records? Recognised as: organization /System
- * (the record's organizationPath when it carries one, else the signed-in organization — a record is only
- * editable from its own organization), group path /Library/Connections, and a name that is a switch name.
- * On every other connection `enabled` is inert (only ServerConfigUtil.load reads it), so the editor hides it.
- */
-export function isDeploymentConnection(entity, currentOrganizationPath) {
-    if (!entity || typeof entity !== 'object') return false;
-    let org = entity.organizationPath || currentOrganizationPath || null;
-    if (org !== SYSTEM_ORGANIZATION) return false;
-    if (entity.groupPath !== DEPLOYMENT_CONNECTION_GROUP) return false;
-    return isServiceSwitchName(entity.name);
 }

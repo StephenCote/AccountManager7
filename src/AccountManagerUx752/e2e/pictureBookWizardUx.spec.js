@@ -96,7 +96,8 @@ test.describe('Picture Book Wizard — real UX flow', () => {
             groupId: chatDir.id,
             groupPath: chatDir.path,
             serverUrl: route.serverUrl,
-            requestTimeout: EXTRACT_REQUEST_TIMEOUT_S
+            requestTimeout: EXTRACT_REQUEST_TIMEOUT_S,
+            enabled: true    // llm tier 2 (2026-12-24): the connection must be Enabled for LLM calls
         };
         if (route.dialect) connBodyReq.dialect = route.dialect;
         if (route.upstream) connBodyReq.upstream = route.upstream;

@@ -91,7 +91,8 @@ public class VectorService {
 			BaseRecord frec = IOSystem.getActiveContext().getAccessPoint().find(user, rq);
 			if(frec != null) {
 				/// After the record is resolved (a missing record keeps its 200 false), before the summary.
-				ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
+				ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
+				ChatUtil.requireLlmEnabled(user, chatConfig);
 				BaseRecord sumD = ChatUtil.createSummary(user, chatConfig, promptConfig, frec, chunkType, chunkSize, true, Boolean.parseBoolean(context.getInitParameter("task.defer.remote")));
 				summarized = (sumD != null);
 			}

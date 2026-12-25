@@ -33,17 +33,24 @@ import { ensureChatConfig, requireServices } from './helpers/api.js';
 const PANEL = '[data-testid="cb-config-panel"]';
 const TOGGLE = '[data-testid="cb-config-toggle"]';
 
-// Seed a fresh chapbook as the shared user; returns { bookOid, groupId, organizationId }.
+// Seed a fresh chapbook as the shared user; returns { bookOid, groupId, organizationId, chatConfigName }.
 // maxLinesPerPage=4 chunks the two multi-stanza poems into several scenes.
-async function seedBook(request, slugPrefix) {
+// ChapBook create calls the LLM, so it needs llm on at BOTH tiers (2026-12-24): the /System switch
+// (requireServices — skips with a [SERVICE-GATE] line when off) and the chatConfig's connection, which is why the
+// create names ensureChatConfig's config (its helper sets enabled:true on that connection) instead of letting the
+// server fall back to the shared library config, whose connection the test user cannot enable.
+async function seedBook(test, request, slugPrefix) {
+    await requireServices(test, ['llm']);
     await ensureSharedTestUser(request);
     await restLoginShared(request);
     const { groupId, organizationId } = await ensurePoemsGroup(request);
+    const chatConfigName = await ensureChatConfig(request, organizationId);
+    expect(chatConfigName, 'ensureChatConfig did not provision a chatConfig').toBeTruthy();
     const p1 = await ensurePoem(request, groupId, organizationId, 'E2E-CB-Poem-1', 'Memory', POEM_1);
     const p2 = await ensurePoem(request, groupId, organizationId, 'E2E-CB-Poem-2', 'Winter', POEM_2);
     const bookOid = await createChapBook(request, slugPrefix + '-' + Date.now(),
-        'E2E Config Panel Book', [p1, p2], 4);
-    return { bookOid, groupId, organizationId };
+        'E2E Config Panel Book', [p1, p2], 4, chatConfigName);
+    return { bookOid, groupId, organizationId, chatConfigName };
 }
 
 // olio.pb.scene mood is NOT in sceneByObjectId's projection, so read it directly (cache:false).
@@ -92,7 +99,7 @@ test.describe('ChapBook shared config panel', () => {
 
     test('CREATE view: panel + queue at top, inline collapse/expand', async ({ page, request }) => {
         // Seed a book so "My ChapBooks" has content to anchor the top-of-view check against.
-        await seedBook(request, 'e2e-cb-cfg-create');
+        await seedBook(test, request, 'e2e-cb-cfg-create');
 
         await loginAsSharedUser(page);
         await page.goto('/#!/chap-book', { timeout: 30000 });
@@ -119,7 +126,7 @@ test.describe('ChapBook shared config panel', () => {
     // Since the Read | Edit split (aiDocs/PictureBookUxConsistencyDesign.md §7.2 / §8.1, approved 2026-11-19) the
     // shared panel + poem queue live ONLY on the library: Edit › Pages and Read must not mount it.
     test('EDIT › Pages view: no config panel; the page card (per-page actions) is the top of the section', async ({ page, request }) => {
-        const { bookOid } = await seedBook(request, 'e2e-cb-cfg-review');
+        const { bookOid } = await seedBook(test, request, 'e2e-cb-cfg-review');
 
         await loginAsSharedUser(page);
         await page.goto('/#!/chap-book/edit/' + bookOid + '/pages', { timeout: 30000 });
@@ -133,7 +140,7 @@ test.describe('ChapBook shared config panel', () => {
     });
 
     test('READ view: no config panel; the reader header is the top of the view', async ({ page, request }) => {
-        const { bookOid } = await seedBook(request, 'e2e-cb-cfg-read');
+        const { bookOid } = await seedBook(test, request, 'e2e-cb-cfg-read');
 
         await loginAsSharedUser(page);
         await page.goto('/#!/chap-book/read/' + bookOid, { timeout: 30000 });
@@ -158,7 +165,7 @@ test.describe('ChapBook shared config panel', () => {
         // per-test timeout would otherwise cap the poll. Give the whole test room for one qwen3:8b
         // round-trip plus UI navigation.
         test.setTimeout(300000);
-        const { bookOid, organizationId } = await seedBook(request, 'e2e-cb-regen');
+        const { bookOid, organizationId } = await seedBook(test, request, 'e2e-cb-regen');
         // ChapBookUtil.resolveDefaultChatConfig prefers the shared chat LIBRARY (contentAnalysis ->
         // generalChat -> first library config) and only falls back to a user-owned config when the
         // library has none. In a stack whose library was initialized, this user-owned config is NOT
@@ -223,7 +230,7 @@ test.describe('ChapBook shared config panel', () => {
         await requireServices(test, ['llm']);
         // See the regen test: the 180s LLM poll needs a per-test timeout above Playwright's 60s default.
         test.setTimeout(300000);
-        const { bookOid, organizationId } = await seedBook(request, 'e2e-cb-analyze');
+        const { bookOid, organizationId } = await seedBook(test, request, 'e2e-cb-analyze');
         const chatConfigName = await ensureChatConfig(request, organizationId);
         expect(chatConfigName, 'ensureChatConfig did not provision a chatConfig').toBeTruthy();
 

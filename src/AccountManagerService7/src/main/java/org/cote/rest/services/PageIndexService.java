@@ -79,8 +79,13 @@ public class PageIndexService {
 		/// index): a caller who may update the record gets 503 while embedding or llm is off - a rebuild with
 		/// embedding off would replace an embedded index with nodes retrieval can never rank. A missing record or a
 		/// caller without update rights is left to the existing path (FAILED job / 200 false), unchanged.
-		IOSystem.getActiveContext().getAccessPoint().checkServiceAdmission(user, type, objectId, true,
-			ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
+		if(IOSystem.getActiveContext().getAccessPoint().checkServiceAdmission(user, type, objectId, true,
+			ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM)) {
+			/// Tier 2 for the authorized caller: the contentAnalysis chatConfig the build resolves must have an
+			/// enabled connection (no contentAnalysis config = the LLM strategies are unavailable and the build
+			/// degrades exactly as before, so only tier 1 applies then).
+			PageIndexUtil.requireBuildLlmAdmission(user);
+		}
 		if(async) {
 			/// ?async=true: 202 {jobId}; poll GET /rest/job/{jobId}, stop with POST /rest/job/{jobId}/cancel.
 			/// Authorization (find + canUpdate) and the audit run inside AccessPoint.pageIndex on the worker,

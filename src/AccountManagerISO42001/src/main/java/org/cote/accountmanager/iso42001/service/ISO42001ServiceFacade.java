@@ -25,6 +25,7 @@ import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.util.ServerConfigUtil;
+import org.cote.accountmanager.olio.llm.ChatUtil;
 
 /**
  * Shared marshaling facade for the Phase-7 transport shims. Both the REST {@code ISO42001Service} (Service7)
@@ -91,7 +92,8 @@ public class ISO42001ServiceFacade {
 		}
 		/// Deployment llm switch: after testConfig / chatConfig / module resolution (a missing or denied config
 		/// keeps its null answer), before any trial reaches the LLM. Throws ServiceDisabledException (503 in REST).
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		/// Both llm tiers: the /System llm switch and the `enabled` flag on the endpoint chatConfig's connection.
+		ChatUtil.requireLlmEnabled(user, chatConfig);
 		NameBank bank = new NameBankLoader().loadDefault();
 		return new TestRunner(user, chatConfig).run(testConfig, module, bank);
 	}

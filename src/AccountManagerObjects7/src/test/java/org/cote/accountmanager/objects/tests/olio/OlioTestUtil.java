@@ -613,6 +613,10 @@ public class OlioTestUtil {
 			if (dialect != null) {
 				return reconcileConnection(user, conn, new ConnectionTarget(serverUrl, apiKey, dialect, upstream, requestTimeout));
 			}
+			/// LLM tier 2: a test connection is the test's OWN object - turn it on, the same as setting its URL.
+			if (ensureConnectionEnabled(user, conn) == null) {
+				return null;
+			}
 			return conn;
 		}
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
@@ -626,6 +630,9 @@ public class OlioTestUtil {
 				c.set("apiKey", apiKey);
 			}
 			c.set("requestTimeout", requestTimeout);
+			/// LLM tier 2 (object-level switch): enabled on the test's own connection. The /System llm master
+			/// stays governed by ServiceTestGate / @RequiresService and is never auto-enabled.
+			c.set(FieldNames.FIELD_ENABLED, true);
 			if (dialect != null) {
 				c.set("dialect", dialect);
 			}
@@ -643,7 +650,7 @@ public class OlioTestUtil {
 
 	private static final String[] CONNECTION_READ_FIELDS = new String[] {
 		FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID,
-		"serverUrl", "requestTimeout", "apiKey", "dialect", FieldNames.FIELD_UPSTREAM
+		"serverUrl", "requestTimeout", "apiKey", "dialect", FieldNames.FIELD_UPSTREAM, FieldNames.FIELD_ENABLED
 	};
 
 	/// Fresh, uncached read of a connection row with the transport fields projected. `create` returns
@@ -654,6 +661,35 @@ public class OlioTestUtil {
 		cq.setRequest(CONNECTION_READ_FIELDS);
 		cq.setCache(false);
 		return IOSystem.getActiveContext().getAccessPoint().find(user, cq);
+	}
+
+	/// LLM tier 2 for a test's OWN connection: turn its `enabled` flag on (as its owner, through normal PBAC,
+	/// identity + name + enabled), assert the write, and return the fresh row. Already-on rows are returned
+	/// as read. The /System llm master is NOT touched here (ServiceTestGate / @RequiresService govern it).
+	public static BaseRecord ensureConnectionEnabled(BaseRecord user, BaseRecord conn) {
+		if (conn == null) return null;
+		Long connId = conn.get(FieldNames.FIELD_ID);
+		BaseRecord cur = readConnection(user, connId);
+		assertNotNull("Test connection id=" + connId + " could not be re-read to enable it", cur);
+		if (ChatUtil.isConnectionEnabled(cur)) {
+			return cur;
+		}
+		assertTrue("Failed to enable the test connection '" + cur.get(FieldNames.FIELD_NAME) + "'",
+			org.cote.accountmanager.olio.llm.ChatLibraryUtil.setConnectionEnabled(user, cur, true));
+		BaseRecord back = readConnection(user, connId);
+		assertTrue("enabled did not persist on test connection id=" + connId, ChatUtil.isConnectionEnabled(back));
+		return back;
+	}
+
+	/// The same for the connection an existing test chatConfig references (idempotent get-or-create helpers
+	/// that return a config found from an earlier run, created before connections had an enabled flag).
+	public static BaseRecord ensureConfigConnectionEnabled(BaseRecord user, BaseRecord cfg) {
+		if (cfg == null) return null;
+		BaseRecord conn = cfg.hasField("connection") ? cfg.get("connection") : null;
+		if (conn != null && conn.hasField(FieldNames.FIELD_ID) && conn.get(FieldNames.FIELD_ID) != null) {
+			ensureConnectionEnabled(user, conn);
+		}
+		return cfg;
 	}
 
 	/// Bring a persisted connection in line with `target`. Compares serverUrl / dialect / upstream /
@@ -686,7 +722,7 @@ public class OlioTestUtil {
 		boolean timeoutDiff = curTimeout == null || curTimeout.intValue() != target.requestTimeout;
 		boolean keyDiff = target.apiKey != null && !target.apiKey.equals(curKey);
 		if (!urlDiff && !dialectDiff && !upstreamDiff && !timeoutDiff && !keyDiff) {
-			return cur;
+			return ensureConnectionEnabled(user, cur);
 		}
 		logger.info("Reconciling connection '" + cur.get(FieldNames.FIELD_NAME) + "' id=" + connId
 			+ " (url " + curUrl + "->" + target.serverUrl + ", dialect " + curDialect + "->" + target.dialect
@@ -727,7 +763,7 @@ public class OlioTestUtil {
 		if (target.upstream != null) {
 			assertTrue("upstream did not persist", target.upstream.name().equalsIgnoreCase(back.get(FieldNames.FIELD_UPSTREAM)));
 		}
-		return back;
+		return ensureConnectionEnabled(user, back);
 	}
 
 	/// Set requestTimeout on a chatConfig's connection sub-record (requestTimeout moved off chatConfig).
@@ -934,7 +970,7 @@ public class OlioTestUtil {
 	public static BaseRecord getUnreachableOllamaConfig(BaseRecord user, String name, String unreachableUrl, String model, int requestTimeout) {
 		BaseRecord cfg = DocumentUtil.getRecord(user, OlioModelNames.MODEL_CHAT_CONFIG, name, "~/Chat");
 		if (cfg != null) {
-			return OlioUtil.getFullRecord(cfg);
+			return ensureConfigConnectionEnabled(user, OlioUtil.getFullRecord(cfg));
 		}
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
 		plist.parameter(FieldNames.FIELD_NAME, name);
@@ -956,7 +992,7 @@ public class OlioTestUtil {
 		BaseRecord cfg = DocumentUtil.getRecord(user, OlioModelNames.MODEL_CHAT_CONFIG, name, "~/Chat");
 		if (cfg != null) {
 			/// Return a fully-populated record so the connection FK sub-record is resolved.
-			return OlioUtil.getFullRecord(cfg);
+			return ensureConfigConnectionEnabled(user, OlioUtil.getFullRecord(cfg));
 		}
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
 		plist.parameter(FieldNames.FIELD_NAME, name);

@@ -729,6 +729,13 @@ public class SetupUtil {
 				BaseRecord orgAdmin = (octx != null ? octx.getAdminUser() : null);
 				if(applyInitialChatLibrary(orgAdmin, req.getChatServerUrl(), req.getChatModel(), req.getChatServiceType())) {
 					res.getChatLibraryOrganizations().add(org);
+					/// LLM tier 2: the default connection is created OFF (model default). When the operator
+					/// ticked the llm service, turn that connection on too, so the seeded library works at once.
+					if(Boolean.TRUE.equals(req.getServices().get(ServerConfigUtil.SERVER_LLM))
+						&& !ChatLibraryUtil.setLibraryConnectionEnabled(orgAdmin, ChatLibraryUtil.DEFAULT_CONNECTION_NAME, true)) {
+						res.getWarnings().add("The default connection '" + ChatLibraryUtil.DEFAULT_CONNECTION_NAME + "' in " + org
+							+ " could not be enabled; enable it in the connection editor before using the LLM");
+					}
 				}
 				else {
 					res.getWarnings().add("The default chat library was not created for " + org

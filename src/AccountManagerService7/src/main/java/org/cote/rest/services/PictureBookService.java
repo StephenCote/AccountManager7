@@ -285,18 +285,6 @@ public class PictureBookService {
         // checkpoint so the next attempt continues instead of re-paying for chunks already extracted.
         // `fresh=true` is the escape hatch: discard the checkpoint and re-extract from chunk 1. Without
         // it a user who cancelled a run because its output was wrong could never get a clean one.
-        // Admission FIRST (404 work -> llm switch 503), before the checkpoint clear and any submit.
-        try {
-            PictureBookUtil.checkExtractAdmission(user, workObjectId, ServerConfigUtil.SERVER_LLM);
-        } catch (PictureBookException e) {
-            return handlePictureBookException(e);
-        }
-        if (fresh) {
-            // Discard THIS chapter's own range-suffixed checkpoint, not the bare/whole-document one —
-            // otherwise a per-chapter fresh re-run would wipe a sibling chapter's checkpoint.
-            PictureBookUtil.clearExtractCheckpoint(user, workObjectId, startOffset, endOffset);
-        }
-
         int count = PictureBookUtil.MAX_SCENES_DEFAULT;
         String chatConfigName = null;
         String promptTemplateOverride = null;
@@ -322,6 +310,20 @@ public class PictureBookService {
             /// the field is forwarded verbatim; all resolution stays in Objects7. Absent/blank on a
             /// standalone extraction leaves the roster in-run-only, exactly as before.
             seriesObjectId = params.get("seriesObjectId");
+        }
+
+        // Admission (404 work -> both llm tiers 503 against the chatConfig the extraction will use), after
+        // the side-effect-free body parse (the chatConfig name is in the body) and BEFORE the checkpoint
+        // clear and any submit.
+        try {
+            PictureBookUtil.checkExtractLlmAdmission(user, workObjectId, chatConfigName);
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
+        }
+        if (fresh) {
+            // Discard THIS chapter's own range-suffixed checkpoint, not the bare/whole-document one —
+            // otherwise a per-chapter fresh re-run would wipe a sibling chapter's checkpoint.
+            PictureBookUtil.clearExtractCheckpoint(user, workObjectId, startOffset, endOffset);
         }
 
         // Async mode: hand the work to the background job executor and return 202 immediately, so
@@ -453,11 +455,6 @@ public class PictureBookService {
             @QueryParam("endOffset") Integer endOffset,
             String json, @Context HttpServletRequest request) {
         BaseRecord user = ServiceUtil.getPrincipalUser(request);
-        try {
-            PictureBookUtil.checkExtractAdmission(user, workObjectId, ServerConfigUtil.SERVER_LLM);
-        } catch (PictureBookException e) {
-            return handlePictureBookException(e);
-        }
 
         String chatConfigName = null;
         String seriesObjectId = null;
@@ -465,6 +462,12 @@ public class PictureBookService {
         if (params != null) {
             chatConfigName = params.get("chatConfig");
             seriesObjectId = params.get("seriesObjectId");
+        }
+        // Admission after the (side-effect-free) body parse, before any submit: 404 work -> both llm tiers.
+        try {
+            PictureBookUtil.checkExtractLlmAdmission(user, workObjectId, chatConfigName);
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
         }
 
         if (async) {
@@ -585,11 +588,6 @@ public class PictureBookService {
     public Response extractChunked(@PathParam("workObjectId") String workObjectId,
             String json, @Context HttpServletRequest request) {
         BaseRecord user = ServiceUtil.getPrincipalUser(request);
-        try {
-            PictureBookUtil.checkExtractAdmission(user, workObjectId, ServerConfigUtil.SERVER_LLM);
-        } catch (PictureBookException e) {
-            return handlePictureBookException(e);
-        }
 
         String chatConfigName = null;
         String seriesObjectId = null;
@@ -599,6 +597,12 @@ public class PictureBookService {
             /// N-series item 4: forwarded verbatim to seed the cross-chapter roster from the series
             /// baseline cast (resolution stays in Objects7). Absent/blank = in-run-only, as before.
             seriesObjectId = params.get("seriesObjectId");
+        }
+        // Admission after the (side-effect-free) body parse, before the sync call: 404 work -> both llm tiers.
+        try {
+            PictureBookUtil.checkExtractLlmAdmission(user, workObjectId, chatConfigName);
+        } catch (PictureBookException e) {
+            return handlePictureBookException(e);
         }
 
         // KI-10: see extractScenesOnly()'s identical registration pattern.

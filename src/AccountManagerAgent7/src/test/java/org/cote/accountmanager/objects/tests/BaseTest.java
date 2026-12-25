@@ -282,6 +282,11 @@ public class BaseTest {
 	public static BaseRecord getCreateConnection(BaseRecord user, String name, String serverUrl, String apiKey, int requestTimeout) {
 		BaseRecord conn = DocumentUtil.getRecord(user, ModelNames.MODEL_CONNECTION, name, "~/Chat");
 		if (conn != null) {
+			/// LLM tier 2: the test's own connection must be enabled (the /System llm master is not touched here).
+			if (!org.cote.accountmanager.olio.llm.ChatUtil.isConnectionEnabled(conn)
+					&& !org.cote.accountmanager.olio.llm.ChatLibraryUtil.setConnectionEnabled(user, conn, true)) {
+				logger.error("Failed to enable the test connection '" + name + "'");
+			}
 			return conn;
 		}
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
@@ -295,6 +300,7 @@ public class BaseTest {
 				c.set("apiKey", apiKey);
 			}
 			c.set("requestTimeout", requestTimeout);
+			c.set(FieldNames.FIELD_ENABLED, true);
 			return IOSystem.getActiveContext().getAccessPoint().create(user, c);
 		} catch (Exception e) {
 			logger.error(e);

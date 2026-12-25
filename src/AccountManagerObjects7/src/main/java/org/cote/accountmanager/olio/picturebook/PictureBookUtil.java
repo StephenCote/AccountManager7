@@ -1861,6 +1861,35 @@ public class PictureBookUtil {
         return work;
     }
 
+    /**
+     * LLM admission for the extraction entry points: the work is resolved AS THE CALLER first (404), then the
+     * chatConfig the extraction will actually use is resolved ({@link #resolveExtractionChatConfig}) and BOTH llm
+     * tiers are required ({@link ChatUtil#requireLlmEnabled}: the /System {@code llm} switch and the
+     * {@code enabled} flag on that chatConfig's connection). Read-only; called before the {@code fresh}
+     * checkpoint clear, any submit and the synchronous call.
+     */
+    public static BaseRecord checkExtractLlmAdmission(BaseRecord user, String workObjectId, String chatConfigName) {
+        BaseRecord work = checkExtractAdmission(user, workObjectId);
+        ChatUtil.requireLlmEnabled(user, resolveExtractionChatConfig(user, chatConfigName));
+        return work;
+    }
+
+    /**
+     * The chatConfig an extraction uses: the named one when a name is given, else {@code generalChat} - the same
+     * two-step resolution extractChunked and the LLM call helper apply (a named config that does not resolve
+     * also falls back to generalChat there).
+     */
+    public static BaseRecord resolveExtractionChatConfig(BaseRecord user, String chatConfigName) {
+        BaseRecord chatConfig = null;
+        if (chatConfigName != null && !chatConfigName.isBlank()) {
+            chatConfig = ChatUtil.resolveConfig(user, OlioModelNames.MODEL_CHAT_CONFIG, chatConfigName, null);
+        }
+        if (chatConfig == null) {
+            chatConfig = ChatUtil.resolveConfig(user, OlioModelNames.MODEL_CHAT_CONFIG, "generalChat", null);
+        }
+        return chatConfig;
+    }
+
     public static BaseRecord findWork(BaseRecord user, String workObjectId) {
         Query q = QueryUtil.createQuery(ModelNames.MODEL_DATA, FieldNames.FIELD_OBJECT_ID, workObjectId);
         q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
@@ -9747,7 +9776,8 @@ public class PictureBookUtil {
         /// LLM call is made.
         BaseRecord scene = authorizeSceneAccess(user, sceneObjectId, SceneAccessType.WRITE);
         /// Service gate AFTER the scene is resolved and the caller authorized, before the LLM call.
-        org.cote.accountmanager.util.ServerConfigUtil.requireEnabled(org.cote.accountmanager.util.ServerConfigUtil.SERVER_LLM);
+        /// Both llm tiers against the chatConfig the blurb call will use (named, else generalChat).
+        ChatUtil.requireLlmEnabled(user, resolveExtractionChatConfig(user, chatConfigName));
 
         String sceneText = scene.get("text");
         Map<String, Object> sceneData = sceneText != null ? parseLlmJsonObject(sceneText) : new LinkedHashMap<>();

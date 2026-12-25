@@ -31,7 +31,8 @@ public class TestServiceDisabledExceptionMapper {
 			assertNotNull(r.getEntity());
 			Map<String, Object> body = JSONUtil.importObject(r.getEntity().toString(), LinkedHashMap.class);
 			assertNotNull("not JSON: " + r.getEntity(), body);
-			assertEquals(3, body.size());
+			assertEquals(4, body.size());
+			assertEquals(ServiceDisabledException.TIER_SYSTEM, body.get("tier"));
 			assertEquals("service_disabled", body.get("reason"));
 			assertEquals(name, body.get("service"));
 			String err = String.valueOf(body.get("error"));
@@ -55,5 +56,19 @@ public class TestServiceDisabledExceptionMapper {
 		}
 		/// A plain failure is left alone.
 		ServiceDisabledException.rethrowIfDisabled(new RuntimeException("plain"));
+	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	public void TestConnectionTierBodyCarriesTierAndMessage() {
+		ServiceDisabledExceptionMapper mapper = new ServiceDisabledExceptionMapper();
+		String msg = "The LLM connection 'My Conn' is turned off.";
+		Response r = mapper.toResponse(new ServiceDisabledException(ServerConfigUtil.SERVER_LLM, ServiceDisabledException.TIER_CONNECTION, msg));
+		assertEquals(503, r.getStatus());
+		Map<String, Object> body = JSONUtil.importObject(r.getEntity().toString(), LinkedHashMap.class);
+		assertEquals("service_disabled", body.get("reason"));
+		assertEquals("llm", body.get("service"));
+		assertEquals("connection", body.get("tier"));
+		assertEquals(msg, body.get("error"));
 	}
 }

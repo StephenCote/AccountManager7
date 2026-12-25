@@ -283,7 +283,8 @@ public class MemoryService {
 		}
 
 		/// llm switch after the 404 / 400 checks, before the Chat is built and the extraction LLM call.
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		/// Both llm tiers against the chatRequest's chatConfig (the Chat built below uses its connection).
+		ChatUtil.requireLlmEnabled(user, chatReq.getChatConfig());
 
 		/// Create a Chat instance from the ChatRequest's config
 		Chat chat = ChatUtil.getChat(user, chatReq, false);

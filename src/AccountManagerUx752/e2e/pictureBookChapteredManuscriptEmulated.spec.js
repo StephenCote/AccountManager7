@@ -399,13 +399,20 @@ async function ensureEmulatorChatConfig(request, opts) {
             conn = await searchOne(request, 'system.connection', [
                 { name: 'id', comparator: 'EQUALS', value: existing.connection.id },
                 { name: 'organizationId', comparator: 'EQUALS', value: orgId }
-            ], ['id', 'objectId', 'name', 'serverUrl', 'dialect']);
+            ], ['id', 'objectId', 'name', 'serverUrl', 'dialect', 'enabled']);
         }
         const dialectOk = conn && String(conn.dialect || '').toLowerCase() === 'emulator';
         const urlOk = conn && conn.serverUrl === serverUrl;
         if (dialectOk && urlOk) {
             console.log('[pb-emu] reusing ' + EMU_USER + ' ~/Chat/' + configName + ' (id=' + existing.id
                 + ') -> ' + conn.serverUrl + ' dialect=' + conn.dialect);
+            // llm tier 2 (2026-12-24): the connection must be Enabled for LLM calls (emulator dialect included); a pre-switch row reads enabled=false.
+            if (conn.enabled !== true) {
+                const en = await request.patch(REST + '/model', {
+                    data: { schema: 'system.connection', id: conn.id, objectId: conn.objectId, name: conn.name, enabled: true }
+                });
+                expect(en.ok(), 'connection enabled patch failed: ' + en.status()).toBe(true);
+            }
             if (existing.model !== EMU_MODEL || existing.analyzeModel !== EMU_MODEL) {
                 const patch = await request.patch(REST + '/model', {
                     data: { schema: 'olio.llm.chatConfig', id: existing.id, objectId: existing.objectId,
@@ -430,7 +437,8 @@ async function ensureEmulatorChatConfig(request, opts) {
             groupPath: chatDir.path,
             serverUrl,
             dialect: 'emulator',
-            requestTimeout: 120
+            requestTimeout: 120,
+            enabled: true    // llm tier 2 (2026-12-24): the connection must be Enabled for LLM calls
         }
     });
     const connBody = await connResp.text();

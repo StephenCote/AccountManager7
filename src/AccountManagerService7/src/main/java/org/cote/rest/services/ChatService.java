@@ -951,7 +951,9 @@ public class ChatService {
 
 			/// An explicit summarization: refused (503) when embedding or llm is off, after the session and
 			/// context object are resolved, before autoSummarize (whose recreate would delete the old summary).
-			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
+			ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
+			/// Both llm tiers against the session's chatConfig (the one the summary will call).
+			ChatUtil.requireLlmEnabled(user, chatReq.get("chatConfig"));
 
 			/// Force re-summarize with recreate=true
 			boolean started = autoSummarize(user, chatReq, contextObj, true);
@@ -1289,6 +1291,11 @@ public class ChatService {
 				logger.warn("Cannot auto-summarize: chatConfig not available on session");
 				return false;
 			}
+			/// Tier 2 quiet check: the session chatConfig's connection must be enabled (no placeholder, no throw).
+			if (!ChatUtil.isLlmEnabled(user, chatConfig)) {
+				logger.info("[SERVICE-GATE] auto-summarize skipped: llm connection tier is off for the session chatConfig");
+				return false;
+			}
 			/// promptTemplate and promptConfig are optional — the summarizer resolves
 			/// its own prompt from the library "summary" promptTemplate as fallback
 
@@ -1432,7 +1439,8 @@ public class ChatService {
 			chatConfig = OlioUtil.getFullRecord(findByObjectId(user, "olio.llm.chatConfig", chatConfigObjectId));
 		}
 		/// Planning and the steps are LLM calls: gate after validation and config resolution, before submit.
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		/// Both llm tiers against the chain's chatConfig (a chain with no chatConfig has no connection and is refused).
+		ChatUtil.requireLlmEnabled(user, chatConfig);
 
 		if (async) {
 			final BaseRecord fChatConfig = chatConfig;
@@ -1593,7 +1601,8 @@ public class ChatService {
 		/// Service gate: after the compositeMode 400, the session 404 and the config/character 400s, before any
 		/// Chat is built or SD work starts (TestChatSceneCompositeModeGate pins this order). The scene prompt is an
 		/// LLM call and the images are SD renders.
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+		ChatUtil.requireLlmEnabled(user, chatConfig);
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_SD);
 
 		Chat chat = ChatUtil.getChat(user, chatReq, Boolean.parseBoolean(context.getInitParameter("task.defer.remote")));
 

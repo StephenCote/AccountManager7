@@ -149,10 +149,14 @@ export async function ensurePoem(request, groupId, orgId, name, title, text) {
     return c.objectId;
 }
 
-export async function createChapBook(request, slug, title, poemObjectIds, maxLinesPerPage) {
-    const r = await request.post(CB_REST + '/create', {
-        data: { slug, title, poemObjectIds, maxLinesPerPage }
-    });
+// chatConfig (optional): the chatConfig NAME for the create's LLM calls. Without it the server falls back to
+// ChapBookUtil.resolveDefaultChatConfig (the shared library's contentAnalysis first), whose connection the test
+// user does not own and so cannot Enabled (llm tier 2, 2026-12-24). Pass ensureChatConfig()'s name to use a
+// connection the helper has enabled.
+export async function createChapBook(request, slug, title, poemObjectIds, maxLinesPerPage, chatConfig) {
+    const data = { slug, title, poemObjectIds, maxLinesPerPage };
+    if (chatConfig) data.chatConfig = chatConfig;
+    const r = await request.post(CB_REST + '/create', { data });
     expect(r.ok(), 'create ChapBook failed: ' + r.status() + ' ' + await r.text()).toBe(true);
     const c = await r.json();
     const oid = c && (c.bookObjectId || c.objectId);

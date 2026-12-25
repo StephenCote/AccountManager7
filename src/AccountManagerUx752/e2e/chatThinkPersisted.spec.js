@@ -74,11 +74,13 @@ test.describe('Chat think capture (deployed server)', () => {
 
             // 1. Native Ollama connection + chatConfig (reconciled every run so a stale row can't redirect it).
             const conn = await findOrCreate(ctx, 'system.connection', 'e2e-think-native-ollama', orgId, chatDir,
-                { serverUrl: OLLAMA_URL, dialect: 'ollama', upstream: 'ollama', requestTimeout: 300 },
-                ['id', 'objectId', 'name', 'serverUrl', 'dialect', 'upstream']);
-            if (conn.serverUrl !== OLLAMA_URL || String(conn.dialect).toLowerCase() !== 'ollama' || String(conn.upstream).toLowerCase() !== 'ollama') {
+                // llm tier 2 (2026-12-24): the connection must be Enabled for LLM calls; a pre-switch row reads enabled=false, so it is reconciled too.
+                { serverUrl: OLLAMA_URL, dialect: 'ollama', upstream: 'ollama', requestTimeout: 300, enabled: true },
+                ['id', 'objectId', 'name', 'serverUrl', 'dialect', 'upstream', 'enabled']);
+            if (conn.serverUrl !== OLLAMA_URL || String(conn.dialect).toLowerCase() !== 'ollama' || String(conn.upstream).toLowerCase() !== 'ollama'
+                || conn.enabled !== true) {
                 await patch(ctx, { schema: 'system.connection', id: conn.id, objectId: conn.objectId, name: conn.name,
-                    serverUrl: OLLAMA_URL, dialect: 'ollama', upstream: 'ollama' }, 'reconcile connection');
+                    serverUrl: OLLAMA_URL, dialect: 'ollama', upstream: 'ollama', enabled: true }, 'reconcile connection');
             }
             // chatOptions is EMBEDDED in the chatConfig row (olio.llm.chatOptions has ioConstraints "unknown" —
             // no table of its own; stored as JSON in a7_olio_llm_chatconfig.chatoptions), so think:true is set

@@ -172,7 +172,7 @@ public final class SystemCheckUtil {
 	/// Fields projected for the connection LIST. No apiKey - nothing listed ever carries the key.
 	private static final String[] CONN_LIST_FIELDS = new String[] {
 		FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_GROUP_PATH,
-		FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_DIALECT, FieldNames.FIELD_UPSTREAM, "serverUrl"
+		FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_DIALECT, FieldNames.FIELD_UPSTREAM, "serverUrl", FieldNames.FIELD_ENABLED
 	};
 	/// The in-process read that carries the key. Its result never reaches a map.
 	private static final String[] CONN_SECRET_FIELDS = new String[] {
@@ -482,8 +482,13 @@ public final class SystemCheckUtil {
 		}
 		Map<String, Object> row = connectionRow(conn, refs, systemAdmin);
 		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
-			/// The llm switch is off: no probe, no deep chat, no flag acquired.
-			row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE));
+			/// Tier 1 - the /System llm switch is off: no probe, no deep chat, no flag acquired.
+			row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE, DETAIL_LLM_SYSTEM_OFF));
+			return row;
+		}
+		if(!ChatUtil.isConnectionEnabled(conn)) {
+			/// Tier 2 - this connection's own Enabled flag is off: no probe either.
+			row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE, DETAIL_LLM_CONNECTION_OFF));
 			return row;
 		}
 		if(deep) {
@@ -1358,12 +1363,16 @@ public final class SystemCheckUtil {
 		long start = System.currentTimeMillis();
 		/// The llm switch off: connection rows report disabled and nothing is probed (hasApiKey is still read).
 		final boolean llmOn = ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM);
+		/// Tier 2: a connection whose own Enabled flag is off is reported disabled and is not probed either.
 		final boolean doProbe = probe && llmOn;
+		List<Boolean> rowProbed = new ArrayList<>();
 		for(Map.Entry<Long, BaseRecord> e : byId.entrySet()) {
 			List<BaseRecord> r = refs.getOrDefault(e.getKey(), Collections.emptyList());
 			rows.add(connectionRow(e.getValue(), r, systemAdmin));
 			final long cid = e.getKey();
-			futures.add(probePool().submit(() -> doProbe ? probeConnection(user, cid, r) : secretFacts(user, cid)));
+			final boolean probeThis = doProbe && ChatUtil.isConnectionEnabled(e.getValue());
+			rowProbed.add(probeThis);
+			futures.add(probePool().submit(() -> probeThis ? probeConnection(user, cid, r) : secretFacts(user, cid)));
 		}
 		long deadline = start + (ConnectionProbeUtil.TIMEOUT_SECONDS + 1) * 1000L;
 		for(int i = 0; i < rows.size(); i++) {
@@ -1371,11 +1380,11 @@ public final class SystemCheckUtil {
 			Map<String, Object> res = awaitMillis(futures.get(i), remaining, STATUS_FAIL);
 			Map<String, Object> row = rows.get(i);
 			applySecretFacts(row, res);
-			if(doProbe) {
+			if(rowProbed.get(i)) {
 				row.putAll(res);
 			}
 			else if(probe) {
-				row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE));
+				row.putAll(disabledResult(deep ? DEPTH_DEEP : DEPTH_PROBE, llmOn ? DETAIL_LLM_CONNECTION_OFF : DETAIL_LLM_SYSTEM_OFF));
 			}
 		}
 
@@ -1437,6 +1446,8 @@ public final class SystemCheckUtil {
 		row.put("dialect", lower(c.hasField(FieldNames.FIELD_DIALECT) ? c.getEnum(FieldNames.FIELD_DIALECT) : null));
 		row.put("upstream", lower(c.hasField(FieldNames.FIELD_UPSTREAM) ? c.getEnum(FieldNames.FIELD_UPSTREAM) : null));
 		row.put("hasApiKey", false);
+		/// The object-level (tier 2) LLM switch of this connection.
+		row.put("enabled", ChatUtil.isConnectionEnabled(c));
 		List<String> names = new ArrayList<>();
 		for(BaseRecord cfg : refs) {
 			String n = cfg.get(FieldNames.FIELD_NAME);
@@ -1658,9 +1669,17 @@ public final class SystemCheckUtil {
 		return c;
 	}
 
+	/// Tier-1 text (/System llm off) and tier-2 text (this connection's own Enabled flag off). Both say which tier.
+	public static final String DETAIL_LLM_SYSTEM_OFF = "Turned off at the deployment level: the /System llm service switch is off (Admin > Service Status)";
+	public static final String DETAIL_LLM_CONNECTION_OFF = "Turned off at the connection level: this connection's Enabled flag is off (anyone who can edit the connection can turn it on)";
+
 	private static Map<String, Object> disabledResult(String depth) {
+		return disabledResult(depth, DETAIL_LLM_SYSTEM_OFF);
+	}
+
+	private static Map<String, Object> disabledResult(String depth, String detail) {
 		Map<String, Object> r = probeResult(depth);
-		result(r, STATUS_DISABLED, REASON_DISABLED, "The llm service is turned off for this deployment", 0L);
+		result(r, STATUS_DISABLED, REASON_DISABLED, detail, 0L);
 		return r;
 	}
 

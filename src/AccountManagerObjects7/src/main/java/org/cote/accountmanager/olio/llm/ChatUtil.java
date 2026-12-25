@@ -854,7 +854,8 @@ public class ChatUtil {
 		/// "[summary-pending]" placeholder below - a placeholder written here would stop auto-summarize from ever
 		/// retrying. The entry points (/summarize/retry, VectorService.summarize, autoSummarize's quiet check)
 		/// refuse or skip earlier; this only catches races and other callers.
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING, ServerConfigUtil.SERVER_LLM);
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
+		requireLlmEnabled(user, chatConfig);
 		if (progress == null) progress = new SummarizeProgress();
 		logger.info("Creating summary ...");
 		String name = getSummaryName(ref);
@@ -1876,7 +1877,8 @@ public class ChatUtil {
 	///      NOT_FOUND, never a 503 that would confirm it exists;
 	///   2. build the OpenAIRequest (NO_REQUEST when that fails);
 	///   3. "[stop]" is a control signal and is EXEMPT from the switch (stopping a run must always work);
-	///   4. only then the deployment `llm` switch (DISABLED). EMULATOR-dialect chats are covered too.
+	///   4. only then BOTH llm tiers (DISABLED): the /System `llm` switch and the `enabled` flag on the
+	///      connection the chatRequest's chatConfig references (requireLlmEnabled). EMULATOR-dialect chats are covered too.
 	/// Callers add the uid to getChatTrack() and register async state only AFTER an ADMITTED result.
 	public static ChatAdmission admitChatRequest(BaseRecord user, String objectId, String message, Object data) {
 		if(user == null || objectId == null || objectId.isEmpty()) {
@@ -1899,11 +1901,163 @@ public class ChatUtil {
 		if("[stop]".equals(message)) {
 			return new ChatAdmission(ChatAdmission.Status.STOP, vChatReq, req, null);
 		}
-		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
-			return new ChatAdmission(ChatAdmission.Status.DISABLED, vChatReq, req,
-				new org.cote.accountmanager.exceptions.ServiceDisabledException(ServerConfigUtil.SERVER_LLM));
+		try {
+			requireLlmEnabled(user, vChatReq.getChatConfig());
+		}
+		catch(org.cote.accountmanager.exceptions.ServiceDisabledException sde) {
+			return new ChatAdmission(ChatAdmission.Status.DISABLED, vChatReq, req, sde);
 		}
 		return new ChatAdmission(ChatAdmission.Status.ADMITTED, vChatReq, req, null);
+	}
+
+	// ───────────────────────────── LLM two-tier admission ─────────────────────────────
+	///
+	/// An LLM call is admitted only when BOTH tiers are on:
+	///   tier 1 - the /System `llm` deployment switch (ServerConfigUtil.isEnabled("llm"), 30 s cache);
+	///   tier 2 - the `enabled` field on the system.connection the chatConfig in use references. It is
+	///            toggled by anyone with UPDATE rights on that connection through normal PBAC
+	///            (PATCH /rest/model with identity + name + enabled); there is no special endpoint.
+	///
+	/// READ CHOICE (tier 2): a FRESH read on every admission (setCache(false)), as the caller, through
+	/// AccessPoint.find - the same read Chat.configureChat makes, so a caller who can chat can be checked.
+	/// No per-org or per-connection value is cached anywhere (architecture.md "Per-org config must never
+	/// be written to process-global state"); the value travels with the call. Cost: one indexed by-id read
+	/// per admission, which sits next to the chatConfig/connection reads every LLM call already makes.
+	/// A PATCH of `enabled` from any JVM is therefore seen by the next admission.
+	///
+	/// Call AFTER authorization/existence checks and chatConfig resolution, BEFORE the first external call
+	/// or job submit, and never inside a job body or node executor.
+
+	public static final String MSG_NO_CHAT_CONFIG = "No chat configuration is available for this request; an LLM call needs a chat configuration with an enabled connection.";
+
+	/// Refuse (ServiceDisabledException, service "llm") unless both tiers are on for chatConfig.
+	/// Returns the projected connection (id, groupId, name, enabled) on success.
+	public static BaseRecord requireLlmEnabled(BaseRecord user, BaseRecord chatConfig) {
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		return requireLlmConnectionEnabled(user, chatConfig);
+	}
+
+	/// For paths where a chatConfig is OPTIONAL and a null one means "no LLM call is made" (ChapBook create /
+	/// render with no config fall back to stored or stanza-excerpt prompts): tier 1 is always required (the
+	/// pre-existing contract of those paths), tier 2 only when a chatConfig will actually be used.
+	public static void requireLlmEnabledIfConfigured(BaseRecord user, BaseRecord chatConfig) {
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		if(chatConfig != null) {
+			requireLlmConnectionEnabled(user, chatConfig);
+		}
+	}
+
+	/// Non-throwing twin for quiet skips (autoSummarize, background triggers). Logs the reason at INFO.
+	public static boolean isLlmEnabled(BaseRecord user, BaseRecord chatConfig) {
+		try {
+			requireLlmEnabled(user, chatConfig);
+			return true;
+		}
+		catch(org.cote.accountmanager.exceptions.ServiceDisabledException e) {
+			logger.info("[SERVICE-GATE] llm=off (tier=" + e.getTier() + "): " + e.getMessage());
+			return false;
+		}
+	}
+
+	/// Tier 2 only. Exposed for SystemCheckUtil and tests; callers admitting an LLM call use requireLlmEnabled.
+	public static BaseRecord requireLlmConnectionEnabled(BaseRecord user, BaseRecord chatConfig) {
+		final String svc = ServerConfigUtil.SERVER_LLM;
+		final String tier = org.cote.accountmanager.exceptions.ServiceDisabledException.TIER_CONNECTION;
+		if(chatConfig == null) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier, MSG_NO_CHAT_CONFIG);
+		}
+		String cfgName = chatConfig.hasField(FieldNames.FIELD_NAME) ? chatConfig.get(FieldNames.FIELD_NAME) : null;
+		BaseRecord connRef = null;
+		if(chatConfig.hasField("connection")) {
+			connRef = chatConfig.get("connection");
+		}
+		else {
+			/// A partial chatConfig (a nested, common-fields-only projection) does not carry the FK. Re-read
+			/// just the FK as the caller.
+			BaseRecord cfg = loadChatConfigConnectionRef(user, chatConfig);
+			if(cfg != null) {
+				connRef = cfg.get("connection");
+				if(cfgName == null && cfg.hasField(FieldNames.FIELD_NAME)) {
+					cfgName = cfg.get(FieldNames.FIELD_NAME);
+				}
+			}
+		}
+		long connId = 0L;
+		if(connRef != null && connRef.hasField(FieldNames.FIELD_ID)) {
+			Long cid = connRef.get(FieldNames.FIELD_ID);
+			connId = (cid != null ? cid : 0L);
+		}
+		String cfgLabel = (cfgName != null ? " '" + cfgName + "'" : "");
+		if(connId <= 0L) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
+				"This chat configuration" + cfgLabel + " has no connection; link a system.connection and enable it.");
+		}
+		BaseRecord conn = loadConnectionSwitch(user, connId);
+		if(conn == null) {
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
+				"The connection of chat configuration" + cfgLabel + " could not be loaded (it is missing or you cannot read it); link a readable system.connection and enable it.");
+		}
+		boolean enabled = isConnectionEnabled(conn);
+		if(!enabled) {
+			String connName = conn.get(FieldNames.FIELD_NAME);
+			throw new org.cote.accountmanager.exceptions.ServiceDisabledException(svc, tier,
+				"The LLM connection '" + connName + "' used by chat configuration" + cfgLabel
+				+ " is turned off. Anyone who can edit that connection can turn it on (set Enabled on the connection).");
+		}
+		return conn;
+	}
+
+	/// The tier-2 flag of an already-loaded connection (null / absent field reads false: fail-closed).
+	public static boolean isConnectionEnabled(BaseRecord conn) {
+		if(conn == null || !conn.hasField(FieldNames.FIELD_ENABLED)) {
+			return false;
+		}
+		Boolean b = conn.get(FieldNames.FIELD_ENABLED);
+		return (b != null && b);
+	}
+
+	/// Fresh (uncached) read of id/groupId/name/enabled for one connection, as the caller. A null user
+	/// (internal callers with no principal, e.g. a worker that lost its owner) reads through the search
+	/// directly; that read returns nothing but the flag and name to the gate.
+	public static BaseRecord loadConnectionSwitch(BaseRecord user, long connId) {
+		Query cq = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_ID, connId);
+		cq.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_ENABLED });
+		cq.setCache(false);
+		try {
+			if(user != null) {
+				return IOSystem.getActiveContext().getAccessPoint().find(user, cq);
+			}
+			return IOSystem.getActiveContext().getSearch().findRecord(cq);
+		}
+		catch(Exception e) {
+			logger.warn("Failed to read the connection switch (id=" + connId + "): " + e.getMessage());
+			return null;
+		}
+	}
+
+	private static BaseRecord loadChatConfigConnectionRef(BaseRecord user, BaseRecord chatConfig) {
+		Query q = null;
+		if(chatConfig.hasField(FieldNames.FIELD_ID) && chatConfig.get(FieldNames.FIELD_ID) != null && (long)chatConfig.get(FieldNames.FIELD_ID) > 0L) {
+			q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, (long)chatConfig.get(FieldNames.FIELD_ID));
+		}
+		else if(chatConfig.hasField(FieldNames.FIELD_OBJECT_ID) && chatConfig.get(FieldNames.FIELD_OBJECT_ID) != null) {
+			q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_OBJECT_ID, (String)chatConfig.get(FieldNames.FIELD_OBJECT_ID));
+		}
+		if(q == null) {
+			return null;
+		}
+		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_NAME, "connection" });
+		q.setCache(false);
+		try {
+			if(user != null) {
+				return IOSystem.getActiveContext().getAccessPoint().find(user, q);
+			}
+			return IOSystem.getActiveContext().getSearch().findRecord(q);
+		}
+		catch(Exception e) {
+			logger.warn("Failed to read the chatConfig connection reference: " + e.getMessage());
+			return null;
+		}
 	}
 
 	public static BaseRecord getConfig(BaseRecord user, String modelName, String objectId, String name) {

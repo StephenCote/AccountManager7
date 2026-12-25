@@ -27,6 +27,7 @@ import org.cote.accountmanager.record.RecordDeserializerConfig;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.util.ServerConfigUtil;
+import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.service.util.ServiceUtil;
 
 import jakarta.annotation.security.DeclareRoles;
@@ -656,7 +657,8 @@ public class GameService {
 		}
 
 		/// llm switch after the 400 / 404 checks, before the LLM turn.
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		/// Both llm tiers against the chatConfig the turn will use (none = no server, refused with a clear message).
+		ChatUtil.requireLlmEnabled(user, chatConfig);
 		Map<String, Object> result = GameUtil.chat(octx, actor, target, message, chatConfig);
 		if(result.containsKey("error")) {
 			return Response.status(500).entity(JSONUtil.exportObject(result)).build();
@@ -1046,7 +1048,8 @@ public class GameService {
 		}
 
 		/// llm switch after the 400 / 404 checks, before the evaluation LLM call.
-		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		/// Both llm tiers against the chatConfig the turn will use (none = no server, refused with a clear message).
+		ChatUtil.requireLlmEnabled(user, chatConfig);
 		Map<String, Object> result = GameUtil.concludeChat(octx, user, actor, target, messages, chatConfig);
 		if(result == null) {
 			return Response.status(500).entity("{\"error\":\"Failed to evaluate chat\"}").build();

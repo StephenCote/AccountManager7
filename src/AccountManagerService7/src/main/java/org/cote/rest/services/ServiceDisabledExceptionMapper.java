@@ -27,7 +27,7 @@ public class ServiceDisabledExceptionMapper implements ExceptionMapper<ServiceDi
 
 	@Override
 	public Response toResponse(ServiceDisabledException e) {
-		logger.info("[SERVICE-GATE] " + e.getService() + "=off: request refused (503)");
+		logger.info("[SERVICE-GATE] " + e.getService() + "=off (tier=" + e.getTier() + "): request refused (503)");
 		return Response.status(ServiceDisabledException.STATUS)
 			.type(MediaType.APPLICATION_JSON)
 			.entity(toJson(e))
@@ -40,6 +40,7 @@ public class ServiceDisabledExceptionMapper implements ExceptionMapper<ServiceDi
 		body.put("error", e.getMessage());
 		body.put("reason", ServiceDisabledException.REASON);
 		body.put("service", e.getService());
+		body.put("tier", e.getTier());
 		return JSONUtil.exportObject(body);
 	}
 }

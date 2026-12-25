@@ -37,6 +37,7 @@ import org.cote.accountmanager.olio.illustration.SwarmModelInventory;
 import org.cote.accountmanager.olio.NarrativeUtil;
 import org.cote.accountmanager.olio.llm.SummarizeProgress;
 import org.cote.accountmanager.olio.schema.OlioFieldNames;
+import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.olio.sd.PbCalibrationUtil;
 import org.cote.accountmanager.olio.sd.SDAPIEnumType;
@@ -685,6 +686,45 @@ public class PbServiceFacade {
 	}
 
 	/**
+	 * {@link #requireService} for a set that may include {@code llm}: {@code llm} is checked on BOTH tiers
+	 * ({@link ChatUtil#requireLlmEnabled}) against the chatConfig the operation will actually use - {@code chatConfig}
+	 * when the caller resolved one, otherwise the {@code generalChat} fallback every PictureBook LLM call applies
+	 * to a null config ({@code PictureBookUtil.callLlm}); every other service is tier 1 only. Services are checked
+	 * in the given order, so the first one off is the one reported.
+	 */
+	static void requireServiceFor(BaseRecord user, BaseRecord chatConfig, String... services) {
+		if(services == null) {
+			return;
+		}
+		for(String s : services) {
+			if(ServerConfigUtil.SERVER_LLM.equals(s)) {
+				ChatUtil.requireLlmEnabled(user, (chatConfig != null ? chatConfig : PictureBookUtil.resolveExtractionChatConfig(user, null)));
+			}
+			else {
+				ServerConfigUtil.requireEnabled(s);
+			}
+		}
+	}
+
+	/**
+	 * LLM-only gate for an entry point that resolves its chatConfig BY NAME later (its own 404 for an unknown
+	 * name). A name that resolves is checked on both tiers; no name means generalChat; a name that does not
+	 * resolve is checked on tier 1 only so the entry point's own 404 still answers (a 503 never pre-empts it).
+	 */
+	static void requireLlmServiceByName(BaseRecord user, String chatConfigName) {
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_LLM);
+		if(chatConfigName != null && !chatConfigName.trim().isEmpty()) {
+			BaseRecord cfg = ChatUtil.resolveConfig(user, OlioModelNames.MODEL_CHAT_CONFIG, chatConfigName.trim(), null);
+			if(cfg == null) {
+				return;
+			}
+			ChatUtil.requireLlmEnabled(user, cfg);
+			return;
+		}
+		requireServiceFor(user, null, ServerConfigUtil.SERVER_LLM);
+	}
+
+	/**
 	 * The services one node kind needs when it is executed on its own (requestRegenerate, testNode): the prompt
 	 * nodes are LLM calls; the image nodes are SD renders. Any other kind is refused later by the executor's
 	 * own 501, so it needs no service here.
@@ -715,7 +755,7 @@ public class PbServiceFacade {
 		requireBookUpdate(user, book, "regenerate a node");
 		BaseRecord workflow = requireWorkflow(user, book);
 		BaseRecord node = requireNodeOfBook(user, workflow, nodeObjectId);
-		requireService(servicesForNode(node));
+		requireServiceFor(user, null, servicesForNode(node));
 		/// Only a scene render node (V3 RENDER_PLAN, PB1 COMPOSITE) needs the style; a portrait, prompt or location
 		/// regenerate does not render a scene.
 		PbNodeTypeEnumType regenType = (node.hasField(OlioFieldNames.FIELD_PB_NODE_TYPE) ? node.getEnum(OlioFieldNames.FIELD_PB_NODE_TYPE) : null);
@@ -963,7 +1003,7 @@ public class PbServiceFacade {
 		requireRenderableStyle(user, book, "render a scene");
 		/// The submitted run plans the terminal's upstream closure, which can include SCENE_PROMPT /
 		/// LANDSCAPE_PROMPT (LLM) nodes as well as the SD renders.
-		requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+		requireServiceFor(user, cfg, ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		/// After the gates: the workflow and the scene's terminal are created on first use (P10-B 1), as the
 		/// book's updater - the same pattern executePlanScene has always followed for Plan & generate.
 		BaseRecord workflow = ensureWorkflow(user, book);
@@ -1154,7 +1194,7 @@ public class PbServiceFacade {
 			validateVariants(user, book, null, variants));
 		/// After the book gates, the no-scenes 409 and the request's own 404 / 400, before any node is materialized.
 		requireRenderableStyle(user, book, "render the book");
-		requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+		requireServiceFor(user, cfg, ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		BaseRecord workflow = ensureWorkflow(user, book);
 		List<Long> terminals = new ArrayList<>();
 		int materialized = 0;
@@ -1569,7 +1609,7 @@ public class PbServiceFacade {
 		BaseRecord workflow = requireWorkflow(user, book);
 		BaseRecord run = requireRunOfBook(user, workflow, runObjectId);
 		/// A resume is a NEW admission (the interrupted run's switches were checked when it was first submitted).
-		requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+		requireServiceFor(user, (run.hasField(OlioFieldNames.FIELD_PB_CHAT_CONFIG) ? run.get(OlioFieldNames.FIELD_PB_CHAT_CONFIG) : null), ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
 		return PbRenderJobUtil.resume(user, book, workflow, run, sdApiType, sdServer);
 	}
 
@@ -4602,7 +4642,7 @@ public class PbServiceFacade {
 		requireBookUpdate(user, book, "test a node");
 		BaseRecord workflow = requireWorkflow(user, book);
 		BaseRecord node = requireNodeOfBook(user, workflow, nodeObjectId);
-		requireService(servicesForNode(node));
+		requireServiceFor(user, null, servicesForNode(node));
 		return PbNodeExecutor.executeNode(user, book, workflow, node, sdApiType, sdServer);
 	}
 
@@ -4778,7 +4818,7 @@ public class PbServiceFacade {
 			String chatConfigName) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "describe a location");
-		requireService(ServerConfigUtil.SERVER_LLM);
+		requireLlmServiceByName(user, chatConfigName);
 		PbLocationUtil.DescribeResult r = PbLocationUtil.describeLocation(user, book, locationObjectId, chatConfigName);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -4919,7 +4959,7 @@ public class PbServiceFacade {
 	public static Map<String, Object> proposeLocations(BaseRecord user, String bookObjectId, String chatConfigName) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "propose locations");
-		requireService(ServerConfigUtil.SERVER_LLM);
+		requireLlmServiceByName(user, chatConfigName);
 		PbLocationUtil.LocationPassResult r = PbLocationUtil.proposeLocations(user, book, chatConfigName);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -4936,7 +4976,7 @@ public class PbServiceFacade {
 	public static Map<String, Object> requestProposeLocations(BaseRecord user, String bookObjectId, String chatConfigName) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "propose locations");
-		requireService(ServerConfigUtil.SERVER_LLM);
+		requireLlmServiceByName(user, chatConfigName);
 		return PbComposeJobUtil.submitProposeLocations(user, book, chatConfigName);
 	}
 
@@ -4974,10 +5014,11 @@ public class PbServiceFacade {
 		}
 		/// Compose is an LLM pass; a quick start also renders the composed scenes (SD).
 		if(quickStart) {
-			requireService(ServerConfigUtil.SERVER_LLM, ServerConfigUtil.SERVER_SD);
+			requireLlmServiceByName(user, chatConfigName);
+			requireService(ServerConfigUtil.SERVER_SD);
 		}
 		else {
-			requireService(ServerConfigUtil.SERVER_LLM);
+			requireLlmServiceByName(user, chatConfigName);
 		}
 		return PbComposeJobUtil.submitCompose(user, book, quickStart, force, chatConfigName, sdApiType, sdServer, dataPath);
 	}
@@ -5003,7 +5044,7 @@ public class PbServiceFacade {
 		BaseRecord scene = requireSceneOfBook(user, book, sceneObjectId);
 		PbComposeJobUtil.requireNotComposing(bookObjectId);
 		BaseRecord cfg = PbComposeJobUtil.resolveChatConfig(user, chatConfigName);
-		requireService(ServerConfigUtil.SERVER_LLM);
+		requireServiceFor(user, cfg, ServerConfigUtil.SERVER_LLM);
 		PbComposeUtil.ComposeResult r = PbComposeUtil.composeSceneMigratedFirst(user, book, scene, cfg, force, null, dataPath);
 		PbComposeUtil.staleAfterCompose(user, scene, r);
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -5049,7 +5090,7 @@ public class PbServiceFacade {
 		if(PictureBookUtil.findWork(user, workObjectId) == null) {
 			throw new PictureBookException(404, "Work not found");
 		}
-		requireService(ServerConfigUtil.SERVER_LLM);
+		requireLlmServiceByName(user, chatConfigName);
 		BaseRecord meta = PictureBookUtil.createFromScenes(user, workObjectId, chatConfigName, genre, bookName, sceneList,
 			charDataList, dataPath, pb2BookObjectId);
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -6016,7 +6057,7 @@ public class PbServiceFacade {
 			String chatConfigName, String dataPath) {
 		BaseRecord book = requireBook(user, bookObjectId);
 		requireBookUpdate(user, book, "modify the wardrobe");
-		requireService(ServerConfigUtil.SERVER_LLM);
+		requireLlmServiceByName(user, chatConfigName);
 		PbWardrobeUtil.CreateResult r = PbWardrobeUtil.createAlternate(user, book, characterObjectId, description, chatConfigName, dataPath);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("bookObjectId", book.get(FieldNames.FIELD_OBJECT_ID));
@@ -6654,7 +6695,7 @@ public class PbServiceFacade {
 		else if(mode == PbCoverUtil.Mode.AUTO) {
 			cfg = PbComposeJobUtil.resolveChatConfig(user, chatConfigName);
 			/// Only the AUTO mode composes the cover with the LLM; FROM_SCENE / BLANK are DB-only.
-			requireService(ServerConfigUtil.SERVER_LLM);
+			requireServiceFor(user, cfg, ServerConfigUtil.SERVER_LLM);
 		}
 		PbCoverUtil.CoverResult r = PbCoverUtil.getCreate(user, book, purpose, mode, sceneObjectId, cfg, dataPath);
 		Map<String, Object> out = new LinkedHashMap<>();

@@ -23,6 +23,7 @@ import org.cote.accountmanager.exceptions.FactoryException;
 import org.cote.accountmanager.exceptions.FieldException;
 import org.cote.accountmanager.exceptions.ServiceDisabledException;
 import org.cote.accountmanager.util.ServerConfigUtil;
+import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.exceptions.ModelNotFoundException;
 import org.cote.accountmanager.exceptions.ValueException;
 import org.cote.accountmanager.io.IOSystem;
@@ -331,9 +332,13 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 
 		/// llm switch after validation and config resolution, before the chain starts. The refusal goes out on
 		/// the chain's own error channel (the fixed, URL-free ServiceDisabledException message).
-		if (!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_LLM)) {
-			logger.warn("[SERVICE-GATE] llm=off: chain refused");
-			chirpUser(user, new String[] {"chainEvent", "chainError", ServiceDisabledException.messageFor(ServerConfigUtil.SERVER_LLM)});
+		/// Both llm tiers: the /System llm switch and the `enabled` flag on the chatConfig's connection.
+		try {
+			ChatUtil.requireLlmEnabled(user, chatConfig);
+		}
+		catch (ServiceDisabledException sde) {
+			logger.warn("[SERVICE-GATE] llm=off (tier=" + sde.getTier() + "): chain refused");
+			chirpUser(user, new String[] {"chainEvent", "chainError", sde.getMessage()});
 			return;
 		}
 

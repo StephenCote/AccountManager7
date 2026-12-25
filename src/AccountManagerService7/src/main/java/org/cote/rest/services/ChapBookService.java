@@ -290,7 +290,7 @@ public class ChapBookService {
 
         // Admission after chatConfig resolution: >=1 readable poem (404) -> llm switch (503); before submit/sync.
         try {
-            ChapBookUtil.checkCreateAdmission(user, poemObjectIds);
+            ChapBookUtil.checkCreateAdmission(user, poemObjectIds, chatConfig);
         } catch (PictureBookException e) {
             return errorResponse(e.getStatus(), e.getMessage());
         }

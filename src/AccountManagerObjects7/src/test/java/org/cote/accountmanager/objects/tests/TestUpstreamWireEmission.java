@@ -215,6 +215,8 @@ public class TestUpstreamWireEmission extends BaseTest {
 		assertNotNull("connection factory newInstance returned null", c);
 		c.set("serverUrl", serverUrl);
 		c.set("requestTimeout", REQUEST_TIMEOUT_SEC);
+		/// LLM tier 2: the test's own connection is enabled (the /System llm master is not auto-enabled).
+		c.set(FieldNames.FIELD_ENABLED, true);
 		c.set(FieldNames.FIELD_DIALECT, dialect);
 		if (upstream != null) {
 			c.set(FieldNames.FIELD_UPSTREAM, upstream);

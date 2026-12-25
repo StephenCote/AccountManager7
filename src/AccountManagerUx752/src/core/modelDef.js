@@ -8914,7 +8914,7 @@
           "name": "enabled",
           "type": "boolean",
           "default": false,
-          "description": "Deployment service switch. Meaningful ONLY on the seven /System /Library/Connections records named llm, sd, face, tag, voice.tts, voice.stt and embedding; INERT on every other (per-organization) connection. Off by default: a switched-off service is refused (503 service_disabled). A change reaches the running server within 30 s (server configuration cache)."
+          "description": "Service switch, off by default. On the seven /System /Library/Connections records named llm, sd, face, tag, voice.tts, voice.stt and embedding it turns that service on or off for the whole deployment. On every other connection it is the second llm tier: an LLM call through a chatConfig's connection is refused unless this is on AND the /System llm switch is on. A switched-off service is refused (503 service_disabled). A change reaches the running server within 30 s (server configuration cache)."
         }
       ]
     },

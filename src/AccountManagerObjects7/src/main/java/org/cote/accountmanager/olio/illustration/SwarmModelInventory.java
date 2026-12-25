@@ -8,6 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.cote.accountmanager.olio.sd.SDAPIEnumType;
 import org.cote.accountmanager.olio.sd.SDUtil;
+import org.cote.accountmanager.util.ServerConfigUtil;
 
 /// A Swarm server's installed-checkpoint list as a ModelInventory, cached per server URL for
 /// TTL_MS (PictureBook V3 design §16, §10.2 decision 11). The cache is keyed by server, holds only
@@ -51,6 +52,14 @@ public final class SwarmModelInventory implements ModelInventory {
 			return ModelInventory.unavailable(server, "installed-model inventory is only available for SWARM servers");
 		}
 		String key = server.trim();
+		/// sd switch off: never reach the server. Degrade to an UNAVAILABLE inventory - the same shape a read
+		/// failure produces, which every caller already handles (dry compiles such as planScene / planCover keep
+		/// working with "inventory unavailable" instead of being refused). Not cached, so it recovers the moment
+		/// sd is switched back on. The render paths that would actually USE the server are refused earlier by
+		/// their own sd gates.
+		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_SD)) {
+			return ModelInventory.unavailable(key, "Image generation (SD) is turned off for this deployment, so the installed-model list is unavailable");
+		}
 		long now = System.currentTimeMillis();
 		SwarmModelInventory cached = CACHE.get(key);
 		if(cached != null && (now - cached.fetchedAt) < TTL_MS) {

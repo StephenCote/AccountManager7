@@ -4,7 +4,7 @@
  * (core/serviceSwitches.js), the Service Status client + view additions (switch column, switch-only rows,
  * disabled chip, Test/Deep disabled, toggle then re-run, /System-only toggling), the banner's "disabled is not
  * degraded" invariant, the setup wizard's Services payload, the generic connection editor's `enabled`
- * visibility, and the 503 service_disabled handling in am7client and the PictureBook workflow client.
+ * field (shown on every connection: two tiers for llm, Stephen 2026-12-24), and the 503 service_disabled handling in am7client and the PictureBook workflow client.
  *
  * The backend is not deployed yet: these are client-side tests against the plan's REST contract. They do not
  * exercise the server; e2e/serviceSwitches.spec.js is what will.
@@ -128,17 +128,18 @@ describe('core/serviceSwitches', () => {
         expect(serviceDisabledMessage({ error: 'x' }, 'fallback')).toBe('fallback');
     });
 
-    it('isDeploymentConnection: /System org + /Library/Connections + a switch name, nothing else', async () => {
-        let { isDeploymentConnection } = await import('../core/serviceSwitches.js');
-        let rec = { name: 'sd', groupPath: '/Library/Connections' };
-        expect(isDeploymentConnection(rec, '/System')).toBe(true);
-        expect(isDeploymentConnection(Object.assign({ organizationPath: '/System' }, rec), '/Development')).toBe(true);
-        expect(isDeploymentConnection(Object.assign({ organizationPath: '/Development' }, rec), '/System')).toBe(false);
-        expect(isDeploymentConnection(rec, '/Development')).toBe(false);
-        expect(isDeploymentConnection({ name: 'Local Ollama', groupPath: '/Library/Connections' }, '/System')).toBe(false);
-        expect(isDeploymentConnection({ name: 'sd', groupPath: '/home/admin/Connections' }, '/System')).toBe(false);
-        expect(isDeploymentConnection({ name: 'llm', groupPath: '/Library/Connections' }, '/System')).toBe(true);
-        expect(isDeploymentConnection(null, '/System')).toBe(false);
+    it('llm second tier: the connection-specific server sentence is shown verbatim; the llm fallback names both tiers', async () => {
+        let { serviceDisabledInfo, defaultDisabledMessage } = await import('../core/serviceSwitches.js');
+        let connOff = { error: "Connection 'e2e-chapbook-conn' is disabled. Anyone who can edit it can turn on Enabled.", reason: 'service_disabled', service: 'llm' };
+        expect(serviceDisabledInfo(httpError(503, connOff))).toEqual({ service: 'llm', message: connOff.error });
+        let noConn = { error: 'This chat configuration has no connection.', reason: 'service_disabled', service: 'llm' };
+        expect(serviceDisabledInfo(JSON.stringify(noConn))).toEqual({ service: 'llm', message: noConn.error });
+        // no sentence: the client cannot tell which tier refused, so it must not claim "for this deployment"
+        let fb = defaultDisabledMessage('llm');
+        expect(fb).toMatch(/Admin > Service Status/);
+        expect(fb).toMatch(/connection is not Enabled/);
+        expect(fb).not.toMatch(/turned off for this deployment/);
+        expect(serviceDisabledInfo({ reason: 'service_disabled', service: 'llm' }).message).toBe(fb);
     });
 });
 
@@ -402,8 +403,8 @@ describe('setup Services step', () => {
 
 // ── Generic connection editor ───────────────────────────────────────
 
-describe('connection editor: enabled is shown only on deployment switch records', () => {
-    it('modelDef carries enabled (boolean, default false) and forms.connection hides it elsewhere', async () => {
+describe('connection editor: enabled is shown on every connection', () => {
+    it('modelDef carries enabled (boolean, default false) and forms.connection shows it on deployment and per-org records alike', async () => {
         let { am7model } = await import('../core/model.js');
         await import('../core/formDef.js');
         let { am7view } = await import('../core/view.js');
@@ -416,19 +417,20 @@ describe('connection editor: enabled is shown only on deployment switch records'
 
         let fv = am7model.forms.connection.fields.enabled;
         expect(fv).toBeDefined();
-        expect(typeof fv.showWhen).toBe('function');
+        expect(fv.label).toBe('Enabled');
+        expect(fv.showWhen).toBeUndefined();
+        expect(am7view.getFormatForType(f.type)).toBe('checkbox');
 
         // main.js wires am7model._page = page at startup; do the same here.
         let prevPage = am7model._page;
         am7model._page = page;
         let prevUser = page.user;
         try {
-            page.user = { organizationPath: '/System' };
-            expect(am7view.showField({ entity: { name: 'sd', groupPath: '/Library/Connections' } }, fv)).toBe(true);
-            expect(am7view.showField({ entity: { name: 'Local Ollama', groupPath: '/Library/Connections' } }, fv)).toBe(false);
-            page.user = { organizationPath: '/Development' };
-            expect(am7view.showField({ entity: { name: 'sd', groupPath: '/Library/Connections' } }, fv)).toBe(false);
-            // other connection fields are unaffected
+            for (let org of ['/System', '/Development']) {
+                page.user = { organizationPath: org };
+                expect(am7view.showField({ entity: { name: 'sd', groupPath: '/Library/Connections' } }, fv)).toBe(true);
+                expect(am7view.showField({ entity: { name: 'Local Ollama', groupPath: '/home/e2etest_shared/Chat' } }, fv)).toBe(true);
+            }
             expect(am7view.showField({ entity: { name: 'x' } }, am7model.forms.connection.fields.serverUrl)).toBe(true);
         } finally {
             page.user = prevUser;

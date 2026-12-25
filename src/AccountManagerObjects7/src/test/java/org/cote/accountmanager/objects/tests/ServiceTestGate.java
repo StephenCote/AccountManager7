@@ -88,9 +88,49 @@ public class ServiceTestGate {
 		return (sysOctx != null ? sysOctx.getAdminUser() : null);
 	}
 
-	/// Current state of all seven switches, for restore-in-finally.
+	/// A switch snapshot that also remembers WHICH of the seven /System records existed. setEnabled CREATES a
+	/// missing record, so restoring the flags alone would leave rows behind that did not exist before the test
+	/// (TestServerConfigUtil asserts the 'tag' record is absent) - restore() deletes those, the same approach
+	/// TestServiceSwitch.removeCreatedRecords uses.
+	public static final class Snapshot extends java.util.LinkedHashMap<String, Boolean> {
+		private static final long serialVersionUID = 1L;
+		private final java.util.Set<String> existing = new java.util.HashSet<>();
+		public java.util.Set<String> getExisting() {
+			return existing;
+		}
+	}
+
+	/// Current state of all seven switches (and which records exist), for restore-in-finally.
 	public static Map<String, Boolean> snapshot() {
-		return ServerConfigUtil.listServiceSwitches();
+		Snapshot s = new Snapshot();
+		s.putAll(ServerConfigUtil.listServiceSwitches());
+		for(String n : ServerConfigUtil.SERVICE_NAMES) {
+			if(deploymentRecord(n) != null) {
+				s.getExisting().add(n);
+			}
+		}
+		return s;
+	}
+
+	/// The /System /Library/Connections record for one service name (identity fields only), or null. Uncached.
+	public static BaseRecord deploymentRecord(String name) {
+		BaseRecord admin = systemAdmin();
+		if(admin == null) {
+			return null;
+		}
+		BaseRecord dir = org.cote.accountmanager.olio.llm.ChatLibraryUtil.findLibraryDir(admin, org.cote.accountmanager.olio.llm.ChatLibraryUtil.LIBRARY_CONNECTIONS);
+		if(dir == null) {
+			return null;
+		}
+		org.cote.accountmanager.io.Query q = org.cote.accountmanager.io.QueryUtil.createQuery(org.cote.accountmanager.schema.ModelNames.MODEL_CONNECTION,
+			org.cote.accountmanager.schema.FieldNames.FIELD_NAME, name);
+		q.field(org.cote.accountmanager.schema.FieldNames.FIELD_GROUP_ID, dir.get(org.cote.accountmanager.schema.FieldNames.FIELD_ID));
+		q.field(org.cote.accountmanager.schema.FieldNames.FIELD_ORGANIZATION_ID, admin.get(org.cote.accountmanager.schema.FieldNames.FIELD_ORGANIZATION_ID));
+		q.setRequest(new String[] { org.cote.accountmanager.schema.FieldNames.FIELD_ID, org.cote.accountmanager.schema.FieldNames.FIELD_OBJECT_ID,
+			org.cote.accountmanager.schema.FieldNames.FIELD_GROUP_ID, org.cote.accountmanager.schema.FieldNames.FIELD_ORGANIZATION_ID,
+			org.cote.accountmanager.schema.FieldNames.FIELD_NAME });
+		q.setCache(false);
+		return IOSystem.getActiveContext().getSearch().findRecord(q);
 	}
 
 	/// Set one switch as the /System administrator. Returns the write result (callers assert on it).
@@ -117,6 +157,30 @@ public class ServiceTestGate {
 				logger.error("Failed to restore service switch " + e.getKey() + "=" + want);
 				ok = false;
 			}
+		}
+		/// Record existence: delete any /System service record setEnabled created during the test.
+		if(snapshot instanceof Snapshot) {
+			java.util.Set<String> pre = ((Snapshot) snapshot).getExisting();
+			BaseRecord admin = systemAdmin();
+			for(String n : ServerConfigUtil.SERVICE_NAMES) {
+				if(pre.contains(n)) {
+					continue;
+				}
+				BaseRecord rec = deploymentRecord(n);
+				if(rec == null) {
+					continue;
+				}
+				rec.setSchema(org.cote.accountmanager.schema.ModelNames.MODEL_CONNECTION);
+				if(admin == null || !IOSystem.getActiveContext().getAccessPoint().delete(admin, rec)) {
+					logger.error("Failed to delete the /System '" + n + "' record created during the test");
+					ok = false;
+				}
+				else {
+					logger.info("[SERVICE-GATE] removed the /System '" + n + "' record created during the test");
+				}
+				ServerConfigUtil.invalidate(n);
+			}
+			org.cote.accountmanager.util.SystemCheckUtil.invalidate();
 		}
 		return ok;
 	}
