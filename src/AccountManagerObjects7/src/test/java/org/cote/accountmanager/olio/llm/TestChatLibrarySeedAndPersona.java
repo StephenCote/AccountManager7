@@ -241,6 +241,14 @@ public class TestChatLibrarySeedAndPersona extends BaseTest {
 	@Test
 	public void customizeCreatesTheDragonPairAndAPersonalOpenChat() throws Exception {
 		BaseRecord u = seededUser();
+		/// Start from "no personal Open Chat" (like chatMemoryStatus.spec.js), so a copy left by an earlier run —
+		/// possibly pointing at a previous default character — is not reused and the create path is exercised.
+		BaseRecord chatDir = IOSystem.getActiveContext().getPathUtil().findPath(u, org.cote.accountmanager.schema.ModelNames.MODEL_GROUP,
+			ChatPersonaUtil.CHAT_PATH, "DATA", u.get(FieldNames.FIELD_ORGANIZATION_ID));
+		if (chatDir != null) {
+			BaseRecord prior = ChatPersonaUtil.findChatConfig(u, chatDir, ChatLibraryUtil.OPEN_CHAT_NAME);
+			if (prior != null) assertTrue("fixture delete of prior ~/Chat Open Chat", IOSystem.getActiveContext().getAccessPoint().delete(u, prior));
+		}
 		ChatPersonaUtil.Result r = ChatPersonaUtil.customizeOpenChat(u);
 		assertTrue("customize must succeed: " + r.toMap(), r.isOk());
 		String cfgOid = r.getChatConfig().get(FieldNames.FIELD_OBJECT_ID);
