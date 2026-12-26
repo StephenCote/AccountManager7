@@ -204,4 +204,50 @@ public class TestMultiAspectMemoryParser {
 		assertEquals("DECISION", r.get(0).memoryTypeName);
 		assertEquals("good one", r.get(0).content);
 	}
+
+	// ── reasoning-model output (2026-12-26: Senna/Stephen RPG chat) ──
+
+	/// Shape of the failing log line: a <think> block ahead of the JSON object.
+	/// Before the fix this parsed to 0 drafts.
+	@Test
+	public void parse_leadingThinkBlock() {
+		String in = "<think>We need to extract memory entries from this segment. The segment: Senna introduces herself"
+			+ " {not json} [also not json]. Stephen shows her a story called \"Catatone\".</think>\n"
+			+ "{\"new_fact\":{\"content\":\"Senna has a carbon-fiber robot leg.\",\"importance\":6},"
+			+ "\"decision\":null,\"tension\":null,"
+			+ "\"relationship_change\":{\"content\":\"Stephen shares his story Catatone with Senna.\",\"importance\":7}}";
+		List<AspectDraft> r = MultiAspectMemoryParser.parse(in);
+		assertEquals(2, r.size());
+		assertEquals("FACT", r.get(0).memoryTypeName);
+		assertEquals("RELATIONSHIP", r.get(1).memoryTypeName);
+	}
+
+	@Test
+	public void parse_thinkThenFencedJson() {
+		String in = "<think>reasoning</think>\n```json\n{\"decision\":{\"content\":\"d\",\"importance\":4}}\n```";
+		List<AspectDraft> r = MultiAspectMemoryParser.parse(in);
+		assertEquals(1, r.size());
+		assertEquals("DECISION", r.get(0).memoryTypeName);
+	}
+
+	@Test
+	public void parse_orphanCloseTag() {
+		String in = "We need to output JSON. Let's craft.</think>{\"tension\":{\"content\":\"t\",\"importance\":3}}";
+		List<AspectDraft> r = MultiAspectMemoryParser.parse(in);
+		assertEquals(1, r.size());
+		assertEquals("INSIGHT", r.get(0).memoryTypeName);
+	}
+
+	@Test
+	public void parse_surroundingProse() {
+		String in = "Here is the JSON:\n{\"new_fact\":{\"content\":\"f\",\"importance\":5}}\nHope that helps.";
+		assertEquals(1, MultiAspectMemoryParser.parse(in).size());
+	}
+
+	/// Output truncated mid-reasoning: no JSON exists, must not pick up braces from the reasoning.
+	@Test
+	public void parse_unclosedThinkIsEmpty() {
+		String in = "<think>We need {\"new_fact\":{\"content\":\"from reasoning\",\"importance\":5}} maybe";
+		assertTrue(MultiAspectMemoryParser.parse(in).isEmpty());
+	}
 }

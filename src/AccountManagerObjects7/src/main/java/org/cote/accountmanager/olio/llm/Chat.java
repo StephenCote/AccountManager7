@@ -3124,6 +3124,12 @@ public class Chat {
 		extractReq.setModel(amodel);
 		/// Lower temperature for factual extraction
 		try { extractReq.set("temperature", 0.3); } catch (Exception e) { /* ignore */ }
+		/// Extraction is structured JSON output; reasoning only spends the output budget and
+		/// prefixes the JSON with a <think> block. applyChatOptions copied the CHAT's
+		/// chatOptions.think (an RPG config with thinking on made every extraction think), so
+		/// force it off here. Only reaches the wire on an Ollama upstream (Chat.chatInternal
+		/// prunes `think` elsewhere) — the parser strips <think> for the other upstreams.
+		try { extractReq.set("think", false); } catch (Exception e) { /* field may not exist */ }
 
 		/// Ensure enough output room for extraction responses.
 		/// The default num_ctx/max_tokens from chatOptions may be too small, causing truncated output.

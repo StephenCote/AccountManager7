@@ -62,6 +62,32 @@ public final class MultiAspectMemoryParser {
 		return s.trim();
 	}
 
+	/// Remove an inline reasoning block. Hybrid reasoning models (qwen3, gpt-oss behind an
+	/// OpenAI-compatible proxy where `think` is pruned from the wire) put their chain-of-thought
+	/// in the content as `<think>...</think>` ahead of the JSON. Handles a paired block, an
+	/// orphan closing tag (everything up to the LAST `</think>` is reasoning — same rule as
+	/// PictureBookUtil.stripThink), and an unclosed opening tag (output truncated mid-reasoning:
+	/// nothing usable, returns "").
+	public static String stripThink(String body) {
+		if (body == null) return "";
+		String s = body.replaceAll("(?is)<think>.*?</think>", "");
+		int lastClose = s.toLowerCase().lastIndexOf("</think>");
+		if (lastClose >= 0) s = s.substring(lastClose + "</think>".length());
+		int open = s.toLowerCase().indexOf("<think>");
+		if (open >= 0) s = s.substring(0, open);
+		return s.trim();
+	}
+
+	/// Return the outermost `{...}` span, so prose before/after the object
+	/// ("Here is the JSON:", a trailing note) does not fail the parse.
+	public static String extractJsonObject(String body) {
+		if (body == null) return "";
+		int start = body.indexOf('{');
+		int end = body.lastIndexOf('}');
+		if (start < 0 || end <= start) return body.trim();
+		return body.substring(start, end + 1);
+	}
+
 	/// Parse a multi-aspect response body into a list of typed drafts.
 	/// Returns an empty list on:
 	///   - null / empty / whitespace input
@@ -69,10 +95,11 @@ public final class MultiAspectMemoryParser {
 	///   - non-object root
 	/// Aspects that are null, missing, malformed, or content-empty are
 	/// skipped individually (other valid aspects still get returned).
+	/// Tolerates a leading reasoning block, code fences, and surrounding prose.
 	public static List<AspectDraft> parse(String responseBody) {
 		List<AspectDraft> out = new ArrayList<>();
 		if (responseBody == null) return out;
-		String cleaned = stripCodeFences(responseBody);
+		String cleaned = extractJsonObject(stripCodeFences(stripThink(responseBody)));
 		if (cleaned.isEmpty()) return out;
 
 		JsonNode root;
