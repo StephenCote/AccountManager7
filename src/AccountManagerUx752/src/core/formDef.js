@@ -5120,6 +5120,10 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
     forms.promptSection = {
         label: "Section",
         format: "table",
+        /// tableListEditor opt-ins (2026-12-26): expand any section to read/copy all its fields without
+        /// editing, and open several section editors at once (Edit all / Save all / Cancel all).
+        expandAll: true,
+        multiEdit: true,
         commands: {
             new: { label: 'New', icon: 'add', altIcon: 'check', altCondition: ['edit'], function: 'newEntry', altFunction: 'checkEntry' },
             edit: { label: 'Edit', icon: 'edit', function: 'editEntry', condition: ['select'] },

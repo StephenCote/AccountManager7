@@ -13,6 +13,14 @@ function getClient() { return am7model._client; }
 function getPage() { return am7model._page; }
 
 // ── Per-field State ─────────────────────────────────────────────────
+//
+// Editors are tracked per entry (fs.editors: entryId -> { entry, index, instance, mode, snapshot }).
+// By default a field allows ONE open editor at a time and locks the other rows while it is open —
+// the original behaviour, unchanged for every table form. A form that sets `multiEdit: true` allows any
+// number of editors open at once (plus Edit all / Save all / Cancel all). A form that sets
+// `expandAll: true` makes every row expandable to a read-only view of ALL its form fields (not only the
+// three summary fields), with Expand all / Collapse all — so content can be read and copied without
+// opening an editor. Both flags were added 2026-12-26 for prompt-template sections (forms.promptSection).
 
 let fieldStates = {};
 let standardFuncs = ['newEntry', 'editEntry', 'checkEntry', 'deleteEntry', 'cancelEntry'];
@@ -27,19 +35,20 @@ function isStandardCrudForm(tableForm) {
 function getFieldState(fieldName) {
     if (!fieldStates[fieldName]) {
         fieldStates[fieldName] = {
-            activeId: null,
-            mode: 'closed',
             filterText: '',
             currentPage: 0,
             pageSize: 20,
-            editEntry: null,
-            editIndex: null,
-            editInstance: null,
+            editors: new Map(),
             highlightId: null,
             expandedIds: new Set()
         };
     }
     return fieldStates[fieldName];
+}
+
+/** True when opening another editor must be refused: single-edit forms allow one at a time. */
+function isLocked(fs, tableForm) {
+    return !(tableForm && tableForm.multiEdit) && fs.editors.size > 0;
 }
 
 function getEntryId(entry) {
@@ -59,6 +68,16 @@ function getSummaryFields(tableForm) {
         keys.unshift(nm);
     }
     return keys.slice(0, 3);
+}
+
+/** Fields shown when a row is expanded: all form fields for expandAll forms, else the summary fields. */
+function getExpandFields(tableForm) {
+    if (tableForm.expandAll) {
+        let keys = getSummaryFields(tableForm);
+        Object.keys(tableForm.fields).forEach(function(k) { if (keys.indexOf(k) < 0) keys.push(k); });
+        return keys;
+    }
+    return getSummaryFields(tableForm);
 }
 
 function formatSummaryValue(val) {
@@ -219,19 +238,28 @@ function renderPagination(filteredItems, fs) {
 
 // ── Editor Operations ───────────────────────────────────────────────
 
+function snapshotEntry(entry) {
+    try { return JSON.parse(JSON.stringify(entry)); } catch(e) { return null; }
+}
+
 function openEditor(fs, entry, index, ctx) {
     let tableForm = ctx.fieldView.form;
+    let id = getEntryId(entry);
+    if (fs.editors.has(id) || isLocked(fs, tableForm)) return;
     // Ensure schema is set on the entry (list serialization may strip it after first item)
     if (!entry[am7model.jsonModelKey]) {
         let tableType = resolveTableType(ctx);
         if (tableType) entry[am7model.jsonModelKey] = tableType;
     }
-    fs.editEntry = entry;
-    fs.editIndex = index;
-    fs.activeId = getEntryId(entry);
-    fs.highlightId = fs.activeId;
-    fs.editInstance = am7model.prepareInstance(entry, tableForm);
-    fs.mode = 'editing';
+    fs.editors.set(id, {
+        entry: entry,
+        index: index,
+        instance: am7model.prepareInstance(entry, tableForm),
+        mode: 'editing',
+        // textlist fields write to the entry as you type, so Cancel restores from this copy.
+        snapshot: snapshotEntry(entry)
+    });
+    fs.highlightId = id;
     m.redraw();
 }
 
@@ -243,6 +271,7 @@ function openNewEditor(fs, ctx) {
     let am7client = getClient();
     let page = getPage();
 
+    if (isLocked(fs, tableForm)) return;
     if (!entity || !entity[am7model.jsonModelKey]) {
         console.error("Entity not available");
         return;
@@ -266,46 +295,51 @@ function openNewEditor(fs, ctx) {
     entity[name].push(ne);
     if (ctx.inst && !ctx.inst.changes.includes(name)) ctx.inst.changes.push(name);
 
-    fs.editEntry = ne;
-    fs.editIndex = entity[name].length - 1;
-    fs.activeId = ne._localId;
-    fs.highlightId = fs.activeId;
-    fs.editInstance = am7model.prepareInstance(ne, tableForm);
-    fs.mode = 'creating';
+    fs.editors.set(ne._localId, {
+        entry: ne,
+        index: entity[name].length - 1,
+        instance: am7model.prepareInstance(ne, tableForm),
+        mode: 'creating',
+        snapshot: null
+    });
+    fs.highlightId = ne._localId;
     m.redraw();
 }
 
-function closeEditor(fs) {
-    fs.activeId = null;
-    fs.highlightId = null;
-    fs.editEntry = null;
-    fs.editIndex = null;
-    fs.editInstance = null;
-    fs.mode = 'closed';
+function closeEditor(fs, id) {
+    fs.editors.delete(id);
+    if (fs.highlightId === id) fs.highlightId = null;
     m.redraw();
 }
 
-function cancelEditor(fs, ctx) {
-    if (fs.mode === 'creating' && fs.editEntry) {
-        let name = ctx.useName;
-        let entity = ctx.entity;
-        if (entity && entity[name] && fs.editIndex !== null) {
-            entity[name].splice(fs.editIndex, 1);
+function cancelEditor(fs, id, ctx) {
+    let ed = fs.editors.get(id);
+    if (!ed) return;
+    let name = ctx.useName;
+    let entity = ctx.entity;
+    if (ed.mode === 'creating') {
+        // Look the entry up again: with several editors open, an earlier removal can shift indexes.
+        if (entity && entity[name]) {
+            let i = entity[name].indexOf(ed.entry);
+            if (i > -1) entity[name].splice(i, 1);
         }
+    } else if (ed.snapshot) {
+        Object.keys(ed.entry).forEach(function(k) { if (!(k in ed.snapshot)) delete ed.entry[k]; });
+        Object.assign(ed.entry, ed.snapshot);
     }
-    closeEditor(fs);
+    closeEditor(fs, id);
 }
 
-function extractEditorValues(fs, tableForm, tableType) {
-    let entry = fs.editEntry;
-    let einst = fs.editInstance;
+function extractEditorValues(id, ed, tableForm, tableType) {
+    let entry = ed.entry;
+    let einst = ed.instance;
 
     Object.keys(tableForm.fields).forEach(function(fk) {
         let tableFieldView = tableForm.fields[fk];
         let tableField = tableFieldView.field || am7model.getModelField(tableType, fk);
         if (!tableField) return;
 
-        let inputName = fk + "-tle-" + (fs.activeId || 'new');
+        let inputName = fk + "-tle-" + (id || 'new');
         let e = document.querySelector("[name='" + inputName + "']");
         if (!e) return;
         if (tableField.virtual) return;
@@ -371,13 +405,29 @@ function persistEntry(ctx, tableType, entry, tableForm) {
     return Promise.all(aP);
 }
 
-function saveEntry(fs, ctx) {
+function saveEntry(fs, id, ctx) {
+    let ed = fs.editors.get(id);
+    if (!ed) return Promise.resolve();
     let tableType = resolveTableType(ctx);
     let tableForm = ctx.fieldView.form;
-    extractEditorValues(fs, tableForm, tableType);
-    persistEntry(ctx, tableType, fs.editEntry, tableForm).then(function() {
-        closeEditor(fs);
+    extractEditorValues(id, ed, tableForm, tableType);
+    return persistEntry(ctx, tableType, ed.entry, tableForm).then(function() {
+        closeEditor(fs, id);
     });
+}
+
+function saveAll(fs, ctx) {
+    let ids = Array.from(fs.editors.keys());
+    // Sequential: each save reads its own inputs from the DOM, and persistEntry may hit the server.
+    return ids.reduce(function(p, id) { return p.then(function() { return saveEntry(fs, id, ctx); }); }, Promise.resolve());
+}
+
+function cancelAll(fs, ctx) {
+    Array.from(fs.editors.keys()).forEach(function(id) { cancelEditor(fs, id, ctx); });
+}
+
+function editAll(fs, items, ctx) {
+    items.forEach(function(entry) { openEditor(fs, entry, items.indexOf(entry), ctx); });
 }
 
 function deleteEntryDirect(fs, entry, index, ctx) {
@@ -386,14 +436,11 @@ function deleteEntryDirect(fs, entry, index, ctx) {
     let page = getPage();
     let aP = [];
 
-    // Close editor if deleting the entry being edited
-    if (fs.activeId === getEntryId(entry)) {
-        fs.activeId = null;
-        fs.highlightId = null;
-        fs.editEntry = null;
-        fs.editIndex = null;
-        fs.editInstance = null;
-        fs.mode = 'closed';
+    // Close the editor if deleting the entry being edited
+    let id = getEntryId(entry);
+    if (fs.editors.has(id)) {
+        fs.editors.delete(id);
+        if (fs.highlightId === id) fs.highlightId = null;
     }
 
     if (name === 'controls') {
@@ -428,40 +475,42 @@ function deleteEntryDirect(fs, entry, index, ctx) {
 
 // ── Rendering ───────────────────────────────────────────────────────
 
+function iconButton(icon, title, onclick, extraClass, attrs) {
+    return m("button", Object.assign({
+        class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" + (extraClass || ""),
+        title: title,
+        onclick: onclick
+    }, attrs || {}), m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, icon));
+}
+
 function renderListRow(entry, index, fs, tableForm, ctx) {
     let entryId = getEntryId(entry);
     let isHighlighted = (fs.highlightId === entryId);
-    let isExpanded = fs.expandedIds && fs.expandedIds.has(entryId);
+    let isEditing = fs.editors.has(entryId);
+    let isExpanded = !isEditing && fs.expandedIds && fs.expandedIds.has(entryId);
     let summaryFields = getSummaryFields(tableForm);
     let cmds = tableForm.commands || {};
     let hasEdit = !!cmds.edit;
     let hasDelete = !!cmds.delete;
-    let canExpand = hasLongValue(entry, summaryFields);
+    let canExpand = !isEditing && (tableForm.expandAll || hasLongValue(entry, summaryFields));
+    let locked = isLocked(fs, tableForm);
 
     let actions = [];
     if (canExpand) {
-        actions.push(m("button", {
-            class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300",
-            title: isExpanded ? "Collapse" : "Expand",
-            onclick: function(e) {
-                e.stopPropagation();
-                if (!fs.expandedIds) fs.expandedIds = new Set();
-                if (isExpanded) fs.expandedIds.delete(entryId);
-                else fs.expandedIds.add(entryId);
-                m.redraw();
-            }
-        }, m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, isExpanded ? "expand_less" : "expand_more")));
+        actions.push(iconButton(isExpanded ? "expand_less" : "expand_more", isExpanded ? "Collapse" : "Expand", function(e) {
+            e.stopPropagation();
+            if (!fs.expandedIds) fs.expandedIds = new Set();
+            if (isExpanded) fs.expandedIds.delete(entryId);
+            else fs.expandedIds.add(entryId);
+            m.redraw();
+        }, "", { "data-testid": "tle-expand" }));
     }
-    if (hasEdit) {
-        actions.push(m("button", {
-            class: "p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300",
-            title: "Edit",
-            onclick: function(e) {
-                e.stopPropagation();
-                if (fs.mode !== 'closed') return;
-                openEditor(fs, entry, index, ctx);
-            }
-        }, m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, "edit")));
+    if (hasEdit && !isEditing) {
+        actions.push(iconButton("edit", "Edit", function(e) {
+            e.stopPropagation();
+            if (locked) return;
+            openEditor(fs, entry, index, ctx);
+        }, locked ? " opacity-30 pointer-events-none" : "", { "data-testid": "tle-edit" }));
     }
     if (hasDelete) {
         actions.push(m("button", {
@@ -469,7 +518,7 @@ function renderListRow(entry, index, fs, tableForm, ctx) {
             title: "Delete",
             onclick: function(e) {
                 e.stopPropagation();
-                if (fs.mode !== 'closed' && fs.activeId !== entryId) return;
+                if (locked && !isEditing) return;
                 deleteEntryDirect(fs, entry, index, ctx);
             }
         }, m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, "delete")));
@@ -477,16 +526,23 @@ function renderListRow(entry, index, fs, tableForm, ctx) {
 
     let contentNode;
     if (isExpanded) {
-        let blocks = summaryFields.map(function(fk) {
+        let blocks = getExpandFields(tableForm).map(function(fk) {
             let val = formatExpandedValue(entry[fk]);
             if (!val) return null;
             let label = (tableForm.fields[fk] && tableForm.fields[fk].label) || fk;
             return m("div", { class: "mb-1.5 last:mb-0" }, [
                 m("div", { class: "text-xs font-medium text-gray-500 dark:text-gray-400 mb-0.5" }, label),
-                m("div", { class: "text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words leading-snug" }, val)
+                m("div", { class: "text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words leading-snug" + (tableForm.expandAll ? " select-text cursor-text font-mono" : "") }, val)
             ]);
         }).filter(function(b) { return b !== null; });
-        contentNode = m("div", { class: "flex-1 min-w-0" }, blocks.length ? blocks : m("span", { class: "text-sm italic text-gray-400" }, "(empty)"));
+        contentNode = m("div", {
+            class: "flex-1 min-w-0",
+            "data-testid": "tle-expanded",
+            // expandAll content is for reading/copying: selecting text must not toggle the row or
+            // (double-click to select a word) open the editor.
+            onclick: tableForm.expandAll ? function(e) { e.stopPropagation(); } : undefined,
+            ondblclick: tableForm.expandAll ? function(e) { e.stopPropagation(); } : undefined
+        }, blocks.length ? blocks : m("span", { class: "text-sm italic text-gray-400" }, "(empty)"));
     } else {
         let summaryParts = summaryFields.map(function(fk) {
             return formatSummaryValue(entry[fk]);
@@ -498,13 +554,14 @@ function renderListRow(entry, index, fs, tableForm, ctx) {
     return m("div", {
         class: "flex items-start justify-between px-2 py-1.5 border-b border-gray-100 dark:border-gray-700/50 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50"
             + (isHighlighted ? " bg-blue-50 dark:bg-blue-900/20" : ""),
+        "data-testid": "tle-row",
         ondblclick: function(e) {
             e.preventDefault();
-            if (!hasEdit || fs.mode !== 'closed') return;
+            if (!hasEdit || locked || isEditing) return;
             openEditor(fs, entry, index, ctx);
         },
         onclick: function() {
-            if (fs.mode !== 'closed') return;
+            if (locked) return;
             fs.highlightId = (fs.highlightId === entryId) ? null : entryId;
             m.redraw();
         }
@@ -514,13 +571,13 @@ function renderListRow(entry, index, fs, tableForm, ctx) {
     ]);
 }
 
-function renderEditorPanel(fs, tableForm, tableType, ctx) {
-    let isOpen = (fs.mode === 'editing' || fs.mode === 'creating');
-    if (!isOpen || !fs.editEntry) {
+function renderEditorPanel(fs, id, tableForm, tableType, ctx) {
+    let ed = fs.editors.get(id);
+    if (!ed || !ed.entry) {
         return null;
     }
 
-    let entry = fs.editEntry;
+    let entry = ed.entry;
     let formFields = [];
 
     Object.keys(tableForm.fields).forEach(function(fk) {
@@ -538,22 +595,24 @@ function renderEditorPanel(fs, tableForm, tableType, ctx) {
             : "col-span-6";
 
         let fieldLabel = tableFieldView.label || tableField.label || fk;
-        let inputName = fk + "-tle-" + (fs.activeId || 'new');
+        let inputName = fk + "-tle-" + (id || 'new');
 
         let fieldContent;
         if (tableFieldView.format === 'textlist') {
             // Direct textarea rendering for textlist fields (list<string> displayed as multiline text)
             let val = entry[fk];
+            let lineCount = Array.isArray(val) ? val.length : 0;
             if (Array.isArray(val)) val = val.join('\n');
             else if (val === undefined || val === null) val = '';
             fieldContent = m("textarea", {
-                class: "w-full px-2 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
-                name: inputName, rows: 6,
+                class: "w-full px-2 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100" + (tableForm.expandAll ? " font-mono" : ""),
+                name: inputName,
+                rows: tableForm.expandAll ? Math.min(30, Math.max(6, lineCount + 1)) : 6,
                 value: val,
                 oninput: function(e) { entry[fk] = e.target.value.split('\n'); }
             });
         } else if (ctx.modelField) {
-            let cv = fs.editInstance;
+            let cv = ed.instance;
             let defVal = (cv && cv.api && cv.api[fk]) ? cv.api[fk]() : entry[fk];
             fieldContent = ctx.modelField(fk, tableFieldView, tableField, inputName, defVal, true, entry, tableForm);
         } else {
@@ -576,20 +635,23 @@ function renderEditorPanel(fs, tableForm, tableType, ctx) {
     });
 
     return m("div", {
-        class: "border border-blue-200 dark:border-blue-800 rounded-b bg-blue-50/30 dark:bg-blue-900/10 p-3 mb-1"
+        class: "border border-blue-200 dark:border-blue-800 rounded-b bg-blue-50/30 dark:bg-blue-900/10 p-3 mb-1",
+        "data-testid": "tle-editor"
     }, [
         m("div", { class: "grid grid-cols-6 gap-2" }, formFields),
         m("div", { class: "flex gap-2 mt-2 pt-2 border-t border-gray-200 dark:border-gray-700" }, [
             m("button", {
                 class: "inline-flex items-center gap-1 px-3 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded",
-                onclick: function() { saveEntry(fs, ctx); }
+                "data-testid": "tle-save",
+                onclick: function() { saveEntry(fs, id, ctx); }
             }, [
                 m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "check"),
                 "Save"
             ]),
             m("button", {
                 class: "inline-flex items-center gap-1 px-3 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 rounded",
-                onclick: function() { cancelEditor(fs, ctx); }
+                "data-testid": "tle-cancel",
+                onclick: function() { cancelEditor(fs, id, ctx); }
             }, [
                 m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, "close"),
                 "Cancel"
@@ -598,22 +660,34 @@ function renderEditorPanel(fs, tableForm, tableType, ctx) {
     ]);
 }
 
+function textButton(icon, label, onclick, testid) {
+    return m("button", {
+        class: "inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs rounded text-gray-500 hover:text-gray-700 hover:bg-gray-200 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
+        title: label,
+        "data-testid": testid,
+        onclick: onclick
+    }, [m("span", { class: "material-symbols-outlined", style: "font-size:14px" }, icon), label]);
+}
+
 function renderToolbar(fs, items, ctx, hidden) {
     if (hidden) return null;
 
-    let hasCommands = ctx.fieldView && ctx.fieldView.form && ctx.fieldView.form.commands;
-    let hasNew = hasCommands && ctx.fieldView.form.commands.new;
+    let tableForm = ctx.fieldView && ctx.fieldView.form;
+    let hasCommands = tableForm && tableForm.commands;
+    let hasNew = hasCommands && tableForm.commands.new;
+    let hasEdit = hasCommands && tableForm.commands.edit;
     let totalCount = items ? items.length : 0;
+    let locked = isLocked(fs, tableForm);
 
     let toolbarItems = [];
 
     if (hasNew) {
         toolbarItems.push(m("button", {
             class: "p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                + (fs.mode !== 'closed' ? " opacity-30 pointer-events-none" : ""),
+                + (locked ? " opacity-30 pointer-events-none" : ""),
             title: "Add new",
             onclick: function() {
-                if (fs.mode !== 'closed') return;
+                if (locked) return;
                 openNewEditor(fs, ctx);
             }
         }, m("span", { class: "material-symbols-outlined", style: "font-size:18px" }, "add")));
@@ -633,9 +707,24 @@ function renderToolbar(fs, items, ctx, hidden) {
         }));
     }
 
+    if (tableForm && tableForm.expandAll && totalCount > 0) {
+        let allExpanded = items.every(function(it) { return fs.expandedIds.has(getEntryId(it)); });
+        toolbarItems.push(allExpanded
+            ? textButton("unfold_less", "Collapse all", function() { fs.expandedIds.clear(); m.redraw(); }, "tle-collapse-all")
+            : textButton("unfold_more", "Expand all", function() { items.forEach(function(it) { fs.expandedIds.add(getEntryId(it)); }); m.redraw(); }, "tle-expand-all"));
+    }
+    if (tableForm && tableForm.multiEdit && hasEdit && totalCount > 0 && fs.editors.size < totalCount) {
+        toolbarItems.push(textButton("edit_note", "Edit all", function() { editAll(fs, items, ctx); m.redraw(); }, "tle-edit-all"));
+    }
+    if (tableForm && tableForm.multiEdit && fs.editors.size > 1) {
+        toolbarItems.push(textButton("done_all", "Save all", function() { saveAll(fs, ctx); }, "tle-save-all"));
+        toolbarItems.push(textButton("close", "Cancel all", function() { cancelAll(fs, ctx); }, "tle-cancel-all"));
+    }
+
     if (totalCount > 0) {
-        toolbarItems.push(m("span", { class: "text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap" },
+        toolbarItems.push(m("span", { class: "text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-auto" },
             totalCount + " item" + (totalCount !== 1 ? "s" : "")
+            + (fs.editors.size > 1 ? " \u00b7 " + fs.editors.size + " editing" : "")
         ));
     }
 
@@ -691,8 +780,9 @@ function render(ctx) {
         fs.currentPage = totalPages - 1;
     }
 
-    // Build list rows, inject editor panel after active row
+    // Build list rows, inject each open editor panel after its row
     let listRows = [];
+    let shownIds = new Set();
     if (paged.length === 0) {
         listRows.push(m("div", { class: "px-3 py-2 text-sm text-gray-400 italic" },
             fs.filterText ? "No matching items" : "No items"
@@ -700,9 +790,11 @@ function render(ctx) {
     } else {
         paged.forEach(function(entry, pageIdx) {
             let realIndex = items.indexOf(entry);
+            let id = getEntryId(entry);
             listRows.push(renderListRow(entry, realIndex, fs, tableForm, ctx));
-            if (fs.activeId === getEntryId(entry)) {
-                listRows.push(renderEditorPanel(fs, tableForm, tableType, ctx));
+            if (fs.editors.has(id)) {
+                shownIds.add(id);
+                listRows.push(renderEditorPanel(fs, id, tableForm, tableType, ctx));
             }
         });
     }
@@ -712,10 +804,12 @@ function render(ctx) {
     if (!hidden) {
         parts.push(m("div", { class: "max-h-[60vh] overflow-y-auto" }, listRows));
         parts.push(renderPagination(filtered, fs));
-        // New entry editor goes after list if not already inline
-        if (fs.mode === 'creating' && !paged.some(function(e) { return getEntryId(e) === fs.activeId; })) {
-            parts.push(renderEditorPanel(fs, tableForm, tableType, ctx));
-        }
+        // New entry editors go after the list if not already inline
+        fs.editors.forEach(function(ed, id) {
+            if (ed.mode === 'creating' && !shownIds.has(id)) {
+                parts.push(renderEditorPanel(fs, id, tableForm, tableType, ctx));
+            }
+        });
     }
 
     return [m("div", { class: "rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900" }, parts)];
