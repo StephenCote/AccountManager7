@@ -226,3 +226,52 @@ describe('Admin panel — chat library', () => {
         expect(chatLibraryRows(repair)).toEqual([{ id: 2, path: '#2', library: true, names: ['rpg'], failed: ['coding'] }]);
     });
 });
+
+describe('Admin panel — index storage and audit console', () => {
+    it('client: storage purge always names its categories or says all=true; console PUT carries enabled', async () => {
+        let m = (await import('mithril')).default;
+        let seen = [];
+        let orig = m.request;
+        m.request = (opts) => { seen.push(opts); return Promise.resolve({}); };
+        let refused = null;
+        try {
+            let { systemAdminClient } = await import('../features/systemAdmin/systemAdminClient.js');
+            await systemAdminClient.describeStorage(true);
+            await systemAdminClient.purgeStorage(false, ['documentVectors', 'memoryVectors']);
+            await systemAdminClient.purgeAllStorage(true);
+            await systemAdminClient.getAuditConsole();
+            await systemAdminClient.setAuditConsole(false);
+            await systemAdminClient.setAuditConsole(true);
+            try { await systemAdminClient.purgeStorage(false, []); } catch (e) { refused = e; }
+        } finally {
+            m.request = orig;
+        }
+        expect(refused).toBeTruthy();
+        expect(seen.map(s => s.method)).toEqual(['GET', 'DELETE', 'DELETE', 'GET', 'PUT', 'PUT']);
+        expect(seen[0].url).toMatch(/\/rest\/admin\/storage\?allOrganizations=true$/);
+        expect(seen[1].url).toMatch(/\/rest\/admin\/storage\?allOrganizations=false&category=documentVectors&category=memoryVectors$/);
+        expect(seen[2].url).toMatch(/\/rest\/admin\/storage\?allOrganizations=true&all=true$/);
+        expect(seen[3].url).toMatch(/\/rest\/admin\/audit\/console$/);
+        expect(seen[4].url).toMatch(/\/rest\/admin\/audit\/console\?enabled=false$/);
+        expect(seen[5].url).toMatch(/\/rest\/admin\/audit\/console\?enabled=true$/);
+    });
+
+    it('formatBytes and storageRows', async () => {
+        let { formatBytes, storageRows } = await import('../features/systemAdmin/systemAdminView.js');
+        expect(formatBytes(null)).toBe('—');
+        expect(formatBytes(512)).toBe('512 B');
+        expect(formatBytes(1536)).toBe('1.5 KB');
+        expect(formatBytes(186646528)).toBe('178 MB');
+        expect(storageRows(null)).toEqual([]);
+        let rows = storageRows({ scope: 'all', categories: [
+            { id: 'pageIndex', purgeable: true, total: 5, tableBytes: 2048, models: [
+                { model: 'data.pageIndexNode', total: 4, organizations: [{ id: 2, path: '/Development', count: 3 }, { id: 7, path: '/System', count: 1 }] },
+                { model: 'data.pageIndex', total: 1, organizations: [{ id: 2, path: '/Development', count: 1 }, { id: 7, path: '/System', count: 0 }] }
+            ] },
+            { id: 'thumbnails', purgeable: false, total: 0, tableBytes: null, models: [] }
+        ] });
+        expect(rows[0]).toMatchObject({ id: 'pageIndex', label: 'Page indexes', models: 'data.pageIndexNode, data.pageIndex', purgeable: true, total: 5, tableBytes: 2048, danger: false });
+        expect(rows[0].orgs).toEqual([{ id: 2, path: '/Development', count: 4 }, { id: 7, path: '/System', count: 1 }]);
+        expect(rows[1]).toMatchObject({ id: 'thumbnails', purgeable: false, tableBytes: null, models: 'data.thumbnail' });
+    });
+});

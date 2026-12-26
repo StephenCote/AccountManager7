@@ -443,6 +443,177 @@ public class TestAdminMaintenanceUtil extends BaseTest {
 		assertEquals("the purge must not reach the other organization", 1, AdminMaintenanceUtil.listAudit(sys, true, crossList).getResults().length);
 	}
 
+	// ─────────────────────────────── audit console ───────────────────────────────
+
+	@Test
+	public void auditConsoleToggleIsSystemAdministratorOnlyAndGatesThePrint() {
+		OrganizationContext o = org();
+		BaseRecord acct = acctAdmin(o);
+		BaseRecord sys = sysAdmin(o);
+		BaseRecord sysOrg = systemOrgAdmin();
+		BaseRecord nobody = plain(o);
+		boolean original = AuditUtil.isConsoleEnabled();
+		try {
+			assertEquals(403, status(() -> AdminMaintenanceUtil.getAuditConsole(nobody)));
+			assertEquals(403, status(() -> AdminMaintenanceUtil.setAuditConsole(nobody, false)));
+			for(BaseRecord orgAdmin : new BaseRecord[] { acct, sys }) {
+				Map<String, Object> g = AdminMaintenanceUtil.getAuditConsole(orgAdmin);
+				assertEquals(Boolean.FALSE, g.get("canChange"));
+				assertEquals(Boolean.FALSE, g.get("persistent"));
+				assertEquals("an organization's administrator may not change a process-wide setting", 403, status(() -> AdminMaintenanceUtil.setAuditConsole(orgAdmin, !original)));
+				assertEquals("a refused change must not take effect", original, AuditUtil.isConsoleEnabled());
+			}
+
+			Map<String, Object> off = AdminMaintenanceUtil.setAuditConsole(sysOrg, false);
+			assertEquals(Boolean.FALSE, off.get("enabled"));
+			assertEquals(Boolean.TRUE, off.get("canChange"));
+			assertFalse(AuditUtil.isConsoleEnabled());
+
+			/// The temporary suppression other code toggles (off, then back ON) must not undo the admin choice.
+			AuditUtil.setLogToConsole(false);
+			AuditUtil.setLogToConsole(true);
+			assertFalse("setLogToConsole(true) must not re-enable the admin-disabled console", AuditUtil.isConsoleEnabled());
+
+			Map<String, Object> on = AdminMaintenanceUtil.setAuditConsole(sysOrg, true);
+			assertEquals(Boolean.TRUE, on.get("enabled"));
+			assertTrue(AuditUtil.isConsoleEnabled());
+		}
+		finally {
+			AuditUtil.setConsoleEnabled(original);
+		}
+	}
+
+	// ─────────────────────────────── index storage ───────────────────────────────
+
+	/// One row of `model` in the caller's organization, written straight through RecordUtil (these tables
+	/// are filled by VectorUtil / MemoryUtil / PageIndexUtil the same way, below AccessPoint). The test is of
+	/// the count / purge, not of embedding, so no embedding is generated.
+	private BaseRecord seed(BaseRecord user, String model, BaseRecord ref) throws Exception {
+		ParameterList plist = null;
+		if(model.equals(ModelNames.MODEL_PAGE_INDEX) || model.equals(ModelNames.MODEL_PAGE_INDEX_NODE)) {
+			plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, GROUP);
+			plist.parameter(FieldNames.FIELD_NAME, "am-pi-" + UUID.randomUUID().toString().substring(0, 8));
+		}
+		BaseRecord rec = ioContext.getFactory().newInstance(model, user, null, plist);
+		rec.set(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		if(rec.hasField(FieldNames.FIELD_VECTOR_REFERENCE)) {
+			rec.set(FieldNames.FIELD_VECTOR_REFERENCE, ref);
+			rec.set(FieldNames.FIELD_VECTOR_REFERENCE_TYPE, ref.getSchema());
+		}
+		if(rec.hasField(FieldNames.FIELD_SOURCE_REFERENCE)) {
+			rec.set(FieldNames.FIELD_SOURCE_REFERENCE, ref);
+			rec.set(FieldNames.FIELD_SOURCE_REFERENCE_TYPE, ref.getSchema());
+		}
+		if(rec.hasField(FieldNames.FIELD_CONTENT)) {
+			rec.set(FieldNames.FIELD_CONTENT, "admin maintenance seed");
+		}
+		/// pgvector refuses a zero-dimension vector; a constant 768-wide one (the column width) stands in.
+		if(rec.hasField(FieldNames.FIELD_EMBEDDING)) {
+			float[] emb = new float[768];
+			java.util.Arrays.fill(emb, 0.01f);
+			rec.setValue(FieldNames.FIELD_EMBEDDING, emb);
+		}
+		if(model.equals(ModelNames.MODEL_PAGE_INDEX_NODE)) {
+			rec.set("ordinal", (int) (Math.random() * 1000000));
+		}
+		assertTrue("Failed to seed " + model, ioContext.getRecordUtil().createRecord(rec));
+		return rec;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> category(Map<String, Object> storage, String id) {
+		for(Object o : (List<?>) storage.get("categories")) {
+			Map<String, Object> c = (Map<String, Object>) o;
+			if(id.equals(c.get("id"))) {
+				return c;
+			}
+		}
+		fail("category " + id + " missing");
+		return null;
+	}
+
+	@Test
+	public void indexStorageCountsSizesAndPurgesOnlyTheOrganization() throws Exception {
+		OrganizationContext o = org();
+		BaseRecord acct = acctAdmin(o);
+		BaseRecord sys = sysAdmin(o);
+		BaseRecord sysOrg = systemOrgAdmin();
+		BaseRecord nobody = plain(o);
+
+		/// Gates: same as every other command.
+		assertEquals(403, status(() -> AdminMaintenanceUtil.describeStorage(nobody, false)));
+		assertEquals(403, status(() -> AdminMaintenanceUtil.purgeStorage(nobody, false, null)));
+		for(BaseRecord orgAdmin : new BaseRecord[] { acct, sys }) {
+			assertEquals(403, status(() -> AdminMaintenanceUtil.describeStorage(orgAdmin, true)));
+			assertEquals(403, status(() -> AdminMaintenanceUtil.purgeStorage(orgAdmin, true, null)));
+		}
+		/// Thumbnails and unknown ids are refused BEFORE anything is deleted.
+		assertEquals(400, status(() -> AdminMaintenanceUtil.purgeStorage(acct, false, java.util.Arrays.asList(AdminMaintenanceUtil.STORAGE_THUMBNAILS))));
+		assertEquals(400, status(() -> AdminMaintenanceUtil.purgeStorage(acct, false, java.util.Arrays.asList(AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS, "bogus"))));
+
+		BaseRecord doc = imageWithThumbnail(acct, "am-store-" + UUID.randomUUID().toString().substring(0, 8) + ".png");
+		BaseRecord pi = seed(acct, ModelNames.MODEL_PAGE_INDEX, doc);
+		BaseRecord node = seed(acct, ModelNames.MODEL_PAGE_INDEX_NODE, doc);
+		seed(acct, ModelNames.MODEL_VECTOR_MODEL_STORE, doc);
+		seed(acct, ModelNames.MODEL_VECTOR_MEMORY, doc);
+		seed(acct, org.cote.accountmanager.olio.schema.OlioModelNames.MODEL_VECTOR_CHAT_HISTORY, doc);
+		assertNotNull(pi.get(FieldNames.FIELD_ID));
+		assertNotNull(node.get(FieldNames.FIELD_ID));
+
+		Map<String, Object> st = AdminMaintenanceUtil.describeStorage(acct, false);
+		assertEquals(AdminMaintenanceUtil.SCOPE_ORGANIZATION, st.get("scope"));
+		assertTrue("page index = container + node", ((Number) category(st, AdminMaintenanceUtil.STORAGE_PAGE_INDEX).get("total")).longValue() >= 2);
+		for(String id : new String[] { AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS, AdminMaintenanceUtil.STORAGE_MEMORY_VECTORS, AdminMaintenanceUtil.STORAGE_CHAT_VECTORS, AdminMaintenanceUtil.STORAGE_THUMBNAILS }) {
+			assertTrue(id + " must count the seeded row", ((Number) category(st, id).get("total")).longValue() >= 1);
+		}
+		assertEquals(Boolean.FALSE, category(st, AdminMaintenanceUtil.STORAGE_THUMBNAILS).get("purgeable"));
+		if(ioContext.getDbUtil().getConnectionType() == org.cote.accountmanager.schema.type.ConnectionEnumType.POSTGRE) {
+			Object tb = category(st, AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS).get("tableBytes");
+			assertTrue("PostgreSQL must report a table size, got " + tb, tb instanceof Number && ((Number) tb).longValue() > 0L);
+		}
+
+		/// The /System administrator's all-organizations read covers at least this organization's rows.
+		Map<String, Object> allBefore = AdminMaintenanceUtil.describeStorage(sysOrg, true);
+		assertEquals(AdminMaintenanceUtil.SCOPE_ALL, allBefore.get("scope"));
+
+		Map<String, Long> orgBefore = new java.util.HashMap<>();
+		for(String id : new String[] { AdminMaintenanceUtil.STORAGE_PAGE_INDEX, AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS, AdminMaintenanceUtil.STORAGE_MEMORY_VECTORS, AdminMaintenanceUtil.STORAGE_CHAT_VECTORS }) {
+			orgBefore.put(id, ((Number) category(st, id).get("total")).longValue());
+			assertTrue(((Number) category(allBefore, id).get("total")).longValue() >= orgBefore.get(id));
+		}
+
+		/// One category alone: only document vectors go.
+		Map<String, Object> one = AdminMaintenanceUtil.purgeStorage(acct, false, java.util.Arrays.asList(AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS));
+		assertEquals((long) orgBefore.get(AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS), count(one));
+		Map<String, Object> mid = AdminMaintenanceUtil.describeStorage(acct, false);
+		assertEquals(0L, ((Number) category(mid, AdminMaintenanceUtil.STORAGE_DOCUMENT_VECTORS).get("total")).longValue());
+		assertEquals((long) orgBefore.get(AdminMaintenanceUtil.STORAGE_MEMORY_VECTORS), ((Number) category(mid, AdminMaintenanceUtil.STORAGE_MEMORY_VECTORS).get("total")).longValue());
+
+		/// Everything purgeable, this organization only.
+		Map<String, Object> rest = AdminMaintenanceUtil.purgeStorage(acct, false, null);
+		long expected = orgBefore.get(AdminMaintenanceUtil.STORAGE_PAGE_INDEX) + orgBefore.get(AdminMaintenanceUtil.STORAGE_MEMORY_VECTORS) + orgBefore.get(AdminMaintenanceUtil.STORAGE_CHAT_VECTORS);
+		assertEquals(expected, count(rest));
+		Map<String, Object> after = AdminMaintenanceUtil.describeStorage(acct, false);
+		for(String id : orgBefore.keySet()) {
+			assertEquals(id + " must be empty in " + ORG, 0L, ((Number) category(after, id).get("total")).longValue());
+		}
+		assertTrue("thumbnails are not part of the purge", ((Number) category(after, AdminMaintenanceUtil.STORAGE_THUMBNAILS).get("total")).longValue() >= 1);
+
+		/// Other organizations were not touched: the all-organizations total fell by at most this org's rows.
+		Map<String, Object> allAfter = AdminMaintenanceUtil.describeStorage(sysOrg, true);
+		for(String id : orgBefore.keySet()) {
+			long b = ((Number) category(allBefore, id).get("total")).longValue();
+			long a = ((Number) category(allAfter, id).get("total")).longValue();
+			assertTrue(id + ": purge reached outside " + ORG + " (all-orgs " + b + " -> " + a + ", org had " + orgBefore.get(id) + ")", a >= b - orgBefore.get(id));
+		}
+
+		/// Journaled as the caller.
+		ioContext.getQueue().execute();
+		AuditFilter f = new AuditFilter();
+		f.text = "Purged " + expected + " index/embedding record(s)";
+		assertTrue("the purge must leave a maintenance audit", AdminMaintenanceUtil.listAudit(acct, false, f).getResults().length >= 1);
+	}
+
 	@Test
 	public void auditDetailRejectsABlankId() {
 		OrganizationContext o = org();

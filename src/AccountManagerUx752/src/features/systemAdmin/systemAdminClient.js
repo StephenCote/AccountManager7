@@ -36,6 +36,23 @@ export const systemAdminClient = {
     countThumbnails: (all) => req('GET', scoped(ADMIN + '/thumbnails/count', all)),
     cleanupThumbnails: (all) => req('DELETE', scoped(ADMIN + '/thumbnails', all)),
 
+    // Index storage: {scope, categories:[{id, purgeable, total, tableBytes, models:[{model, total, tableBytes, organizations}]}]}.
+    // tableBytes is the WHOLE table (all organizations), null when the server is not on PostgreSQL.
+    describeStorage: (all) => req('GET', scoped(ADMIN + '/storage', all)),
+    // Purge the named categories (pageIndex, documentVectors, memoryVectors, chatVectors). An empty / missing
+    // list is never sent as "everything": that is purgeAllStorage, a separate explicit flag.
+    purgeStorage: (all, categories) => {
+        let cats = Array.isArray(categories) ? categories.filter(Boolean) : [];
+        if (!cats.length) return Promise.reject(new Error('No storage category selected'));
+        let qs = cats.map(c => '&category=' + encodeURIComponent(c)).join('');
+        return req('DELETE', scoped(ADMIN + '/storage', all) + qs);
+    },
+    purgeAllStorage: (all) => req('DELETE', scoped(ADMIN + '/storage', all, { all: true })),
+
+    // Audit console: {enabled, canChange, persistent}. Changing it is /System administrators only (403 otherwise).
+    getAuditConsole: () => req('GET', ADMIN + '/audit/console'),
+    setAuditConsole: (enabled) => req('PUT', ADMIN + '/audit/console?enabled=' + (enabled ? 'true' : 'false')),
+
     // Chat library: shared /Library chat configs vs the shipped templates. Both return
     // {scope, dryRun, total, failed, organizations:[{id, path, library, count, needsRepair|repaired, ok, failed}]}.
     checkChatLibrary: (all) => req('GET', scoped(ADMIN + '/chat/library/check', all)),

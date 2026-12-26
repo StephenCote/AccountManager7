@@ -358,4 +358,79 @@ public class TestAdminService extends BaseTest {
 		assertEquals("a search with no hits has no results (the key is absent, not an empty array)", 0,
 			results(service.searchAudit("{\"text\":\"" + marker + "\"}", r)).size());
 	}
+
+	// ─────────────────────────────── audit console / index storage ───────────────────────────────
+
+	@Test
+	public void TestAuditConsoleRoute() {
+		boolean original = AuditUtil.isConsoleEnabled();
+		try {
+			HttpServletRequestMock anon = new HttpServletRequestMock();
+			assertEquals(401, service.getAuditConsole(anon).getStatus());
+			assertEquals(401, service.setAuditConsole(false, anon).getStatus());
+			assertEquals(403, service.getAuditConsole(requestAs(nobody)).getStatus());
+			assertEquals("enabled is required", 400, service.setAuditConsole(null, requestAs(sysOrg)).getStatus());
+
+			Response g = service.getAuditConsole(requestAs(sys));
+			assertEquals(200, g.getStatus());
+			Map<String, Object> gb = body(g);
+			assertEquals(Boolean.FALSE, gb.get("canChange"));
+			assertEquals(Boolean.FALSE, gb.get("persistent"));
+			Response refused = service.setAuditConsole(!original, requestAs(sys));
+			assertEquals("an organization's SystemAdministrators member may not change it", 403, refused.getStatus());
+			assertNotNull(body(refused).get("error"));
+			assertEquals(original, AuditUtil.isConsoleEnabled());
+
+			Response off = service.setAuditConsole(false, requestAs(sysOrg));
+			assertEquals(200, off.getStatus());
+			assertEquals(Boolean.FALSE, body(off).get("enabled"));
+			assertEquals(Boolean.TRUE, body(off).get("canChange"));
+			assertFalse(AuditUtil.isConsoleEnabled());
+			Response on = service.setAuditConsole(true, requestAs(sysOrg));
+			assertEquals(Boolean.TRUE, body(on).get("enabled"));
+			assertTrue(AuditUtil.isConsoleEnabled());
+		}
+		finally {
+			AuditUtil.setConsoleEnabled(original);
+		}
+	}
+
+	@Test
+	public void TestStorageRoutes() {
+		HttpServletRequestMock anon = new HttpServletRequestMock();
+		assertEquals(401, service.describeStorage(false, anon).getStatus());
+		assertEquals(401, service.purgeStorage(false, null, true, anon).getStatus());
+		assertEquals(403, service.describeStorage(false, requestAs(nobody)).getStatus());
+		assertEquals(403, service.purgeStorage(false, null, true, requestAs(nobody)).getStatus());
+		assertEquals("all-organizations is /System only", 403, service.describeStorage(true, requestAs(sys)).getStatus());
+		assertEquals(403, service.purgeStorage(true, null, true, requestAs(sys)).getStatus());
+
+		/// Omitting the category is never the destructive case; both forms at once is refused too.
+		assertEquals(400, service.purgeStorage(false, null, false, requestAs(acct)).getStatus());
+		assertEquals(400, service.purgeStorage(false, java.util.Collections.emptyList(), false, requestAs(acct)).getStatus());
+		assertEquals(400, service.purgeStorage(false, java.util.Arrays.asList("documentVectors"), true, requestAs(acct)).getStatus());
+		Response bad = service.purgeStorage(false, java.util.Arrays.asList("thumbnails"), false, requestAs(acct));
+		assertEquals(400, bad.getStatus());
+		assertTrue(String.valueOf(body(bad).get("error")).contains("thumbnails"));
+
+		Response d = service.describeStorage(false, requestAs(acct));
+		assertEquals(200, d.getStatus());
+		Map<String, Object> db = body(d);
+		assertEquals("organization", db.get("scope"));
+		List<?> cats = (List<?>) db.get("categories");
+		assertEquals(5, cats.size());
+		@SuppressWarnings("unchecked")
+		Map<String, Object> first = (Map<String, Object>) cats.get(0);
+		assertEquals("pageIndex", first.get("id"));
+		assertTrue("tableBytes key must be present even when null (H2)", first.containsKey("tableBytes"));
+		assertEquals(2, ((List<?>) first.get("models")).size());
+
+		assertEquals(200, service.describeStorage(true, requestAs(sysOrg)).getStatus());
+
+		Response p = service.purgeStorage(false, java.util.Arrays.asList("documentVectors", "chatVectors"), false, requestAs(acct));
+		assertEquals(200, p.getStatus());
+		Map<String, Object> pb = body(p);
+		assertEquals(2, ((List<?>) pb.get("categories")).size());
+		assertNotNull(pb.get("total"));
+	}
 }

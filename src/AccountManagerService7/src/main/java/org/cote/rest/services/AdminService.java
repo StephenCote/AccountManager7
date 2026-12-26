@@ -2,6 +2,7 @@ package org.cote.rest.services;
 
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,6 +26,7 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -46,6 +48,11 @@ import jakarta.ws.rs.core.Response;
 ///   GET    /rest/admin/scope                                   -> {organizationId, organizationPath, allOrganizationsAllowed, organizations:[{id,path}]}
 ///   GET    /rest/admin/thumbnails/count?allOrganizations=      -> {scope, total, organizations:[{id,path,count}]}
 ///   DELETE /rest/admin/thumbnails?allOrganizations=            -> same shape; count = deleted
+///   GET    /rest/admin/storage?allOrganizations=               -> {scope, categories:[{id,purgeable,total,tableBytes,models:[...]}]}
+///   DELETE /rest/admin/storage?allOrganizations=&category=X..   -> purge those categories (pageIndex, documentVectors, memoryVectors, chatVectors)
+///   DELETE /rest/admin/storage?allOrganizations=&all=true       -> purge every category (neither / both -> 400)
+///   GET    /rest/admin/audit/console                           -> {enabled, canChange, persistent}
+///   PUT    /rest/admin/audit/console?enabled=true|false        -> same shape (/System administrators only)
 ///   GET    /rest/admin/audit/count?allOrganizations=           -> {scope, total, organizations:[{id,path,count}]}
 ///   POST   /rest/admin/audit/search                            -> io.queryResult (results newest first; totalCount)
 ///          body: {allOrganizations, startRecord, recordCount, action, response, resourceType, subjectType, text, since, until}
@@ -241,6 +248,64 @@ public class AdminService {
 			}
 			logger.info("Audit trim to " + days + " day(s) requested by " + user.get("name") + " (allOrganizations=" + allOrganizations + ")");
 			return AdminMaintenanceUtil.trimAudit(user, allOrganizations, days.intValue());
+		});
+	}
+
+	// ───────────────────────────────── audit console ─────────────────────────────────
+
+	/// {enabled, canChange, persistent:false} - whether AUDIT lines are logged in this JVM.
+	@RolesAllowed({"admin"})
+	@GET
+	@Path("/audit/console")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getAuditConsole(@Context HttpServletRequest request) {
+		return run(request, user -> AdminMaintenanceUtil.getAuditConsole(user));
+	}
+
+	/// Turn AUDIT log lines on/off (/System administrators only; 403 otherwise). `enabled` is required -
+	/// an omitted parameter never changes the setting.
+	@RolesAllowed({"admin"})
+	@PUT
+	@Path("/audit/console")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response setAuditConsole(@QueryParam("enabled") Boolean enabled, @Context HttpServletRequest request) {
+		if(enabled == null) {
+			return errorResponse(400, "Specify enabled=true or enabled=false");
+		}
+		return run(request, user -> AdminMaintenanceUtil.setAuditConsole(user, enabled.booleanValue()));
+	}
+
+	// ───────────────────────────────── index storage ─────────────────────────────────
+
+	/// {scope, categories:[{id, purgeable, total, tableBytes, models:[{model, total, tableBytes, organizations}]}]}
+	@RolesAllowed({"admin"})
+	@GET
+	@Path("/storage")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response describeStorage(@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations, @Context HttpServletRequest request) {
+		return run(request, user -> AdminMaintenanceUtil.describeStorage(user, allOrganizations));
+	}
+
+	/// Purge derived index/embedding records. `category` is repeatable (pageIndex, documentVectors,
+	/// memoryVectors, chatVectors); to purge every category the caller must say all=true - omitting the
+	/// category is never the destructive case.
+	@RolesAllowed({"admin"})
+	@DELETE
+	@Path("/storage")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response purgeStorage(
+		@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations,
+		@QueryParam("category") List<String> categories,
+		@QueryParam("all") @DefaultValue("false") boolean all,
+		@Context HttpServletRequest request
+	) {
+		boolean hasCats = categories != null && !categories.isEmpty();
+		if(all == hasCats) {
+			return errorResponse(400, "Specify one or more category=... or all=true, not both");
+		}
+		return run(request, user -> {
+			logger.info("Index storage purge requested by " + user.get("name") + " (allOrganizations=" + allOrganizations + ", categories=" + (all ? "all" : categories) + ")");
+			return AdminMaintenanceUtil.purgeStorage(user, allOrganizations, all ? null : categories);
 		});
 	}
 

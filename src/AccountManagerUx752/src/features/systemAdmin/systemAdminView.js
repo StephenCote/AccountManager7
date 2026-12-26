@@ -8,7 +8,12 @@
  *               config / prompt template missing from this organization's /Library. Moved here from the LLM
  *               Debug panel 2026-12-25; administrators only (the server answers 403 {error} to anyone else).
  *               Always the caller's own organization; the scope control does not apply.
- *   Audit:      list / search / view system.audit records; trim to the last N days; purge.
+ *   Index storage: record counts (scoped) and whole-table sizes for page indexes and embeddings
+ *               (data.pageIndex/Node, data.vectorModelStore, tool.vectorMemory, olio.llm.vectorChatHistory,
+ *               plus data.thumbnail for size); purge selected categories or all of them.
+ *   Audit:      list / search / view system.audit records; trim to the last N days; purge; and the
+ *               process-wide "AUDIT lines to the log" switch (changeable by /System administrators only,
+ *               in memory, resets to on at restart).
  *
  * Scope: "This organization" or, for administrators of the /System organization only, "All
  * organizations" (a per-organization role - even SystemAdministrators - reaches no further than its own
@@ -41,6 +46,26 @@ let allOrganizations = false;
 let thumbs = { count: null, loading: false, result: null, error: null };
 
 let chatLib = { check: null, loading: false, result: null, error: null };
+
+// Index storage: counts are scoped; table sizes are whole-table (every organization).
+let storage = { data: null, loading: false, result: null, error: null, selected: {} };
+
+// Audit console switch: process-wide, so it does not depend on the scope.
+let auditConsole = { state: null, loading: false, error: null };
+
+/** What each storage category is, and what a purge costs. Exported for tests. */
+export const STORAGE_CATEGORIES = {
+    pageIndex: { label: 'Page indexes', models: 'data.pageIndex, data.pageIndexNode',
+        note: 'Rebuilt only when a document is page-indexed again.' },
+    documentVectors: { label: 'Document embeddings', models: 'data.vectorModelStore',
+        note: 'Re-created the next time a document is summarized or attached to a chat; until then semantic search finds nothing in it.' },
+    memoryVectors: { label: 'Memory embeddings', models: 'tool.vectorMemory', danger: true,
+        note: 'NOT regenerated. The memories themselves stay, but chat memory recall can no longer find them.' },
+    chatVectors: { label: 'Chat history embeddings', models: 'olio.llm.vectorChatHistory', danger: true,
+        note: 'NOT regenerated for past messages.' },
+    thumbnails: { label: 'Thumbnails', models: 'data.thumbnail',
+        note: 'Size only here; wipe them from the Thumbnails card.' }
+};
 
 // Prompt library seed: always the caller's organization, so a scope change does not reset it.
 let promptSeed = { running: false, result: null, error: null };
@@ -82,6 +107,7 @@ function errorText(e, fallback) {
 export function resetScopedState() {
     thumbs = { count: null, loading: false, result: null, error: null };
     chatLib = { check: null, loading: false, result: null, error: null };
+    storage = { data: null, loading: false, result: null, error: null, selected: {} };
     audit.count = null;
     audit.results = null;
     audit.totalCount = 0;
@@ -164,6 +190,123 @@ async function wipeThumbnails() {
         thumbs.error = errorText(e, 'Thumbnail cleanup failed.');
     }
     thumbs.loading = false;
+    m.redraw();
+}
+
+/** Human-readable byte count; '—' for null/undefined (no size available). Exported for tests. */
+export function formatBytes(n) {
+    if (n === null || n === undefined || isNaN(Number(n))) return '—';
+    let v = Number(n);
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? String(v) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + units[i];
+}
+
+/**
+ * Flatten GET /storage into one row per category: {id, label, models, note, danger, purgeable, total,
+ * tableBytes, orgs:[{id, path, count}]} where orgs sums the category's models per organization.
+ * Exported for tests.
+ */
+export function storageRows(data) {
+    if (!data || !Array.isArray(data.categories)) return [];
+    return data.categories.map(c => {
+        let meta = STORAGE_CATEGORIES[c.id] || { label: c.id, models: '', note: '' };
+        let byOrg = {};
+        (c.models || []).forEach(md => (md.organizations || []).forEach(o => {
+            let k = String(o.id);
+            if (!byOrg[k]) byOrg[k] = { id: o.id, path: o.path || ('#' + o.id), count: 0 };
+            byOrg[k].count += Number(o.count || 0);
+        }));
+        return {
+            id: c.id,
+            label: meta.label,
+            models: (c.models || []).map(md => md.model).join(', ') || meta.models,
+            note: meta.note,
+            danger: !!meta.danger,
+            purgeable: !!c.purgeable,
+            total: Number(c.total || 0),
+            tableBytes: (c.tableBytes === undefined ? null : c.tableBytes),
+            orgs: Object.values(byOrg)
+        };
+    });
+}
+
+async function loadStorage() {
+    storage.loading = true;
+    storage.error = null;
+    m.redraw();
+    try {
+        storage.data = await systemAdminClient.describeStorage(allOrganizations);
+    } catch (e) {
+        storage.error = errorText(e, 'Could not read index storage.');
+    }
+    storage.loading = false;
+    m.redraw();
+}
+
+function selectedStorage() {
+    return Object.keys(storage.selected).filter(k => storage.selected[k]);
+}
+
+async function purgeStorage(everything) {
+    if (storage.loading) return;
+    let ids = everything ? Object.keys(STORAGE_CATEGORIES).filter(k => k !== 'thumbnails') : selectedStorage();
+    if (!ids.length) {
+        storage.error = 'Select at least one category to purge.';
+        m.redraw();
+        return;
+    }
+    let labels = ids.map(k => (STORAGE_CATEGORIES[k] || { label: k }).label);
+    let lost = ids.filter(k => STORAGE_CATEGORIES[k] && STORAGE_CATEGORIES[k].danger).map(k => STORAGE_CATEGORIES[k].label);
+    let ok = await page.components.dialog.confirm({
+        title: everything ? 'Purge all indexes and embeddings' : 'Purge selected indexes',
+        message: 'Delete every record of: ' + labels.join(', ') + ' in ' + scopeLabel() + '? This cannot be undone.'
+            + (lost.length ? ' ' + lost.join(' and ') + ' are NOT regenerated — memory recall and chat-history search lose everything they had.' : ''),
+        confirmLabel: everything ? 'Purge all' : 'Purge',
+        confirmIcon: 'delete_forever',
+        destructive: true
+    });
+    if (!ok) return;
+    storage.loading = true;
+    storage.error = null;
+    storage.result = null;
+    m.redraw();
+    try {
+        storage.result = everything
+            ? await systemAdminClient.purgeAllStorage(allOrganizations)
+            : await systemAdminClient.purgeStorage(allOrganizations, ids);
+        storage.selected = {};
+        storage.data = await systemAdminClient.describeStorage(allOrganizations);
+    } catch (e) {
+        storage.error = errorText(e, 'Index purge failed.');
+    }
+    storage.loading = false;
+    m.redraw();
+}
+
+async function loadAuditConsole() {
+    auditConsole.error = null;
+    try {
+        auditConsole.state = await systemAdminClient.getAuditConsole();
+    } catch (e) {
+        auditConsole.state = null;
+        auditConsole.error = errorText(e, 'Could not read the audit console setting.');
+    }
+    m.redraw();
+}
+
+async function toggleAuditConsole(enabled) {
+    if (auditConsole.loading) return;
+    auditConsole.loading = true;
+    auditConsole.error = null;
+    m.redraw();
+    try {
+        auditConsole.state = await systemAdminClient.setAuditConsole(enabled);
+    } catch (e) {
+        auditConsole.error = errorText(e, 'Could not change the audit console setting.');
+    }
+    auditConsole.loading = false;
     m.redraw();
 }
 
@@ -441,6 +584,72 @@ function thumbnailSection() {
     ]);
 }
 
+function storageSection() {
+    let rows = storageRows(storage.data);
+    let multiOrg = allOrganizations;
+    let anySelected = selectedStorage().length > 0;
+    let res = storage.result;
+    return card('Index storage', 'database', [
+        m('p', { class: 'text-sm text-gray-500 dark:text-gray-400' },
+            'Page indexes and embeddings derived from documents, memories and chat history. Record counts are for ' + scopeLabel()
+            + '; table sizes are the whole table across every organization (data + indexes). Purge deletes the records in scope; see each row for what comes back on its own.'),
+        m('div', { class: 'flex flex-wrap items-center gap-3' }, [
+            button('Show storage', 'refresh', loadStorage, { id: 'systemAdminStorageLoad', busy: storage.loading }),
+            button('Purge selected', 'delete_sweep', () => purgeStorage(false), { id: 'systemAdminStoragePurge', busy: storage.loading, destructive: true, disabled: !anySelected }),
+            button('Purge all', 'delete_forever', () => purgeStorage(true), { id: 'systemAdminStoragePurgeAll', busy: storage.loading, destructive: true })
+        ]),
+        rows.length ? m('div', { class: 'overflow-x-auto' }, m('table', { id: 'systemAdminStorageTable', class: 'w-full text-xs' }, [
+            m('thead', m('tr', { class: 'text-left text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700' }, [
+                m('th', { class: 'py-1 pr-2 w-6' }, ''),
+                m('th', { class: 'py-1 pr-2' }, 'Category'),
+                m('th', { class: 'py-1 pr-2 text-right' }, 'Records'),
+                m('th', { class: 'py-1 pr-2 text-right' }, 'Table size'),
+                m('th', { class: 'py-1 pr-2' }, 'After a purge')
+            ])),
+            m('tbody', rows.map(r => m('tr', { key: r.id, 'data-storage-id': r.id, class: 'border-b border-gray-100 dark:border-gray-800 align-top' }, [
+                m('td', { class: 'py-1 pr-2' }, r.purgeable ? m('input', {
+                    type: 'checkbox', id: 'systemAdminStorageSel-' + r.id, checked: !!storage.selected[r.id],
+                    onchange: e => { storage.selected[r.id] = e.target.checked; }
+                }) : null),
+                m('td', { class: 'py-1 pr-2' }, [
+                    m('div', { class: 'font-medium text-gray-800 dark:text-gray-200' }, r.label),
+                    m('div', { class: 'font-mono text-gray-500 dark:text-gray-400' }, r.models),
+                    multiOrg && r.orgs.length > 1 ? m('div', { class: 'text-gray-500 dark:text-gray-400' },
+                        r.orgs.filter(o => o.count > 0).map(o => o.path + ': ' + o.count).join(' · ') || 'none in any organization') : null
+                ]),
+                m('td', { class: 'py-1 pr-2 text-right', 'data-storage-total': String(r.total) }, String(r.total)),
+                m('td', { class: 'py-1 pr-2 text-right whitespace-nowrap' }, formatBytes(r.tableBytes)),
+                m('td', { class: 'py-1 pr-2 ' + (r.danger ? 'text-red-700 dark:text-red-400' : 'text-gray-600 dark:text-gray-400') }, r.note)
+            ])))
+        ])) : null,
+        errorBox(storage.error),
+        res ? successBox('Purged ' + res.total + ' record' + (res.total === 1 ? '' : 's') + ': '
+            + (res.categories || []).map(c => ((STORAGE_CATEGORIES[c.id] || { label: c.id }).label) + ' ' + c.total).join(', ') + '.') : null
+    ]);
+}
+
+function auditConsoleControl() {
+    let s = auditConsole.state;
+    if (!s && !auditConsole.error) return null;
+    let canChange = !!(s && s.canChange);
+    return m('div', { id: 'systemAdminAuditConsole', class: 'p-2 rounded border border-gray-200 dark:border-gray-700 space-y-1' }, [
+        s ? m('label', {
+            class: 'flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 ' + (canChange ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'),
+            title: canChange ? '' : 'Only administrators of the /System organization can change this server-wide setting'
+        }, [
+            m('input', {
+                type: 'checkbox', id: 'systemAdminAuditConsoleToggle', checked: !!s.enabled,
+                disabled: !canChange || auditConsole.loading,
+                onchange: e => toggleAuditConsole(e.target.checked)
+            }),
+            'Write AUDIT lines to the server log/console'
+        ]) : null,
+        s ? m('div', { class: 'text-xs text-gray-500 dark:text-gray-400' },
+            'Audit records are still saved either way; this only silences the log lines. Applies to this server process and resets to on when it restarts.') : null,
+        errorBox(auditConsole.error)
+    ]);
+}
+
 /** One line per organization: which configs need (or got) a repair. Exported for tests. */
 export function chatLibraryRows(result) {
     if (!result || !Array.isArray(result.organizations)) return [];
@@ -639,6 +848,7 @@ function auditSection() {
     return card('Audit', 'policy', [
         m('p', { class: 'text-sm text-gray-500 dark:text-gray-400' },
             'Every authorization decision is journaled as an audit record. Search and inspect them here, trim the journal to a retention window, or purge it. Trim and purge are themselves journaled.'),
+        auditConsoleControl(),
         m('div', { class: 'flex flex-wrap items-center gap-3' }, [
             button('Count records', 'refresh', loadAuditCount, { id: 'systemAdminAuditCount', busy: audit.countLoading }),
             c ? m('span', { id: 'systemAdminAuditTotal', class: 'text-sm text-gray-700 dark:text-gray-300' },
@@ -671,6 +881,7 @@ export const systemAdminView = {
     oninit: function () {
         scope = null;
         loadScope();
+        loadAuditConsole();
     },
     view: function () {
         if (!isAdmin()) {
@@ -688,6 +899,7 @@ export const systemAdminView = {
             errorBox(scopeError),
             scope ? scopeControl() : (scopeError ? null : m('div', { class: 'text-sm text-gray-500 dark:text-gray-400' }, 'Loading scope…')),
             scope ? thumbnailSection() : null,
+            scope ? storageSection() : null,
             scope ? chatLibrarySection() : null,
             scope ? promptLibrarySection() : null,
             scope ? auditSection() : null

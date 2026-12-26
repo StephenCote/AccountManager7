@@ -29,8 +29,25 @@ public class AuditUtil {
 	/// "false" clears this before the call and reads it after. Diagnostic only; never consulted by PBAC.
 	private static final ThreadLocal<BaseRecord> lastAudit = new ThreadLocal<>();
 
+	/// Deployment-wide switch for the "AUDIT ..." log lines (Admin panel, /System administrators only, via
+	/// AdminMaintenanceUtil.setAuditConsole). Separate from logToConsole on purpose: logToConsole is a
+	/// temporary suppression that OlioContextUtil / Chat / tests flip off and then back ON around bulk work,
+	/// so writing the admin choice into it would be silently undone by the next such block. Both must be
+	/// true for a line to print. Only the log line is affected - audits are still written to system.audit.
+	/// Process-global and in memory: resets to the default (on) at restart, and another JVM (Console7) is
+	/// unaffected.
+	private static volatile boolean consoleEnabled = true;
+
 	public static void setLogToConsole(boolean b) {
 		logToConsole = b;
+	}
+
+	public static boolean isConsoleEnabled() {
+		return consoleEnabled;
+	}
+
+	public static void setConsoleEnabled(boolean b) {
+		consoleEnabled = b;
 	}
 
 	public static BaseRecord getLastAudit() {
@@ -236,7 +253,7 @@ public class AuditUtil {
 		}
 	}
 	public static void print(BaseRecord audit) {
-		if(logToConsole) {
+		if(logToConsole && consoleEnabled) {
 			String auditStr = getAuditString(audit);
 			ResponseEnumType ret = ResponseEnumType.valueOf(audit.get(FieldNames.FIELD_RESPONSE));
 			if(ret == ResponseEnumType.PERMIT) {

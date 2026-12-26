@@ -427,6 +427,184 @@ public class AdminMaintenanceUtil {
 		return out;
 	}
 
+	// ───────────────────────────────── audit console ─────────────────────────────────
+
+	/// Whether "AUDIT ..." lines are logged (AuditUtil.print). Readable by any administrator; the setting
+	/// is deployment-wide, so `canChange` is true only for an administrator of /System.
+	public static Map<String, Object> getAuditConsole(BaseRecord user) {
+		long orgId = requireAdministrator(user);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("enabled", AuditUtil.isConsoleEnabled());
+		out.put("canChange", isSystemOrganizationAdministrator(user, orgId));
+		/// In-memory, this JVM only: resets to on at restart. Stated on the wire so the panel never implies otherwise.
+		out.put("persistent", false);
+		return out;
+	}
+
+	/// Turn the AUDIT log lines on or off for this JVM. /System administrators only (403 otherwise) - it is
+	/// process-global, and no per-organization role reaches past its organization. Audit RECORDS are still
+	/// written either way. The change is itself journaled (a MODIFY audit, which still reaches system.audit).
+	public static Map<String, Object> setAuditConsole(BaseRecord user, boolean enabled) {
+		long orgId = requireAdministrator(user);
+		if(!isSystemOrganizationAdministrator(user, orgId)) {
+			throw new AdminMaintenanceException(403, "The audit console setting is limited to administrators of the " + OrganizationContext.SYSTEM_ORGANIZATION + " organization");
+		}
+		boolean was = AuditUtil.isConsoleEnabled();
+		AuditUtil.setConsoleEnabled(enabled);
+		logger.info("Audit console logging " + (enabled ? "enabled" : "disabled") + " by " + user.get(FieldNames.FIELD_NAME) + " (was " + (was ? "enabled" : "disabled") + ")");
+		BaseRecord org = IOSystem.getActiveContext().getRecordUtil().getRecordById(null, ModelNames.MODEL_ORGANIZATION, orgId);
+		recordMaintenance(user, ActionEnumType.MODIFY, "Audit console logging " + (enabled ? "enabled" : "disabled"), false, (org != null ? Arrays.asList(org) : new ArrayList<>()));
+		return getAuditConsole(user);
+	}
+
+	// ───────────────────────────────── derived index storage ─────────────────────────────────
+
+	/// Storage categories for the Admin panel "Index storage" card: id -> models. Every model here is
+	/// organization-scoped (organizationId), so the per-organization count / delete is exact.
+	///   pageIndex        - PageIndex trees (container + nodes; nodes carry their own embedding). Rebuilt
+	///                      only when a document is page-indexed again.
+	///   documentVectors  - document chunk embeddings (data.vectorModelStore). Re-created on demand by
+	///                      the paths that call VectorUtil.createVectorStore when a store is empty
+	///                      (summarize, chat attach); search over a document finds nothing until then.
+	///   memoryVectors    - tool.vectorMemory: the embeddings memory recall searches. NOT regenerated:
+	///                      MemoryUtil writes them only when a memory is created, so purging leaves the
+	///                      tool.memory records in place but unrecallable.
+	///   chatVectors      - olio.llm.vectorChatHistory: chat-history embeddings. NOT regenerated for
+	///                      past messages.
+	///   thumbnails       - listed for size only; wiped by the Thumbnails card.
+	public static final String STORAGE_PAGE_INDEX = "pageIndex";
+	public static final String STORAGE_DOCUMENT_VECTORS = "documentVectors";
+	public static final String STORAGE_MEMORY_VECTORS = "memoryVectors";
+	public static final String STORAGE_CHAT_VECTORS = "chatVectors";
+	public static final String STORAGE_THUMBNAILS = "thumbnails";
+
+	private static final String[][] STORAGE_CATEGORIES = new String[][] {
+		{ STORAGE_PAGE_INDEX, ModelNames.MODEL_PAGE_INDEX_NODE, ModelNames.MODEL_PAGE_INDEX },
+		{ STORAGE_DOCUMENT_VECTORS, ModelNames.MODEL_VECTOR_MODEL_STORE },
+		{ STORAGE_MEMORY_VECTORS, ModelNames.MODEL_VECTOR_MEMORY },
+		{ STORAGE_CHAT_VECTORS, OlioModelNames.MODEL_VECTOR_CHAT_HISTORY },
+		{ STORAGE_THUMBNAILS, ModelNames.MODEL_THUMBNAIL }
+	};
+
+	/// Categories the purge accepts. Thumbnails keep their own command (cleanupThumbnails).
+	private static final List<String> PURGEABLE = Arrays.asList(STORAGE_PAGE_INDEX, STORAGE_DOCUMENT_VECTORS, STORAGE_MEMORY_VECTORS, STORAGE_CHAT_VECTORS);
+
+	private static String[] categoryModels(String id) {
+		for(String[] c : STORAGE_CATEGORIES) {
+			if(c[0].equals(id)) {
+				return Arrays.copyOfRange(c, 1, c.length);
+			}
+		}
+		return null;
+	}
+
+	/// Per category: {id, models:[{model, total, tableBytes, organizations:[{id,path,count}]}], total, tableBytes}.
+	/// Counts honour the scope. tableBytes is pg_total_relation_size (heap + TOAST + indexes) of the WHOLE
+	/// table - every organization - since rows are not sized per organization; null on H2 / file IO.
+	/// Returns {scope, categories:[...], tableBytesScope:"all organizations"}.
+	public static Map<String, Object> describeStorage(BaseRecord user, boolean allOrganizations) {
+		List<BaseRecord> orgs = resolveScope(user, allOrganizations);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("scope", (allOrganizations ? SCOPE_ALL : SCOPE_ORGANIZATION));
+		List<Map<String, Object>> cats = new ArrayList<>();
+		for(String[] c : STORAGE_CATEGORIES) {
+			Map<String, Object> cat = new LinkedHashMap<>();
+			cat.put("id", c[0]);
+			cat.put("purgeable", PURGEABLE.contains(c[0]));
+			List<Map<String, Object>> models = new ArrayList<>();
+			long total = 0L;
+			Long bytes = null;
+			for(int i = 1; i < c.length; i++) {
+				String model = c[i];
+				Map<String, Object> mrow = perOrganization(orgs, allOrganizations, org -> countInOrganization(model, orgId(org), null));
+				mrow.remove("scope");
+				mrow.put("model", model);
+				Long tb = tableBytes(model);
+				mrow.put("tableBytes", tb);
+				total += ((Number) mrow.get("total")).longValue();
+				if(tb != null) {
+					bytes = (bytes == null ? 0L : bytes) + tb;
+				}
+				models.add(mrow);
+			}
+			cat.put("total", total);
+			cat.put("tableBytes", bytes);
+			cat.put("models", models);
+			cats.add(cat);
+		}
+		out.put("categories", cats);
+		return out;
+	}
+
+	/// Delete every record of the given categories in scope (null / empty = every purgeable category).
+	/// Unknown or non-purgeable ids are a 400 before anything is deleted. Page index nodes are deleted before
+	/// their containers. Returns {scope, total, categories:[{id, total, models:[{model,total,organizations}]}]}.
+	public static Map<String, Object> purgeStorage(BaseRecord user, boolean allOrganizations, List<String> categories) {
+		List<String> ids = (categories == null || categories.isEmpty()) ? PURGEABLE : categories;
+		for(String id : ids) {
+			if(!PURGEABLE.contains(id)) {
+				throw new AdminMaintenanceException(400, "Unknown or non-purgeable storage category: " + id + " (expected one of " + PURGEABLE + ")");
+			}
+		}
+		List<BaseRecord> orgs = resolveScope(user, allOrganizations);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("scope", (allOrganizations ? SCOPE_ALL : SCOPE_ORGANIZATION));
+		List<Map<String, Object>> cats = new ArrayList<>();
+		long grand = 0L;
+		StringBuilder summary = new StringBuilder();
+		for(String id : ids) {
+			Map<String, Object> cat = new LinkedHashMap<>();
+			cat.put("id", id);
+			List<Map<String, Object>> models = new ArrayList<>();
+			long total = 0L;
+			for(String model : categoryModels(id)) {
+				Map<String, Object> mrow = perOrganization(orgs, allOrganizations, org -> deleteInOrganization(model, orgId(org), null));
+				mrow.remove("scope");
+				mrow.put("model", model);
+				CacheUtil.clearCacheByModel(model);
+				/// Records created through AccessPoint carry ownership participations the row delete leaves
+				/// behind (same sweep as cleanupThumbnails).
+				RecordFactory.cleanupOrphans(model);
+				total += ((Number) mrow.get("total")).longValue();
+				models.add(mrow);
+			}
+			cat.put("total", total);
+			cat.put("models", models);
+			cats.add(cat);
+			grand += total;
+			summary.append(summary.length() > 0 ? ", " : "").append(id).append("=").append(total);
+		}
+		out.put("total", grand);
+		out.put("categories", cats);
+		recordMaintenance(user, "Purged " + grand + " index/embedding record(s) [" + summary + "]", allOrganizations, orgs);
+		return out;
+	}
+
+	/// pg_total_relation_size of the model's table, or null when not on PostgreSQL / the table is absent.
+	private static Long tableBytes(String model) {
+		IOContext ctx = IOSystem.getActiveContext();
+		if(ctx.getIoType() != org.cote.accountmanager.record.RecordIO.DATABASE || ctx.getDbUtil() == null
+			|| ctx.getDbUtil().getConnectionType() != org.cote.accountmanager.schema.type.ConnectionEnumType.POSTGRE) {
+			return null;
+		}
+		String table = ctx.getDbUtil().getTableName(model);
+		try (java.sql.Connection con = ctx.getDbUtil().getDataSource().getConnection();
+			java.sql.PreparedStatement st = con.prepareStatement("SELECT pg_total_relation_size(to_regclass(?))")) {
+			/// Tables are created unquoted, so PostgreSQL folded the name to lower case.
+			st.setString(1, table.toLowerCase());
+			try (java.sql.ResultSet rs = st.executeQuery()) {
+				if(rs.next()) {
+					long v = rs.getLong(1);
+					return rs.wasNull() ? null : v;
+				}
+			}
+		}
+		catch(java.sql.SQLException e) {
+			logger.warn("Could not size " + table + ": " + e.getMessage());
+		}
+		return null;
+	}
+
 	// ───────────────────────────────── helpers ─────────────────────────────────
 
 	private interface OrgOp {
