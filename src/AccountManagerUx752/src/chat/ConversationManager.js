@@ -298,7 +298,12 @@ const ConversationManager = {
                     if (dir && dir.objectId) {
                         let { page: pg } = await import('../core/pageClient.js');
                         let tpls = await pg.listObjects("olio.llm.promptTemplate", dir.objectId, "name,objectId", 0, 10);
-                        if (tpls && tpls.length) chatReq.promptTemplate = { objectId: tpls[0].objectId };
+                        if (tpls && tpls.length) {
+                            // Same default as the new-session dialog: memoryChat, then openChat, then first.
+                            let pick = tpls.find(function(t) { return t.name === "memoryChat"; })
+                                || tpls.find(function(t) { return t.name === "openChat"; }) || tpls[0];
+                            chatReq.promptTemplate = { objectId: pick.objectId };
+                        }
                     }
                 } catch(e) { /* ignore */ }
             }

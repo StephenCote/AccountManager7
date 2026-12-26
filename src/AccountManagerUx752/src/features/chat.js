@@ -1538,6 +1538,13 @@ let newSessionSelectedChatConfig = null;
 let newSessionSelectedPromptConfig = null;
 let newSessionSelectedPromptTemplate = null;
 
+/** Default prompt template for a new chat: memoryChat, else openChat, else the first listed. */
+function pickDefaultTemplate(tpls) {
+    if (!tpls || !tpls.length) return null;
+    let byName = function(names) { return tpls.find(function(t) { return names.indexOf(t.name) > -1; }); };
+    return byName(["memoryChat"]) || byName(["openChat", "Open Chat"]) || tpls[0];
+}
+
 async function loadNewSessionDefaults() {
     // Prefer "Open Chat" as the server resolves it: the user's own ~/Chat copy (e.g. one made by the memory
     // panel's Customize) before the library default. Then list the library dir and pick first.
@@ -1572,11 +1579,10 @@ async function loadNewSessionDefaults() {
             if (dir && dir.objectId) {
                 let tpls = await page.listObjects("olio.llm.promptTemplate", dir.objectId, "name,objectId", 0, 50);
                 if (tpls && tpls.length) {
-                    // Default to the Open Chat template (seeded as "openChat" by ChatLibraryUtil). Until
+                    // Default to the memoryChat template (seeded by ChatLibraryUtil), then openChat. Until
                     // 2026-12-23 this took tpls[0], i.e. whichever came first alphabetically
-                    // ("chapBook.landscape-prompt" on a seeded library).
-                    let openChat = tpls.find(function(t) { return t.name === "openChat" || t.name === "Open Chat"; });
-                    newSessionSelectedPromptTemplate = openChat || tpls[0];
+                    // ("chapBook.landscape-prompt" on a seeded library); until 2026-12-26 it preferred openChat.
+                    newSessionSelectedPromptTemplate = pickDefaultTemplate(tpls);
                 }
             }
         } catch(e) { /* ignore */ }

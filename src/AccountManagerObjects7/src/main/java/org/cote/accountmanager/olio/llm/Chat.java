@@ -4736,6 +4736,11 @@ public class Chat {
 					wm.setValue("content", ChatWardrobeTokenUtil.filterPendingForWire(wc, "assistant"));
 				}
 			}
+			int[] strip = stripHistoricalReasoning(wireMsgs);
+			if (strip[0] > 0) {
+				logger.info("[THINK-STRIP] removed " + strip[1] + " chars of prior reasoning from " + strip[0]
+					+ " assistant history message(s) on the wire (stored session unchanged)");
+			}
 		}
 		String ser = JSONUtil.exportObject(wireReq, RecordSerializerConfig.getHiddenForeignUnfilteredModule());
 		/// Native Ollama ignores sampling/context params outside `options` — see
@@ -5248,6 +5253,57 @@ public class Chat {
 		}
 	}
 
+	/// Remove `<think>…</think>` reasoning from assistant messages already in the history, on the WIRE copy only.
+	///
+	/// The stream parser saves a reasoning model's `thinking` into the assistant message content wrapped in
+	/// `<think>` (so the show-thoughts toggle has something to reveal), and getPrunedRequest copies content
+	/// verbatim. So every earlier turn's full chain-of-thought was being re-sent as prompt on every later turn.
+	/// For long-form fiction on a thinking model that is thousands of tokens per turn, and it compounds:
+	/// message-count pruning (messageTrim) does not bound it, so after a few exchanges prompt + reply no
+	/// longer fit num_ctx and the reply is cut off. Reasoning-model guidance (Qwen3+) is that history should
+	/// carry only the final answer. The current turn is not in the list yet (it is being generated), so
+	/// every assistant message here is history. User/system messages are never touched.
+	///
+	/// Returns {messagesChanged, charsRemoved}. Package-visible for TestChatThinkHistoryStrip.
+	static int[] stripHistoricalReasoning(List<BaseRecord> wireMsgs) {
+		int changed = 0;
+		int removed = 0;
+		if (wireMsgs == null) return new int[] { 0, 0 };
+		for (BaseRecord wm : wireMsgs) {
+			String role = wm.get("role");
+			if (!assistantRole.equals(role)) continue;
+			String c = wm.get("content");
+			if (c == null || !c.toLowerCase().contains("think>")) continue;
+			String s = MultiAspectMemoryParser.stripThink(c);
+			if (s.length() < c.length()) {
+				wm.setValue("content", s);
+				changed++;
+				removed += c.length() - s.length();
+			}
+		}
+		return new int[] { changed, removed };
+	}
+
+	/// Log the native-Ollama token accounting from the final stream chunk. INFO for a normal stop, WARN for
+	/// anything else (in practice "length": the reply hit num_predict, or prompt + reply filled num_ctx).
+	/// Reasoning tokens count against both, so a thinking model can be cut off well before its visible
+	/// answer looks long.
+	private void logOllamaTokenUsage(BaseRecord asyncResp, String doneReason, OpenAIRequest req, OpenAIResponse aresp) {
+		Integer promptTok = asyncResp.hasField("prompt_eval_count") ? asyncResp.get("prompt_eval_count") : null;
+		Integer evalTok = asyncResp.hasField("eval_count") ? asyncResp.get("eval_count") : null;
+		Object numCtx = (req != null && req.hasField("num_ctx")) ? req.get("num_ctx") : null;
+		Object maxTok = (req != null && req.hasField("max_tokens")) ? req.get("max_tokens") : null;
+		String line = "[CHAT-TOKENS] done_reason=" + (doneReason != null ? doneReason : "none")
+			+ " prompt_tokens=" + promptTok + " completion_tokens=" + evalTok
+			+ " num_ctx=" + numCtx + " max_tokens=" + maxTok
+			+ " content_chars=" + streamedLength(aresp);
+		if (doneReason != null && !doneReason.isEmpty() && !"stop".equalsIgnoreCase(doneReason)) {
+			logger.warn(line + " — reply was cut off (raise max_tokens/num_ctx, or reduce history/reasoning)");
+		} else {
+			logger.info(line);
+		}
+	}
+
 	/// finishReasonOut: per-call holder for the choice's finish_reason (this runs on the stream worker,
 	/// so a ThreadLocal write here would be invisible to the caller — see LAST_CALL_FINISH_REASON).
 	private boolean processStreamChunk(String line, OpenAIRequest req, OpenAIResponse aresp, boolean forwardToClient, String[] finishReasonOut) {
@@ -5333,6 +5389,16 @@ public class Chat {
 					accumulateChunk(aresp, deltaMessage, "</think>", forwardToClient, req);
 					thinkBlockOpen = false;
 				}
+				/// Native Ollama puts its finish reason and token counts on the final done:true chunk
+				/// (done_reason / prompt_eval_count / eval_count). Until 2026-12-26 none of them were read,
+				/// so a reply cut at num_predict or by a full context window ended exactly like a normal
+				/// one — no log line, no LAST_CALL_FINISH_REASON. Publish done_reason the same way the
+				/// OpenAI branch publishes finish_reason, and log the counts so a cut-off is diagnosable.
+				String doneReason = asyncResp.hasField("done_reason") ? asyncResp.get("done_reason") : null;
+				if (doneReason != null && !doneReason.isEmpty() && finishReasonOut != null) {
+					finishReasonOut[0] = doneReason;
+				}
+				logOllamaTokenUsage(asyncResp, doneReason, req, aresp);
 				return true;
 			}
 		} else {
