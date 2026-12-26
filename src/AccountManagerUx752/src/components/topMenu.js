@@ -5,6 +5,7 @@ import { page } from '../core/pageClient.js';
 import { getMenuItems, isMenuItemVisible, isEnabled } from '../features.js';
 import { notificationButton } from './notifications.js';
 import { quickChat } from '../chat/quickChat.js';
+import { llmActivity } from '../core/llmActivity.js';
 
 // The emoji picker that sat here (beside the profile menu, as in Ux7) moved into the chat's "More chat
 // actions" overflow on 2026-12-23 (features/chat.js chatOverflowItems) — it copies an emoji to the
@@ -12,10 +13,9 @@ import { quickChat } from '../chat/quickChat.js';
 
 // router.js NavGuard skips redraws of the nav subtree (which contains this menu) unless something it
 // watches changed. Top-menu state that changes without a route change must show up here, or it never
-// renders. Nothing in the menu changes that way since the emoji picker left; kept as the hook for the
-// next thing that does.
+// renders. The quick-chat icon's LLM-activity pulse (core/llmActivity.js) is the one thing that does.
 function menuVersion() {
-    return '0';
+    return 'llm' + llmActivity.version();
 }
 
 function toggleDarkMode() {
@@ -57,10 +57,27 @@ function initTheme() {
 
 const QUICK_CHAT_PLACEHOLDER = "Start a chat…";
 
+/// The chat icon at the front of the quick chat box: opens the chat view, and pulses while one of this
+/// browser's chat replies is pending or streaming (core/llmActivity.js) — including after leaving /chat.
+function quickChatIcon() {
+    let busy = llmActivity.isActive();
+    let label = busy ? 'Chat is running \u2014 open chat' : 'Open chat';
+    return m('button', {
+        type: 'button',
+        class: 'flex items-center justify-center -ml-1 p-0.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 '
+            + (busy ? 'text-blue-500 animate-pulse' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'),
+        title: label,
+        'aria-label': label,
+        'data-testid': 'quick-chat-open',
+        'data-llm-active': busy ? 'true' : 'false',
+        onclick: function (e) { e.preventDefault(); m.route.set('/chat'); }
+    }, m('span', { class: 'material-symbols-outlined', style: 'font-size:18px', 'aria-hidden': 'true' }, 'chat'));
+}
+
 /// The quick chat box: type and press Enter to start an Open Chat session in /chat with this text as the
 /// first message, attaching the object being viewed or the checked list rows when they are a supported type
-/// (chat/quickChat.js). Uncontrolled, and its attachment hint is written to the DOM on focus, so it never
-/// needs a nav redraw (router.js NavGuard). Hidden in the chat view itself and when the chat feature is off.
+/// (chat/quickChat.js). Uncontrolled, and its attachment hint is written to the DOM on focus, so typing never
+/// needs a nav redraw (router.js NavGuard); only the icon pulse does, via menuVersion(). Hidden in the chat view itself and when the chat feature is off.
 function quickChatBox() {
     if (!isEnabled('chat') || /^\/chat(\/|$)/.test(m.route.get() || '')) return null;
     function hint(el) {
@@ -83,7 +100,7 @@ function quickChatBox() {
             quickChat.start(text, attachments);
         }
     }, [
-        m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:18px", 'aria-hidden': 'true' }, "chat"),
+        quickChatIcon(),
         m("input", {
             type: "text",
             name: "quickchat",

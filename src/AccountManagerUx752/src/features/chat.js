@@ -31,6 +31,7 @@ import { Dialog } from '../components/dialogCore.js';
 import { isEnabled } from '../features.js';
 import { serviceDisabledInfo } from '../core/serviceSwitches.js';
 import { marked } from 'marked';
+import { llmActivity } from '../core/llmActivity.js';
 
 // Ensure am7model._sd is loaded for image token generation (fetchTemplate)
 if (!am7model._sd) {
@@ -43,6 +44,9 @@ if (!am7model._sd) {
 
 let inst = null;
 let chatCfg = newChatConfig();
+/// Top-menu quick-chat icon pulses while a reply is in flight, also after the user leaves /chat (core/llmActivity.js).
+/// Reads chatCfg through the closure, so it follows reassignment of chatCfg.
+llmActivity.register("chat", function() { return !!(chatCfg && (chatCfg.pending || chatCfg.streaming)); });
 let resolvingImages = {};
 let hideThoughts = true;
 /// Composer Enter key: true = Enter sends (Shift+Enter new line); false = Enter adds a new line and
