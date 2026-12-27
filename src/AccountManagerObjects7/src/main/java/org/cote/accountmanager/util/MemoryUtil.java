@@ -148,13 +148,69 @@ public class MemoryUtil {
 		}
 	}
 
+	/// Hybrid (vector + keyword) search over memory embeddings; returns the matching tool.memory records the
+	/// caller can READ, best match first, at most `limit`.
+	///
+	/// Memory vectors live in tool.vectorMemory and reference their tool.memory (createMemoryVectors). Until
+	/// 2026-12-26 this searched data.vectorModelStore for vectors referencing the USER record, which no memory
+	/// vector does, so it always returned nothing (and returned vector rows, not memories, had it matched).
+	///
+	/// Authorization follows VectorUtil's rule that you find an embedding only through an object you could
+	/// read. Memories have no single parent object to authorize first (the reference-object / tag gates other
+	/// callers use), so each hit's memory is read through AccessPoint as `user` and dropped when that read is
+	/// refused. The SQL is org-scoped only, so it over-fetches; in an org with many other users' similar
+	/// memories, readable hits can still be crowded out of the over-fetch window.
+	///
+	/// `threshold` is passed to VectorUtil as its `k`, the reciprocal-rank-fusion constant in the score
+	/// (1/(k+rank)); it is not a similarity cutoff.
 	public static List<BaseRecord> searchMemories(BaseRecord user, String query, int limit, double threshold) {
+		List<BaseRecord> out = new ArrayList<>();
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
 		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
 			logger.warn("Vector support not available for memory search");
-			return new ArrayList<>();
+			return out;
 		}
-		return vu.find(VectorUtil.getOrganizationId(user), user, ModelNames.MODEL_VECTOR_MEMORY, query, limit, threshold, true);
+		if (user == null || query == null || query.trim().isEmpty() || limit <= 0) {
+			return out;
+		}
+		long orgId = VectorUtil.getOrganizationId(user);
+		int window = Math.max(limit * 5, 25);
+		List<BaseRecord> hits = vu.find(orgId, null, ModelNames.MODEL_MEMORY, new BaseRecord[0],
+			new String[] {ModelNames.MODEL_VECTOR_MEMORY}, query, window, threshold, false);
+
+		/// Hits are score-ordered chunks; several chunks can point at one memory.
+		Set<Long> seen = new HashSet<>();
+		int denied = 0;
+		for (BaseRecord h : hits) {
+			BaseRecord ref = h.get(FieldNames.FIELD_VECTOR_REFERENCE);
+			if (ref == null) continue;
+			long mid = ref.get(FieldNames.FIELD_ID);
+			if (mid <= 0L || !seen.add(mid)) continue;
+			BaseRecord mem = findReadableMemory(user, mid, orgId);
+			if (mem == null) {
+				denied++;
+				continue;
+			}
+			out.add(mem);
+			if (out.size() >= limit) break;
+		}
+		logger.info("searchMemories: hits=" + hits.size() + " memories=" + seen.size() + " readable=" + out.size()
+			+ " notReadable=" + denied);
+		return out;
+	}
+
+	/// The memory, read as `user` through AccessPoint (PBAC), with person1/person2 populated; null when
+	/// absent or not readable by `user`.
+	private static BaseRecord findReadableMemory(BaseRecord user, long memoryId, long orgId) {
+		try {
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_ID, memoryId);
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+			q.planMost(true);
+			return IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		} catch (Exception e) {
+			logger.warn("findReadableMemory " + memoryId + ": " + e.getMessage());
+			return null;
+		}
 	}
 
 	public static List<BaseRecord> searchMemoriesByTag(BaseRecord user, BaseRecord[] tags, int limit) {

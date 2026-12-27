@@ -150,6 +150,50 @@ public class TestMemoryRecallNote extends BaseTest {
 		runLive(true);
 	}
 
+	/// Two users in one organization, near-identical memory text. The vector SQL is org-scoped only, so this is
+	/// the case where another user's memory would be found; each hit is read through AccessPoint as the caller
+	/// and must be dropped when it is not the caller's.
+	@Test
+	public void e_searchMemories_returnsOnlyReadableMemories() throws Exception {
+		String sfx = UUID.randomUUID().toString().substring(0, 8);
+		BaseRecord owner = getCreateUser("memSrchA" + sfx);
+		BaseRecord other = getCreateUser("memSrchB" + sfx);
+		assertNotNull(owner);
+		assertNotNull(other);
+		assertEquals("same organization", (long) owner.get(FieldNames.FIELD_ORGANIZATION_ID), (long) other.get(FieldNames.FIELD_ORGANIZATION_ID));
+
+		BaseRecord oSys = makePerson(owner, "Senna");
+		BaseRecord oUsr = makePerson(owner, "Stephen");
+		BaseRecord xSys = makePerson(other, "Senna");
+		BaseRecord xUsr = makePerson(other, "Stephen");
+		BaseRecord mine = MemoryUtil.createMemory(owner, LEDGER, "ledger (owner)", MemoryTypeEnumType.FACT, 9, null, "srch-" + sfx, oSys, oUsr);
+		BaseRecord theirs = MemoryUtil.createMemory(other, LEDGER + " Only the other user knows this.", "ledger (other)", MemoryTypeEnumType.FACT, 9, null, "srch-" + sfx, xSys, xUsr);
+		assertNotNull(mine);
+		assertNotNull(theirs);
+		long mineId = mine.get(FieldNames.FIELD_ID);
+		long theirsId = theirs.get(FieldNames.FIELD_ID);
+
+		List<BaseRecord> found = MemoryUtil.searchMemories(owner, QUESTION, 10, 0.6);
+		List<Long> ids = new ArrayList<>();
+		for (BaseRecord m : found) {
+			assertEquals("results are memory records", "tool.memory", m.getSchema());
+			ids.add((long) m.get(FieldNames.FIELD_ID));
+		}
+		logger.info("[MEM-SEARCH-TEST] owner found ids=" + ids + " mine=" + mineId + " theirs=" + theirsId);
+		assertTrue("the caller's own matching memory must be found", ids.contains(mineId));
+		assertFalse("another user's memory must never be returned", ids.contains(theirsId));
+		BaseRecord m0 = found.get(ids.indexOf(mineId));
+		assertEquals(LEDGER, m0.get("content"));
+
+		List<BaseRecord> byPerson = MemoryUtil.searchMemoriesByPersonAndQuery(owner, QUESTION, oSys.get(FieldNames.FIELD_ID), 5, 0.6);
+		assertTrue("person filter must keep the caller's memory: " + byPerson.size(),
+			byPerson.stream().anyMatch(m -> (long) m.get(FieldNames.FIELD_ID) == mineId));
+
+		List<BaseRecord> otherFound = MemoryUtil.searchMemories(other, QUESTION, 10, 0.6);
+		assertTrue("the other user still finds their own", otherFound.stream().anyMatch(m -> (long) m.get(FieldNames.FIELD_ID) == theirsId));
+		assertFalse("and never the owner's", otherFound.stream().anyMatch(m -> (long) m.get(FieldNames.FIELD_ID) == mineId));
+	}
+
 	private BaseRecord makePerson(BaseRecord user, String first) throws Exception {
 		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Characters");
 		plist.parameter(FieldNames.FIELD_NAME, first);
