@@ -29,9 +29,6 @@
 			"lines": [
 				"PREVIOUS MEMORIES:",
 				"${memory.context}",
-				"Last session: ${memory.lastSession}",
-				"Key relationships: ${memory.relationship}",
-				"Known facts: ${memory.facts}",
 				"Total memories: ${memory.count}"
 			],
 			"priority": 30

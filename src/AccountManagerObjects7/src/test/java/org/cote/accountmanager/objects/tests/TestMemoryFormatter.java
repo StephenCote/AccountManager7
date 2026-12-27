@@ -41,20 +41,31 @@ public class TestMemoryFormatter {
 
 	// ── MemoryDraft.displayText ────────────────────────────────────────
 
+	/// Content is the full memory; summary is a fixed-length cut of it (Chat.truncateToSentence, often "..."),
+	/// so the full content is what gets injected.
 	@Test
-	public void draft_preferSummaryOverContent() {
-		assertEquals("the summary",
+	public void draft_preferContentOverSummary() {
+		assertEquals("the content",
 			new MemoryDraft("FACT", "the summary", "the content", 5).displayText());
 	}
 
 	@Test
-	public void draft_fallbackToContent() {
-		assertEquals("the content",
-			new MemoryDraft("FACT", null, "the content", 5).displayText());
-		assertEquals("the content",
-			new MemoryDraft("FACT", "", "the content", 5).displayText());
-		assertEquals("the content",
-			new MemoryDraft("FACT", "  ", "the content", 5).displayText());
+	public void draft_fallbackToSummary() {
+		assertEquals("the summary",
+			new MemoryDraft("FACT", "the summary", null, 5).displayText());
+		assertEquals("the summary",
+			new MemoryDraft("FACT", "the summary", "", 5).displayText());
+		assertEquals("the summary",
+			new MemoryDraft("FACT", "the summary", "  ", 5).displayText());
+	}
+
+	@Test
+	public void truncatedSummaryNotInjectedWhenContentPresent() {
+		String content = "Senna told Stephen the lighthouse keeper's ledger was forged, and that the real one is buried under the third flagstone of the chapel floor.";
+		String summary = content.substring(0, 100) + "...";
+		String out = MemoryFormatter.asSystemSection(Arrays.asList(new MemoryDraft("FACT", summary, content, 7)));
+		assertTrue("full content must be injected, got:\n" + out, out.contains("- " + content + "\n"));
+		assertFalse("cut summary must not be injected, got:\n" + out, out.contains("..."));
 	}
 
 	@Test

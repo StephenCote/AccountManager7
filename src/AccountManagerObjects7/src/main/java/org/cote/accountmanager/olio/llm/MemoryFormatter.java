@@ -23,8 +23,8 @@ public final class MemoryFormatter {
 	/// Minimal pure-data shape for a memory ready to be formatted.
 	public static final class MemoryDraft {
 		public final String memoryType;   // e.g. FACT, RELATIONSHIP, DECISION, INSIGHT, DISCOVERY, EMOTION, OUTCOME, NOTE
-		public final String summary;      // preferred display text
-		public final String content;      // fallback display text (used if summary is null/empty)
+		public final String summary;      // fallback display text (used if content is null/empty)
+		public final String content;      // preferred display text — the full memory
 		public final int importance;      // 1-10
 
 		public MemoryDraft(String memoryType, String summary, String content, int importance) {
@@ -34,10 +34,14 @@ public final class MemoryFormatter {
 			this.importance = importance;
 		}
 
-		/// Preferred display text — summary if present, else content, else "".
+		/// Display text — content if present, else summary, else "".
+		/// Content first because stored summaries are a fixed-length cut of the content
+		/// (Chat.truncateToSentence: 100 chars for extracted memories, 200 for keyframes,
+		/// often ending in "..."), and retrieveRelevantMemories budgets on content length,
+		/// so injecting content makes what is sent match what was counted.
 		public String displayText() {
-			if (summary != null && !summary.trim().isEmpty()) return summary;
 			if (content != null && !content.trim().isEmpty()) return content;
+			if (summary != null && !summary.trim().isEmpty()) return summary;
 			return "";
 		}
 	}
@@ -76,6 +80,27 @@ public final class MemoryFormatter {
 	/// Drafts whose displayText() is empty are silently skipped.
 	public static String asSystemSection(List<MemoryDraft> drafts) {
 		return asSystemSection(drafts, DEFAULT_GUIDANCE);
+	}
+
+	/// Header of the per-turn recall note (memories found by similarity to the latest user message).
+	public static final String RECALL_NOTE_HEADER =
+		"# Memories relevant to the next message\n"
+		+ "Background for your reply. Use what fits; don't restate it.";
+
+	/// Render memories recalled for the latest user message as a short note. Chat places it as a system
+	/// message just before that message on the wire only. Full display text (content first), one bullet
+	/// per memory, input order kept. Empty / null input, or only blank drafts, gives "".
+	public static String asRecallNote(List<MemoryDraft> drafts) {
+		if (drafts == null || drafts.isEmpty()) return "";
+		StringBuilder items = new StringBuilder();
+		for (MemoryDraft d : drafts) {
+			if (d == null) continue;
+			String text = d.displayText().trim();
+			if (text.isEmpty()) continue;
+			items.append("- ").append(text).append('\n');
+		}
+		if (items.length() == 0) return "";
+		return RECALL_NOTE_HEADER + "\n" + items;
 	}
 
 	public static String asSystemSection(List<MemoryDraft> drafts, String guidance) {

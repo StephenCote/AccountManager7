@@ -131,6 +131,13 @@ public class Chat {
 	/// Phase 3 (chatRefactor2): Stash the incoming user message so Layer 3 semantic recall
 	/// can use it during refreshSystemPrompt() before the message is added to the request.
 	private String pendingUserMessage = null;
+	/// Memories recalled by similarity to the latest user message (Layer 3), formatted as a note that
+	/// chatInternal places just before that message on the WIRE only (chatConfig.memoryRecallInSystemPrompt
+	/// false, the default). Built by retrieveRelevantMemories; bound to the request refreshSystemPrompt
+	/// rebuilt (recallNoteRequest) so it never lands on an unrelated call made by this Chat instance
+	/// (memory extraction, keyframes, titles). Never persisted to the session.
+	private String pendingRecallNote = null;
+	private OpenAIRequest recallNoteRequest = null;
 	/// Phase 0 (ConversationQualityPlan): snapshot of memory `summary`
 	/// strings that were injected on the most recent turn. Read by tests
 	/// and (in later phases) by quality evaluators to compute memUtil —
@@ -1619,6 +1626,8 @@ public class Chat {
 			userChar = chatConfig.get("userCharacter");
 			memoryCtx = retrieveRelevantMemories(systemChar, userChar);
 		}
+		/// The recall note (if any) belongs to THIS request's next wire call only.
+		recallNoteRequest = (pendingRecallNote != null && !pendingRecallNote.isEmpty()) ? req : null;
 
 		/// Use instance promptTemplate (from chatRequest); fall back to chatConfig for backward compat
 		BaseRecord effectivePromptTemplate = this.promptTemplate;
@@ -4726,6 +4735,20 @@ public class Chat {
 		/// temperature for this turn only. Detection uses pure local
 		/// string math via ConversationQualityMetrics — no LLM cost.
 		maybeInjectEchoSteering(wireReq);
+		/// Memories recalled for the latest user message: a system note just before it, wire copy only.
+		if (req == recallNoteRequest && pendingRecallNote != null && !pendingRecallNote.isEmpty()) {
+			List<OpenAIMessage> wm = wireReq.getMessages();
+			int at = insertBeforeLastUser(wm, systemRole, pendingRecallNote);
+			if (at >= 0) {
+				wireReq.setMessages(wm);
+				logger.info("[MEM-RECALL] note injected at wire index " + at + " (" + pendingRecallNote.length() + " chars; stored session unchanged)");
+			}
+		}
+		/// One-shot: the note was built for this turn's user message only.
+		if (req == recallNoteRequest) {
+			recallNoteRequest = null;
+			pendingRecallNote = null;
+		}
 		/// Floating wardrobe results: "this is happening to you now" for the assistant; none of the user's.
 		/// Wire copy only — the stored session keeps the pending blocks until takeWardrobePending moves them.
 		List<BaseRecord> wireMsgs = wireReq.get("messages");
@@ -5265,6 +5288,26 @@ public class Chat {
 	/// every assistant message here is history. User/system messages are never touched.
 	///
 	/// Returns {messagesChanged, charsRemoved}. Package-visible for TestChatThinkHistoryStrip.
+	/// Insert a message with the given role and content immediately before the last user message.
+	/// Same placement as maybeInjectEchoSteering and for the same reason: fresh in context while the
+	/// conversation still ends on the user turn. Returns the insert index, or -1 when there is no user message.
+	static int insertBeforeLastUser(List<OpenAIMessage> msgs, String role, String content) {
+		if (msgs == null || content == null || content.isEmpty()) return -1;
+		int lastUserIdx = -1;
+		for (int i = msgs.size() - 1; i >= 0; i--) {
+			if (userRole.equals(msgs.get(i).getRole())) {
+				lastUserIdx = i;
+				break;
+			}
+		}
+		if (lastUserIdx < 0) return -1;
+		OpenAIMessage note = new OpenAIMessage();
+		note.setRole(role);
+		note.setContent(content);
+		msgs.add(lastUserIdx, note);
+		return lastUserIdx;
+	}
+
 	static int[] stripHistoricalReasoning(List<BaseRecord> wireMsgs) {
 		int changed = 0;
 		int removed = 0;
@@ -5603,6 +5646,7 @@ public class Chat {
 	///   Layer 2 (30%): Character-specific (either character with anyone)
 	///   Layer 3 (20%): Semantic (topic-relevant from any source)
 	private String retrieveRelevantMemories(BaseRecord systemChar, BaseRecord userChar) {
+		pendingRecallNote = null;
 		if (chatConfig == null || systemChar == null || userChar == null) {
 			logger.info("retrieveRelevantMemories: skipping — chatConfig=" + (chatConfig != null) + " sys=" + (systemChar != null) + " usr=" + (userChar != null));
 			return "";
@@ -5715,6 +5759,16 @@ public class Chat {
 			String lastSessionText = "";
 			int totalIncluded = 0;
 			int tokensUsed = 0;
+			/// Layer 3 (similarity to the latest user message) goes into a wire-only note just before that
+			/// message unless chatConfig.memoryRecallInSystemPrompt is true. Keeps per-turn recall next to
+			/// the turn it informs and keeps the system prompt stable across turns.
+			boolean recallInSystem = false;
+			try {
+				Object v = chatConfig.get("memoryRecallInSystemPrompt");
+				if (v instanceof Boolean) recallInSystem = (Boolean) v;
+			} catch (Exception ignore) { /* field absent: default false */ }
+			List<MemoryFormatter.MemoryDraft> recallDrafts = new ArrayList<>();
+			int systemIncluded = 0;
 
 			long id1 = Math.min(sysId, usrId);
 			long id2 = Math.max(sysId, usrId);
@@ -5745,11 +5799,16 @@ public class Chat {
 					typeTokensUsed += memTokens;
 					tokensUsed += memTokens;
 					totalIncluded++;
+					recordInjectedSummary(injectedThisTurn, ms.memory);
+					if (!recallInSystem && ms.layer == 3) {
+						recallDrafts.add(toMemoryDraft(ms.memory, memType));
+						continue;
+					}
+					systemIncluded++;
 
 					addMemoryToContext(ctxBuilder, ms.memory, id1, id2);
 					categorizeMemory(ms.memory, memType, relationshipSummaries, factSummaries,
 						decisionSummaries, emotionSummaries);
-					recordInjectedSummary(injectedThisTurn, ms.memory);
 					injectedDrafts.add(toMemoryDraft(ms.memory, memType));
 				}
 			}
@@ -5767,15 +5826,20 @@ public class Chat {
 				totalIncluded++;
 
 				String memType = getMemoryType(ms.memory);
+				recordInjectedSummary(injectedThisTurn, ms.memory);
+				if (!recallInSystem && ms.layer == 3) {
+					recallDrafts.add(toMemoryDraft(ms.memory, memType));
+					continue;
+				}
+				systemIncluded++;
 				addMemoryToContext(ctxBuilder, ms.memory, id1, id2);
 				categorizeMemory(ms.memory, memType, relationshipSummaries, factSummaries,
 					decisionSummaries, emotionSummaries);
-				recordInjectedSummary(injectedThisTurn, ms.memory);
 				injectedDrafts.add(toMemoryDraft(ms.memory, memType));
 
 				if ("OUTCOME".equals(memType) || "EVENT".equals(memType)) {
 					String summary = ms.memory.get("summary");
-					String displayText = summary != null && !summary.isEmpty() ? summary : content;
+					String displayText = content != null && !content.isEmpty() ? content : summary;
 					lastSessionText = displayText;
 				}
 			}
@@ -5786,10 +5850,18 @@ public class Chat {
 			PromptUtil.setMemoryDecisions(String.join("; ", decisionSummaries));
 			PromptUtil.setMemoryEmotions(String.join("; ", emotionSummaries));
 			PromptUtil.setMemoryLastSession(lastSessionText);
-			PromptUtil.setMemoryCount(totalIncluded);
+			/// Count only what the system prompt carries, so it does not change with per-turn recall.
+			PromptUtil.setMemoryCount(systemIncluded);
+
+			pendingRecallNote = MemoryFormatter.asRecallNote(recallDrafts);
+			if (!recallDrafts.isEmpty()) {
+				logger.info("[MEM-RECALL] " + recallDrafts.size() + " memory(ies) recalled for the latest message go in a wire-only note ("
+					+ pendingRecallNote.length() + " chars), not the system prompt");
+			}
 
 			/// Phase 13f: Emit recalled event (OI-71)
-			logger.info("Recalled " + totalIncluded + " memories (" + tokensUsed + " tokens) for " + id1 + "/" + id2);
+			logger.info("Recalled " + totalIncluded + " memories (" + tokensUsed + " tokens) for " + id1 + "/" + id2
+				+ " (system prompt " + systemIncluded + ", latest-message note " + recallDrafts.size() + ")");
 			if (listener != null) {
 				listener.onMemoryEvent(user, null, "recalled", String.valueOf(totalIncluded));
 			}
@@ -6156,7 +6228,8 @@ public class Chat {
 			List<String> relationship, List<String> facts, List<String> decisions, List<String> emotions) {
 		String summary = memory.get("summary");
 		String content = memory.get("content");
-		String displayText = summary != null && !summary.isEmpty() ? summary : (content != null ? content : "");
+		/// Full content first (summary is a fixed-length cut of it); see MemoryFormatter.MemoryDraft.displayText.
+		String displayText = content != null && !content.isEmpty() ? content : (summary != null ? summary : "");
 		if (displayText.isEmpty()) return;
 
 		switch (memoryType) {

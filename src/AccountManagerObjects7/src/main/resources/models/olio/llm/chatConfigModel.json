@@ -314,6 +314,12 @@
 			"description": "How to format retrieved memories for the wire. 'systemSection' (default) emits a markdown block grouped by memory type that lands in the system prompt where the LLM acts on it directly; 'mcp' emits the MCP context block."
 		},
 		{
+			"name": "memoryRecallInSystemPrompt",
+			"type": "boolean",
+			"default": false,
+			"description": "Where memories recalled by similarity to the latest user message go. false (default): a wire-only system note placed just before the latest user message, so it sits next to the turn it informs and the system prompt stays stable across turns. true: in the system prompt with the other memories (the behaviour before 2026-12-26)."
+		},
+		{
 			"name": "deferralPressureThreshold",
 			"type": "int",
 			"default": 4,
