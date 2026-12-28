@@ -33,7 +33,8 @@ public enum TemplatePatternEnumType {
 	MEMORY_FACTS("memory.facts"),
 	MEMORY_LAST_SESSION("memory.lastSession"),
 	MEMORY_RELATIONSHIP("memory.relationship"),
-	/// Current date / time in the chat config's timeZone (ChatClock), 2026-12-28.
+	/// Current date / time in the sender's browser zone (chatRequest.clientTimeZone, else server zone), 2026-12-28.
+	/// Values and a usage example: PromptUtil.replaceTimeTokens; aiDocs/chatRefactor.md Appendix A.
 	NOW_DATE("now.date"),
 	NOW_DAY("now.day"),
 	NOW_TIME("now.time"),

@@ -325,4 +325,104 @@ test.describe('Chat image action notes (live backend)', () => {
         await expect.poll(() => viewerImg.evaluate(el => el.complete ? el.naturalWidth : 0), { timeout: 15000 })
             .toBe(1000);
     });
+
+    /// 2026-12-28 bug: a reply with the same tag-only token twice (${image.casual} ... ${image.casual})
+    /// resolved both to ONE image: the first resolve was cached under the bare key "casual", the resolver
+    /// skipped the second identical token string, and the tag search did not exclude the image already
+    /// used. Seed TWO images carrying the same name + content tag, so both tokens can be satisfied by the
+    /// tag search (no SD generation), and require two distinct objectIds.
+    test('repeated identical tag-only tokens in one message resolve to different images', async ({ page }) => {
+        test.setTimeout(240000);
+        page.on('pageerror', e => console.log('[pageerror] ' + e.message));
+        let name = 'ImageDup-' + RUN_TS + '-' + Date.now().toString(36);
+        let ctag = 'e2edup' + RUN_TS + Date.now().toString(36);
+        let tok = '${image.' + ctag + '}';
+
+        let setup = await page.evaluate(async ({ name, cfgOid, promptOid, tok, ctag, bobName, imgB64 }) => {
+            let { am7client } = await import('/src/core/am7client.js');
+            let { am7model } = await import('/src/core/model.js');
+            let { am7chat } = await import('/src/chat/chatUtil.js');
+            let { am7view } = await import('/src/core/view.js');
+            let { page: pg } = await import('/src/core/pageClient.js');
+
+            let gal = await pg.makePath('auth.group', 'data', '~/Gallery/ImageNotesE2E');
+            let tagDir = await pg.makePath('auth.group', 'data', '~/Tags');
+            if (!gal || !tagDir) return { error: 'no gallery/tags dir' };
+            async function getTag(tagName) {
+                let q = am7client.newQuery('data.tag');
+                q.field('name', tagName);
+                q.field('type', 'data.data');
+                q.cache(false);
+                let qr = await pg.search(q);
+                let t = qr && qr.results && qr.results.length ? qr.results[0] : null;
+                if (!t) {
+                    let nt = am7model.newPrimitive('data.tag');
+                    nt.name = tagName; nt.type = 'data.data'; nt.groupId = tagDir.id; nt.groupPath = tagDir.path;
+                    t = await new Promise(r => am7client.create('data.tag', nt, r));
+                }
+                return t && t.objectId ? t : null;
+            }
+            let nameTag = await getTag(bobName);
+            let contentTag = await getTag(ctag);
+            if (!nameTag || !contentTag) return { error: 'tag create failed' };
+            let imgs = [];
+            for (let i = 0; i < 2; i++) {
+                let d = am7model.newPrimitive('data.data');
+                d.name = ctag + '-' + i + '.png'; d.contentType = 'image/png'; d.groupId = gal.id; d.groupPath = gal.path;
+                d.dataBytesStore = imgB64;
+                let c = await new Promise(r => am7client.create('data.data', d, r));
+                if (!c || !c.objectId) return { error: 'image create failed ' + i };
+                for (let t of [nameTag, contentTag]) {
+                    if (!await new Promise(r => am7client.member('data.tag', t.objectId, null, 'data.data', c.objectId, true, r))) return { error: 'tag member failed' };
+                }
+                imgs.push(c.objectId);
+            }
+
+            let req = await am7chat.getChatRequest(name, { objectId: cfgOid }, { objectId: promptOid });
+            if (!req) return { error: 'chat/new failed' };
+            let q0 = am7client.newQuery('olio.llm.chatRequest');
+            q0.field('objectId', req.objectId);
+            q0.cache(false);
+            q0.entity.request.push('id', 'objectId', 'session', 'sessionType');
+            let full = (await pg.search(q0)).results[0];
+            if (!full || !full.session) return { error: 'no session' };
+            let q = am7view.viewQuery(am7model.newInstance(full.sessionType));
+            q.field('id', full.session.id);
+            q.cache(false);
+            q.entity.request.push('messages');
+            let sess = (await pg.search(q)).results[0];
+            if (!sess.messages) sess.messages = [];
+            sess.messages.push({ schema: 'olio.llm.openai.openaiMessage', role: 'assistant', content: 'First ' + tok + ' and second ' + tok });
+            if (!sess[am7model.jsonModelKey]) sess[am7model.jsonModelKey] = full.sessionType;
+            let patched = await pg.patchObject(sess);
+            am7client.clearCache(full.sessionType);
+            await Promise.resolve(am7client.clearCache('olio.llm.chatRequest', false));
+            return { sessionId: full.session.id, sessionType: full.sessionType, patched, imgs };
+        }, {
+            name, cfgOid: _cfg.objectId, promptOid: _prompt.objectId, tok, ctag, bobName: 'Bob Notes' + RUN_TS,
+            imgB64: fs.readFileSync(path.resolve(HERE, '..', 'public', 'media', 'maleModel.png')).toString('base64')
+        });
+        expect(setup.error, JSON.stringify(setup)).toBeUndefined();
+        console.log('[image-dup] seeded ' + JSON.stringify(setup));
+
+        await selectSession(page, name);
+
+        // Both tokens must be rewritten on the server, each to a DIFFERENT seeded image.
+        let ids = null;
+        await expect.poll(async () => {
+            let msgs = await readSession(page, setup.sessionType, setup.sessionId);
+            let a = msgs ? msgs.find(mm => mm.role === 'assistant' && (mm.content || '').indexOf('First ') === 0) : null;
+            if (!a) return -1;
+            let re = new RegExp('\\$\\{image\\.([0-9a-f-]{36})\\.' + ctag + '\\}', 'g');
+            ids = Array.from(a.content.matchAll(re)).map(mm => mm[1]);
+            console.log('[image-dup] content: ' + a.content);
+            return ids.length;
+        }, { timeout: 150000, intervals: [2000] }).toBe(2);
+
+        expect(ids[0], 'the two identical tokens must resolve to different images').not.toBe(ids[1]);
+        expect(setup.imgs).toContain(ids[0]);
+        expect(setup.imgs).toContain(ids[1]);
+        await expect(page.locator('img[data-token-key^="' + ids[0] + '"]').first()).toBeVisible({ timeout: 20000 });
+        await expect(page.locator('img[data-token-key^="' + ids[1] + '"]').first()).toBeVisible({ timeout: 20000 });
+    });
 });

@@ -110,9 +110,13 @@ const ChatTokenRenderer = {
                         + '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">image</span> '
                         + escapeHtmlAttr(tok.tags) + '</span>';
                 }
-                // Trigger async resolution (once per token key)
-                if (!(keyed && keyed.url) && state && !state.resolvingImages[tok.key]) {
-                    state.resolvingImages[tok.key] = true;
+                // Trigger async resolution (once per message content). Not once per token key: a tag-only
+                // key ("casual") recurs across replies and within one, and each occurrence needs its own
+                // image. A resolution that patches the message changes its content, so the follow-up pass
+                // runs once and finds nothing pending; a failed one leaves the content and is not retried.
+                let guardKey = "m" + msgIndex + ":" + content;
+                if (!(keyed && keyed.url) && state && !state.resolvingImages[guardKey]) {
+                    state.resolvingImages[guardKey] = true;
                     ChatTokenRenderer._resolveImages(msgIndex, characters, state, onResolve);
                 }
                 result = result.substring(0, tok.start) + replacement + result.substring(tok.end);

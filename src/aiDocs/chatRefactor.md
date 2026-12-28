@@ -4703,6 +4703,69 @@ This section documents when each automated operation fires during chat processin
 | `${interaction.description}` | interaction | Current interaction context |
 | `${firstSecondToBe}` | pronounAge | "I am" or "You are" |
 | `${firstSecondWho}` | pronounAge | "I am" or "You are" (identity) |
+| `${now.date}` | dateTime | "Monday, December 28, 2026" |
+| `${now.day}` | dateTime | "Monday" |
+| `${now.time}` | dateTime | "11:42 AM CST" |
+| `${now.dateTime}` | dateTime | date + time, "Monday, December 28, 2026, 11:42 AM CST" |
+| `${now.iso}` | dateTime | "2026-12-28T11:42-06:00" |
+| `${chat.started}` | dateTime | When this chat began (date + time) |
+| `${chat.lastReply}` | dateTime | When the last reply was saved (date + time); "no replies yet" on the first turn |
+| `${chat.span}` | dateTime | Chat start → last reply, "3 days, 4 hours" |
+| `${chat.sinceLast}` | dateTime | Last reply → now, "2 hours" |
+
+### Date / time tokens (`${now.*}`, `${chat.*}`) — usage
+
+Added 2026-12-28. They resolve in Stage 0 (`PromptUtil.buildDateTimeReplacements`, before every
+other stage) and work anywhere a prompt token works: `promptConfig` `system` / `user` /
+`assistant` lines, `promptTemplate` section `lines`, and the episode / rule text those pull in.
+`Chat.refreshSystemPrompt` rebuilds the system prompt and both intros at the start of **every
+turn**, so `${now.time}` and `${chat.sinceLast}` are current on each turn, not frozen at chat start.
+
+**Zone:** the sender's browser zone, which Ux752 sends on every turn as the ephemeral
+`chatRequest.clientTimeZone` (`LLMConnector.js`, IANA id such as `America/Chicago`); if absent or
+invalid, the server zone. There is no zone field on `chatConfig`.
+
+**Empty values:** `${chat.*}` resolve to `""` when the chat request's dates are unknown (buffer-mode
+and analysis calls, which have no `chatRequest`). Write lines so they still read correctly when the
+value is blank, or put them in a section the template only emits for real chats.
+
+Example — a `promptTemplate` section (same shape as `promptTemplate.memoryChat.json`):
+
+```json
+{
+	"sectionName": "clock",
+	"role": "system",
+	"lines": [
+		"Today is ${now.date}; the local time for ${user.firstName} is ${now.time}.",
+		"This conversation began ${chat.started}. Last reply: ${chat.lastReply}.",
+		"Time since the last reply: ${chat.sinceLast}. If that is long, acknowledge the gap naturally."
+	],
+	"priority": 15
+}
+```
+
+Example — a `promptConfig` `system` line (`prompt.config.json` style):
+
+```json
+"system": [
+	"...",
+	"Current date and time: ${now.dateTime}.",
+	"..."
+]
+```
+
+Resolved at 11:42 AM on 2026-12-28 from a browser in `America/Chicago`, for a chat begun
+2026-12-23 4:10 PM whose last reply was 9:30 AM today (the same instants
+`TestChatTimeAndReadingOrder.chatTimelineTokens` pins; there `${chat.span}` is "4 days, 17 hours"):
+
+```
+Today is Monday, December 28, 2026; the local time for Kael is 11:42 AM CST.
+This conversation began Wednesday, December 23, 2026, 4:10 PM CST. Last reply: Monday, December 28, 2026, 9:30 AM CST.
+Time since the last reply: 2 hours, 12 minutes. If that is long, acknowledge the gap naturally.
+```
+
+On the first turn (no reply saved yet) `${chat.lastReply}` is "no replies yet" and `${chat.span}` /
+`${chat.sinceLast}` are `""`. Tests that pin every token's output: `TestChatTimeAndReadingOrder` (Objects7).
 
 ## Appendix B: Chat Configuration Fields Reference
 

@@ -383,6 +383,12 @@ async function doPeek() {
         chatCfg.history = h;
         clearFormattedCache();
     }
+    /// Characters and history are now loaded: let every message's image tokens trigger resolution once more.
+    /// ChatTokenRenderer triggers once per message content, and a render while syncContext had nulled
+    /// chatCfg.system/user (old history still on screen) spent that trigger on a pass that bailed at
+    /// "no character", leaving the token an unresolved chip until a page reload. Re-running a message whose
+    /// tokens are already resolved finds nothing pending.
+    for (let k of Object.keys(resolvingImages)) delete resolvingImages[k];
     chatCfg.peek = false;
     m.redraw();
     refreshActiveApparel();
@@ -480,8 +486,14 @@ async function resolveChatImages(msgIndex) {
     if (chatCfg.streaming) return;
     let maxIterations = 10;
     let iteration = 0;
-    /// Token strings already handled this pass, so a patch that does not land (PBAC, race) cannot loop.
-    let attempted = new Set();
+    /// Attempts per token string this pass, so a patch that does not land (PBAC, race) cannot loop.
+    /// Counted against the number of occurrences, not a set: a reply with ${image.casual} twice needs
+    /// two resolutions (each patch rewrites only the first un-annotated occurrence).
+    let attempted = new Map();
+    let occurrences = null;
+    /// objectIds resolved in this pass, excluded from later tag searches alongside the ids already in
+    /// the message, so repeated identical tag tokens pick (or generate) different images.
+    let usedIds = new Set();
 
     while (iteration < maxIterations) {
         iteration++;
@@ -495,12 +507,16 @@ async function resolveChatImages(msgIndex) {
         if (!character) return;
 
         let tokens = am7imageTokens.parse(msg.content);
+        if (!occurrences) {
+            occurrences = new Map();
+            for (let token of tokens) occurrences.set(token.match, (occurrences.get(token.match) || 0) + 1);
+        }
 
         // First token that is unresolved, not yet cached, or still missing its [image] note
         // (aiDocs/ChatWardrobeTokensDesign.md §3.4b — the note also backfills older chats).
         let pending = null;
         for (let token of tokens) {
-            if (attempted.has(token.match)) continue;
+            if ((attempted.get(token.match) || 0) >= (occurrences.get(token.match) || 1)) continue;
             if (!token.id || !am7imageTokens.cache[token.id] || am7imageTokens.needsImageNote(msg.content, token.match)) {
                 pending = token;
                 break;
@@ -508,11 +524,15 @@ async function resolveChatImages(msgIndex) {
         }
 
         if (!pending) break;
-        attempted.add(pending.match);
+        attempted.set(pending.match, (attempted.get(pending.match) || 0) + 1);
+
+        let exclude = new Set(usedIds);
+        for (let token of tokens) if (token.id) exclude.add(token.id);
 
         try {
-            let resolved = await am7imageTokens.resolve(pending, character, {});
+            let resolved = await am7imageTokens.resolve(pending, character, { exclude: exclude });
             if (!resolved || !resolved.image) break;
+            usedIds.add(resolved.image.objectId);
             let resolvedToken = pending.id
                 ? pending.match
                 : "${image." + resolved.image.objectId + "." + pending.tags.join(",") + "}";

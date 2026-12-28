@@ -82,7 +82,7 @@ function buildThumbnailUrl(obj, size) {
  * Find existing image matching character name tag + image tags.
  * Port of Ux7 dialog.js:393-427.
  */
-async function findImageForTags(character, tags) {
+async function findImageForTags(character, tags, exclude) {
     if (!character || !tags || !tags.length) return null;
 
     let charName = character.name || ((character.firstName || "") + " " + (character.lastName || "")).trim();
@@ -131,6 +131,11 @@ async function findImageForTags(character, tags) {
         }
     }
 
+    /// Images already used elsewhere in the same message are not candidates: two ${image.casual} tokens
+    /// in one reply mean two pictures. When every match is taken the caller falls through to generation.
+    if (exclude) {
+        for (let xid of exclude) candidateIds.delete(xid);
+    }
     if (candidateIds.size === 0) return null;
     let ids = Array.from(candidateIds);
     let picked = ids[Math.floor(Math.random() * ids.length)];
@@ -339,17 +344,18 @@ async function resolve(token, character, options) {
         return null;
     }
 
-    // Tag-based: find existing, then generate
-    let image = await findImageForTags(character, token.tags);
+    // Tag-based: find existing (skipping options.exclude objectIds), then generate
+    let image = await findImageForTags(character, token.tags, options ? options.exclude : null);
     if (!image) {
         image = await generateImageForTags(character, token.tags, options);
     }
     if (image) {
         let url = buildThumbnailUrl(image, "256x256");
         let entry = { image: image, url: url };
+        /// Cached by objectId ONLY. A tag-only key ("casual") is not an identity: caching under it made
+        /// every later ${image.casual} — in the same reply or any other — render this picture. The token
+        /// is patched to ${image.<oid>.<tags>}, which ChatTokenRenderer finds through the oid.
         cache[image.objectId] = entry;
-        // Also cache by token key so ChatTokenRenderer.processImageTokens can find it
-        if (token.key) cache[token.key] = entry;
         return entry;
     }
     return null;

@@ -224,7 +224,9 @@ public class PromptUtil {
 	    // Stage 12: buildInteractionReplacements - ${interaction.description}
 	    //
 	    // Stage 0 (runs first): buildDateTimeReplacements - ${now.date}, ${now.day}, ${now.time}, ${now.dateTime},
-	    //   ${now.iso}. No dependencies; the values contain no tokens. Zone: chatConfig.timeZone (ChatClock).
+	    //   ${now.iso}, ${chat.started}, ${chat.lastReply}, ${chat.span}, ${chat.sinceLast}. No dependencies; the
+	    //   values contain no tokens. Zone: the browser's chatRequest.clientTimeZone, else the server zone (see
+	    //   replaceTimeTokens). Usage example: aiDocs/chatRefactor.md Appendix A, "Date / time tokens".
 
 	    buildDateTimeReplacements(ctx);
 	    buildRaceReplacements(ctx);
@@ -248,8 +250,9 @@ public class PromptUtil {
 	
 	/// Chat time context for the ${now.*} / ${chat.*} tokens, set by Chat.refreshSystemPrompt for the duration of
 	/// one turn's prompt composition (system prompt and both intros) and cleared in its finally: the display zone
-	/// (the real chat config's timeZone — the pipeline may be handed a null config when characters are unset) and
-	/// the chat request's createdDate / modifiedDate. Not consumed on read, unlike the memory thread-locals.
+	/// (the sender's browser zone, chatRequest.clientTimeZone — carried here rather than read from the config,
+	/// which the pipeline may be handed as null when characters are unset) and the chat request's
+	/// createdDate / modifiedDate. Not consumed on read, unlike the memory thread-locals.
 	private static final ThreadLocal<Object[]> chatTime = new ThreadLocal<>();
 
 	public static void setChatTime(java.time.ZoneId zone, java.util.Date started, java.util.Date lastReply) {
