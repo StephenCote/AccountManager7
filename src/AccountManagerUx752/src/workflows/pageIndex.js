@@ -1,13 +1,12 @@
 import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
-import { Dialog } from '../components/dialogCore.js';
 import { pollJob, cancelJob, listJobs } from './sceneExtractor.js';
 
 /**
- * PageIndex workflow — mirrors vectorize.js's Dialog -> REST -> toast shape, but the
- * build endpoint takes no chunk-type args (PageIndex picks header-vs-LLM-TOC itself), so
- * the dialog is a plain confirmation (Dialog.confirm) rather than an options form.
+ * PageIndex build/stop/reattach helpers. The build endpoint takes no chunk-type args (PageIndex
+ * picks header-vs-LLM-TOC itself). The object/list entry point is the Embeddings, Summary &
+ * PageIndex dialog (contentIndex.js), which calls buildPageIndex / stopPageIndex.
  *
  * Builds run as a background job (2026-12-23) so they can be stopped:
  *   GET /rest/pageIndex/build/{type}/{objectId}?async=true -> 202 {jobId}
@@ -145,28 +144,7 @@ async function runWithToast(type, objectId, successMsg) {
     }
 }
 
-/**
- * Build-index workflow — opens a confirmation dialog, then builds in the background.
- * Bound as objectPage.pageIndex (mirrors objectPage.vectorize) and also callable directly
- * (entity, inst) from pageIndexTree.js's empty-state affordance.
- * @returns {Promise<boolean>} whether the build succeeded (false if cancelled, stopped or failed).
- */
-async function pageIndex(entity, inst) {
-    let type = inst.model.name;
-    let objectId = inst.api.objectId();
-    if (activeBuild(type, objectId)) {
-        page.toast('info', 'A PageIndex build is already running for this document');
-        return false;
-    }
-    let confirmed = await Dialog.confirm({
-        title: 'Build PageIndex',
-        message: 'Build a hierarchical PageIndex (structural outline + summaries) over this document\'s content? This calls the LLM for summarization and may take a while for larger documents. You can stop it from the progress message; stopping keeps any existing index.',
-        confirmLabel: 'Build',
-        confirmIcon: 'account_tree'
-    });
-    if (!confirmed) return false;
-    return runWithToast(type, objectId, 'PageIndex build complete');
-}
-
-export { pageIndex, buildPageIndex, resumePageIndex, stopPageIndex, activeBuild, describeProgress, runWithToast, deletePageIndex };
-export default pageIndex;
+// The "Build PageIndex" confirmation that lived here (objectPage.pageIndex) was merged into the
+// Embeddings, Summary & PageIndex dialog (contentIndex.js, 2026-12-28). runWithToast stays for the chat
+// ContextPanel's attachment PageIndex button.
+export { buildPageIndex, resumePageIndex, stopPageIndex, activeBuild, describeProgress, runWithToast, deletePageIndex };

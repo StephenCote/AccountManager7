@@ -15,6 +15,7 @@ import { LLMConnector } from '../chat/LLMConnector.js';
 import { ChatSetupWizard } from '../chat/ChatSetupWizard.js';
 import { exportGroup, checkGroupExport, downloadGroupExport } from '../workflows/groupExport.js';
 import { memberCloud } from '../workflows/memberCloud.js';
+import { contentOps, contentIndexList } from '../workflows/contentIndex.js';
 // Issue 1: PictureBook/ChapBook books (olio.pb.book) can be invalid/orphaned and are not
 // deletable through the generic delete path — route them through the dedicated reset endpoint,
 // which handles complete + incomplete books (including olio-principal-owned rows) and returns a
@@ -1130,6 +1131,18 @@ function newListControl() {
             buttons.push(pagination.button('button' + (!selected ? ' inactive' : ''), bBucket ? 'playlist_remove' : 'delete', '', deleteSelected));
             if (type && type === 'data.data') {
                 buttons.push(pagination.button('button' + (taggingInProgress ? ' active' : ''), 'sell', '', applyTagsToList));
+            }
+            // Embeddings, Summary & PageIndex for the selected rows, or the whole page when none are selected.
+            if (type && contentOps(type).any) {
+                let pgs = pagination.pages();
+                let pr = pgs.pageResults[pgs.currentPage];
+                let hasRows = !!(pr && pr.length);
+                buttons.push(pagination.button('button' + (!hasRows ? ' inactive' : ''), 'hub', '', function () {
+                    let p2 = pagination.pages();
+                    let rows = p2.pageResults[p2.currentPage];
+                    if (!rows || !rows.length) return;
+                    contentIndexList(type, getSelected(), rows);
+                }));
             }
             if (type && (type === 'data.tag' || type === 'auth.role' || type === 'auth.group')) {
                 buttons.push(pagination.button('button', 'cloud', '', openCloud));

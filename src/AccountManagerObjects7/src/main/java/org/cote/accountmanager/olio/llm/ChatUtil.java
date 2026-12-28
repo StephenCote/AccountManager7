@@ -849,6 +849,33 @@ public class ChatUtil {
 	}
 
 	public static BaseRecord createSummary(BaseRecord user, BaseRecord chatConfig, BaseRecord promptTemplate, BaseRecord promptConfig, BaseRecord ref, ChunkEnumType chunkType, int chunkCount, boolean recreate, boolean remote, SummarizeProgress progress) {
+		return createSummary(user, chatConfig, promptTemplate, promptConfig, ref, chunkType, chunkCount, recreate, recreate, remote, progress);
+	}
+
+	/// Resolve the chat config a document summary runs against: the named config (own group first, then
+	/// /Library — ChatUtil.resolveConfig), or the library summary default ("contentAnalysis") when no name is
+	/// given. Returns the full record (connection populated, as autoSummarize does), or null when nothing
+	/// resolves. resolveSummarizePrompts still layers the library contentAnalysis params and the "summary"
+	/// template over it and takes only connection/model from this config — the same summarizer chat attach runs.
+	public static BaseRecord resolveSummaryChatConfig(BaseRecord user, String chatConfigName) {
+		String name = (chatConfigName == null || chatConfigName.isBlank()) ? SUMMARY_CHAT_CONFIG_NAME : chatConfigName.trim();
+		BaseRecord cfg = resolveConfig(user, OlioModelNames.MODEL_CHAT_CONFIG, name, null);
+		return cfg == null ? null : OlioUtil.getFullRecord(cfg);
+	}
+
+	/// Explicit (re)summarization of a document from the object/list "Embeddings, PageIndex & Summary" dialog
+	/// (2026-12-28). Always replaces the summary, but REUSES the document's existing vector store (building one
+	/// only if there is none) — rebuilding embeddings is a separate, explicit step in that dialog, so a
+	/// summary-only run never wipes the store chat retrieval is reading from.
+	public static BaseRecord summarizeDocument(BaseRecord user, BaseRecord chatConfig, BaseRecord ref, ChunkEnumType chunkType, int chunkCount, SummarizeProgress progress) {
+		return createSummary(user, chatConfig, null, null, ref, chunkType, chunkCount, true, false, false, progress);
+	}
+
+	/// @param recreate     replace an existing summary (the old notes are deleted only once a new summary has
+	///                     been composed, so a failed or stopped run keeps the previous summary)
+	/// @param rebuildStore replace the reference's vector store before composing; when false an existing store is
+	///                     reused (and any previous summary-reference chunks in it are replaced, not duplicated)
+	public static BaseRecord createSummary(BaseRecord user, BaseRecord chatConfig, BaseRecord promptTemplate, BaseRecord promptConfig, BaseRecord ref, ChunkEnumType chunkType, int chunkCount, boolean recreate, boolean rebuildStore, boolean remote, SummarizeProgress progress) {
 		/// BACKSTOP, deliberately the very first statement: a summary builds a vector store and then calls the LLM.
 		/// With either switch off it must refuse BEFORE the recreate delete, the vector build and the
 		/// "[summary-pending]" placeholder below - a placeholder written here would stop auto-summarize from ever
@@ -864,33 +891,27 @@ public class ChatUtil {
 		// ref.get(FieldNames.FIELD_GROUP_PATH)
 		BaseRecord summSet = DocumentUtil.getNote(user, setName, notePath);
 		BaseRecord summFin = DocumentUtil.getNote(user, summName, notePath);
-		if(summSet != null) {
-			if(recreate) {
-				IOSystem.getActiveContext().getAccessPoint().delete(user, summSet);
-			}
-			else {
-				logger.info("Summary set already exists for '" + name + "' — returning existing (use recreate=true to force)");
-				return summSet;
-			}
+		if(summSet != null && !recreate) {
+			logger.info("Summary set already exists for '" + name + "' — returning existing (use recreate=true to force)");
+			return summSet;
 		}
-		if(summFin != null) {
-			if(recreate) {
-				IOSystem.getActiveContext().getAccessPoint().delete(user, summFin);
-			}
-			else {
-				return summFin;
-			}
+		if(summFin != null && !recreate) {
+			return summFin;
 		}
-		
+		/// recreate: the old notes (summSet / summFin) are deleted further down, only once a replacement has been
+		/// composed. Deleting them here (as this did until 2026-12-28) meant a stopped or failed re-summarize left
+		/// the document with no summary at all, or with a "[summary-pending]" placeholder in place of a good one.
+
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		/// Reuse the reference's existing vector store unless recreate was asked for. createVectorStore REPLACES
+		/// Reuse the reference's existing vector store unless rebuildStore was asked for. createVectorStore REPLACES
 		/// an existing store (delete + re-embed), so calling it unconditionally here wiped the embeddings of every
 		/// document the first time it was summarized — including right after a chat attach had confirmed they
 		/// existed — and any chat retrieving citations from that document during the rebuild found nothing
 		/// (2026-12-23, quick chat "What's this story about?" refused while the store was being replaced).
 		/// composeSummary reads its chunks from the store, so an existing store is all it needs.
 		int existingChunks = vu.countVectorStore(ref);
-		if(existingChunks > 0 && !recreate) {
+		boolean storeReused = existingChunks > 0 && !rebuildStore;
+		if(storeReused) {
 			logger.info("Reusing existing vector store for " + name + " (" + existingChunks + " chunks)");
 		}
 		else {
@@ -926,13 +947,26 @@ public class ChatUtil {
 			return null;
 		}
 		if(summaries.size() == 0) {
+			if(summFin != null) {
+				/// recreate with an existing summary: keep it rather than replacing it with a placeholder.
+				logger.error("composeSummary returned empty — keeping the existing summary for '" + name + "'");
+				return null;
+			}
 			logger.error("composeSummary returned empty — saving placeholder to prevent infinite retry");
 			/// Save a placeholder note so getSummary() returns non-null and autoSummarize does not re-trigger.
 			/// A future createSummary(..., recreate=true) call will replace this placeholder.
 			summFin = DocumentUtil.getCreateNote(user, summName, notePath, "[summary-pending] Summarization failed or timed out for " + name);
 			return summFin;
 		}
-		
+
+		/// A replacement exists: now drop the previous notes (getCreateNote would otherwise return them unchanged).
+		if(summSet != null) {
+			IOSystem.getActiveContext().getAccessPoint().delete(user, summSet);
+		}
+		if(summFin != null) {
+			IOSystem.getActiveContext().getAccessPoint().delete(user, summFin);
+		}
+
 		summSet = DocumentUtil.getCreateNote(user, setName, notePath, summaries.stream().collect(Collectors.joining(System.lineSeparator())));
 		String lastSumm = "Summary of " + name + System.lineSeparator() + summaries.get(summaries.size() - 1);
 		summFin = DocumentUtil.getCreateNote(user, summName, notePath, lastSumm);
@@ -959,7 +993,12 @@ public class ChatUtil {
 			}
 
 			
-			/// Vectorize the last summary and associate with the reference
+			/// Vectorize the last summary and associate with the reference. That APPENDS to the reference's store,
+			/// so when the store was reused, first remove the previous summary's chunks or they accumulate.
+			if(storeReused) {
+				int removed = deleteSummaryReferenceChunks(ref, "Summary of " + name);
+				if(removed > 0) logger.info("Removed " + removed + " previous summary chunk(s) from the vector store of " + name);
+			}
 			chunks = vu.createVectorStore(ref, lastSumm, chunkType, chunkCount);
 			if (chunks.size() == 0) {
 				logger.warn("Failed to create summary vector reference store");
@@ -975,6 +1014,49 @@ public class ChatUtil {
 		return summFin;
 	}
 	
+	/// Remove the summary-reference chunks a previous createSummary appended to ref's own vector store
+	/// (vu.createVectorStore(ref, lastSumm, …)). They are the one series in that store whose first chunk starts with
+	/// "Summary of <name>"; one batch write gives a series consecutive ids, so a series is
+	/// [head.id, head.id + chunkCount) with that chunkCount, scoped to ref. Returns the number of rows deleted.
+	static int deleteSummaryReferenceChunks(BaseRecord ref, String prefix) {
+		int deleted = 0;
+		try {
+			BaseRecord refId = ref.copyRecord(new String[] {FieldNames.FIELD_ID});
+			Query hq = QueryUtil.createQuery(ModelNames.MODEL_VECTOR_MODEL_STORE, FieldNames.FIELD_VECTOR_REFERENCE, refId);
+			hq.field(FieldNames.FIELD_VECTOR_REFERENCE_TYPE, ref.getSchema());
+			hq.field(FieldNames.FIELD_ORGANIZATION_ID, ref.get(FieldNames.FIELD_ORGANIZATION_ID));
+			hq.field(FieldNames.FIELD_CHUNK, 1);
+			hq.field(FieldNames.FIELD_CONTENT, ComparatorEnumType.LIKE, prefix + "%");
+			hq.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_CHUNK, FieldNames.FIELD_CHUNK_COUNT, FieldNames.FIELD_CONTENT});
+			hq.setCache(false);
+			BaseRecord[] heads = IOSystem.getActiveContext().getSearch().find(hq).getResults();
+			for(BaseRecord head : heads) {
+				Object oc = head.get(FieldNames.FIELD_CONTENT);
+				/// LIKE treats '_' / '%' in a name as wildcards: confirm the exact prefix here.
+				if(oc == null || !oc.toString().startsWith(prefix)) {
+					continue;
+				}
+				long hid = head.get(FieldNames.FIELD_ID);
+				int count = head.get(FieldNames.FIELD_CHUNK_COUNT);
+				if(count < 1) count = 1;
+				Query dq = QueryUtil.createQuery(ModelNames.MODEL_VECTOR_MODEL_STORE, FieldNames.FIELD_VECTOR_REFERENCE, refId);
+				dq.field(FieldNames.FIELD_VECTOR_REFERENCE_TYPE, ref.getSchema());
+				dq.field(FieldNames.FIELD_ORGANIZATION_ID, ref.get(FieldNames.FIELD_ORGANIZATION_ID));
+				dq.field(FieldNames.FIELD_CHUNK_COUNT, count);
+				dq.field(FieldNames.FIELD_ID, ComparatorEnumType.GREATER_THAN_OR_EQUALS, hid);
+				dq.field(FieldNames.FIELD_ID, ComparatorEnumType.LESS_THAN, hid + count);
+				deleted += IOSystem.getActiveContext().getWriter().delete(dq);
+			}
+			if(deleted > 0) {
+				CacheUtil.clearCacheByModel(ModelNames.MODEL_VECTOR_MODEL_STORE);
+			}
+		}
+		catch(Exception e) {
+			logger.warn("Could not remove previous summary chunks: " + e.getMessage());
+		}
+		return deleted;
+	}
+
 	public static List<String> composeSummary(BaseRecord user, BaseRecord chatConfig, BaseRecord promptConfig, BaseRecord ref) {
 		return composeSummary(user, chatConfig, null, promptConfig, ref, false, null);
 	}

@@ -646,6 +646,12 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
     tagf.default = am7model.enums.modelNames[0];
     tagf.enum = am7model.enums.modelNames.sort();
 
+    // The Embeddings, Summary & PageIndex dialog (workflows/contentIndex.js) as a form command. A fresh
+    // object per form so no two forms share (and mutate) one command definition.
+    function contentIndexCommand() {
+        return { label: 'Embeddings & Index', icon: 'hub', function: 'contentIndex', requiredAttribute: 'objectId' };
+    }
+
     forms.data = {
         label: "Data",
         commands: {
@@ -655,15 +661,10 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
                 function: 'makeFact',
                 requiredAttribute: "objectId"
             },
-            // Manual embedding refresh (2026-12-23). Chat attach vectorizes only once, so an edited file keeps
-            // answering from stale vectors until this is run. data.note needs no button: ModelService
-            // re-vectorizes `vectorize: true` models on every save.
-            embeddings: {
-                label: 'Rebuild Embeddings',
-                icon: 'hub',
-                function: 'vectorize',
-                requiredAttribute: "objectId"
-            }
+            // Embeddings, Summary & PageIndex (2026-12-28; was "Rebuild Embeddings", 2026-12-23). Chat attach
+            // embeds and summarizes only once, so an edited file keeps answering from stale vectors and an
+            // old summary until this is run. Same command on data.note (forms.note).
+            embeddings: contentIndexCommand()
         },
         query: ["stream", "compressionType", "vaulted", "enciphered"],
         fields: {
@@ -748,63 +749,6 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
     };
 
 
-    am7model.models.push({
-        name: "summarizeSettings",
-        icon: "polyline",
-        label: "Settings",
-        fields: [
-
-        {
-            "name": "chat",
-            "label": "Chat Config",
-            "type": "list",
-        },
-        {
-            "name": "prompt",
-            "label": "Prompt Config",
-            "type": "list",
-        },
-        {
-            name: "chunkType",
-            label: "Chunk Type",
-            type: 'string',
-            baseType: "string",
-            default: "word"
-        },
-        {
-            name: "chunk",
-            label: "Chunk",
-            type: 'int',
-            default: 25
-        }
-        ]
-    });
-
-    forms.summarizeSettings = {
-        label: "Summarize Options",
-        fields: {
-            chat: {
-                layout: 'third',
-               format: "select"
-            },
-            prompt: {
-                layout: 'third',
-               format: "select"
-            },
-            chunkType: {
-                layout: 'one',
-                label: 'Chunk Type',
-                field: {
-                    type: 'list',
-                    limit: ['Sentence', 'Chapter', 'Word']
-                }
-            },
-            chunk: {
-                layout: 'one'
-            }
-
-        }
-    };
     forms.sdConfig = {
         label: "SD Config",
         fields: {
@@ -2143,6 +2087,11 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
 
     forms.note = {
         label: "Note",
+        // Saving a note re-embeds it (ModelService, `vectorize: true`), but its summary and PageIndex are
+        // only rebuilt from here.
+        commands: {
+            embeddings: contentIndexCommand()
+        },
         fields: {
             name: {
                 layout: "half"

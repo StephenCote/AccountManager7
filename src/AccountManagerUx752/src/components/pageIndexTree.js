@@ -21,7 +21,7 @@
 import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
-import { pageIndex as pageIndexWorkflow, resumePageIndex, stopPageIndex, activeBuild, describeProgress, runWithToast } from '../workflows/pageIndex.js';
+import { resumePageIndex, stopPageIndex, activeBuild, describeProgress } from '../workflows/pageIndex.js';
 
 /**
  * Reconstruct a nested ROOT -> SECTION -> CHUNK outline from the server's flat node list.
@@ -117,29 +117,24 @@ function PageIndexTree() {
         reattach();
     }
 
+    // Build and Rebuild open the Embeddings, Summary & PageIndex dialog with PageIndex checked (2026-12-28).
+    // Dynamic import: formDef.js imports this component, and contentIndex.js pulls in the chat-config
+    // picker, so a static import would add a module-init cycle. The dialog's promise resolves when its run
+    // ends (or null if it was cancelled before running) — either way reload the tree.
+    // No client-side delete before rebuilding: the server replaces the index only once the new one is
+    // complete, so a stopped or failed rebuild keeps the old index.
     async function doBuild() {
         building = true;
         m.redraw();
         try {
-            await pageIndexWorkflow(entity, inst);
+            let mod = await import('../workflows/contentIndex.js');
+            await mod.contentIndex(entity, inst, { preselect: { pageIndex: true } });
         } finally {
             building = false;
             loadTree();
         }
     }
-
-    // No client-side delete before rebuilding (it was here until 2026-12-23): the server replaces the
-    // index only once the new one is complete, so a stopped or failed rebuild keeps the old index.
-    async function doRebuild() {
-        building = true;
-        m.redraw();
-        try {
-            await runWithToast(type, objectId, 'PageIndex rebuilt');
-        } finally {
-            building = false;
-            loadTree();
-        }
-    }
+    const doRebuild = doBuild;
 
     // A build started earlier (another view, or before a reload) that is still running server-side:
     // reattach so this tab shows its progress and Stop, then reload the tree when it ends.

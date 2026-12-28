@@ -1,11 +1,10 @@
 import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
-import { Dialog } from '../components/dialogCore.js';
 
 /**
- * Rebuild-embeddings (vectorize) workflow — opens a dialog to pick chunking options, then calls
- * GET /rest/vector/vectorize/{type}/{objectId}/{chunkType}/{chunkSize}, which REPLACES the object's
+ * Rebuild-embeddings (vectorize) REST helpers. The options dialog moved to contentIndex.js (2026-12-28).
+ * Calls GET /rest/vector/vectorize/{type}/{objectId}/{chunkType}/{chunkSize}, which REPLACES the object's
  * vector store (VectorUtil.createVectorStore deletes existing chunks first).
  *
  * Why it exists again (2026-12-23): chat context attach only vectorizes an object that has NO vectors
@@ -15,7 +14,7 @@ import { Dialog } from '../components/dialogCore.js';
  * Chunk types are the server's VectorUtil.ChunkEnumType values (SENTENCE, WORD, CHAPTER). The previous
  * list here (PARAGRAPH, SENTENCE, TOKEN, PAGE) offered three values the server does not have.
  *
- * Callable as objectPage.vectorize(entity, inst) or vectorizeObject(type, objectId) directly.
+ * The object/list dialog (contentIndex.js) and the chat ContextPanel call vectorizeObject / rebuildEmbeddings.
  */
 
 const CHUNK_TYPES = ['WORD', 'SENTENCE', 'CHAPTER'];
@@ -43,53 +42,4 @@ async function rebuildEmbeddings(type, objectId, chunkType, chunkSize) {
     }
 }
 
-async function vectorize(entity, inst) {
-    let chunkType = 'WORD';
-    let chunk = '500';
-
-    function renderContent() {
-        return m('div', { class: 'p-4 space-y-4' }, [
-            m('div', { class: 'text-sm text-gray-600 dark:text-gray-300' },
-                'Replaces this object\'s embeddings (used by chat attachments and vector search) with fresh ones built from its current content.'),
-            m('div', [
-                m('label', { class: 'field-label' }, 'Chunk Type'),
-                m('select', {
-                    class: 'select-field-full',
-                    value: chunkType,
-                    onchange: function (e) { chunkType = e.target.value; }
-                }, CHUNK_TYPES.map(v => m('option', { value: v }, v)))
-            ]),
-            m('div', [
-                m('label', { class: 'field-label' }, 'Chunk Size'),
-                m('input', {
-                    class: 'text-field-compact',
-                    type: 'number',
-                    value: chunk,
-                    oninput: function (e) { chunk = e.target.value; }
-                })
-            ])
-        ]);
-    }
-
-    Dialog.open({
-        title: 'Rebuild Embeddings',
-        size: 'sm',
-        content: { view: renderContent },
-        actions: [
-            {
-                label: 'Cancel', icon: 'cancel',
-                onclick: function () { Dialog.close(); }
-            },
-            {
-                label: 'Rebuild', icon: 'check', primary: true,
-                onclick: async function () {
-                    Dialog.close();
-                    await rebuildEmbeddings(inst.model.name, inst.api.objectId(), chunkType, parseInt(chunk, 10) || 500);
-                }
-            }
-        ]
-    });
-}
-
-export { vectorize, vectorizeObject, rebuildEmbeddings, CHUNK_TYPES };
-export default vectorize;
+export { vectorizeObject, rebuildEmbeddings, CHUNK_TYPES };

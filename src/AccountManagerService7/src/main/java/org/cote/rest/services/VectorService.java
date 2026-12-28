@@ -1,7 +1,9 @@
 package org.cote.rest.services;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -13,6 +15,10 @@ import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatUtil;
+import org.cote.accountmanager.olio.llm.SummarizeProgress;
+import org.cote.accountmanager.thread.AsyncJob;
+import org.cote.accountmanager.thread.AsyncJobLimitException;
+import org.cote.accountmanager.thread.AsyncJobRegistry;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
@@ -24,12 +30,17 @@ import org.cote.accountmanager.util.VectorUtil;
 import org.cote.accountmanager.util.VectorUtil.ChunkEnumType;
 import org.cote.service.util.ServiceUtil;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.annotation.security.DeclareRoles;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -98,6 +109,99 @@ public class VectorService {
 			}
 		}
 		return Response.status(200).entity(summarized).build();
+	}
+
+	/// AsyncJob kind for ?async=true document summaries; the job key is the document objectId.
+	public static final String SUMMARY_JOB_KIND = "vector.summarize";
+
+	private static Response jsonError(int status, String msg) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("error", msg);
+		return Response.status(status).entity(JSONUtil.exportObject(body)).build();
+	}
+
+	/// Summarize one document with the chat-attach summarizer (library "summary" template + contentAnalysis
+	/// params; connection/model from the chosen chat config, library contentAnalysis by default). Replaces the
+	/// summary in ~/Notes/Summaries but reuses the document's vector store (ChatUtil.summarizeDocument).
+	/// Body (all optional): {"chatConfigName":"…","chunkType":"WORD|SENTENCE|CHAPTER","chunkSize":500}.
+	/// ?async=true → 202 {jobId} (409 {jobId} when one is already running for this document); poll
+	/// GET /rest/job/{jobId}, stop with POST /rest/job/{jobId}/cancel — a stopped run keeps the previous summary.
+	@RolesAllowed({"user"})
+	@POST
+	@Path("/summarize/document/{type:[A-Za-z\\.]+}/{objectId:[0-9A-Za-z\\-]+}")
+	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
+	public Response summarizeDocument(String json, @PathParam("type") String type, @PathParam("objectId") String objectId, @QueryParam("async") @DefaultValue("false") boolean async, @Context HttpServletRequest request){
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		String chatConfigName = null;
+		ChunkEnumType chunkType = ChunkEnumType.WORD;
+		int chunkSize = 500;
+		if(json != null && !json.isBlank()) {
+			try {
+				JsonNode n = new ObjectMapper().readTree(json);
+				if(n.hasNonNull("chatConfigName")) chatConfigName = n.get("chatConfigName").asText();
+				if(n.hasNonNull("chunkType")) chunkType = ChunkEnumType.valueOf(n.get("chunkType").asText().toUpperCase());
+				if(n.hasNonNull("chunkSize")) chunkSize = n.get("chunkSize").asInt(500);
+			}
+			catch(Exception e) {
+				return jsonError(400, "Invalid request body: " + e.getMessage());
+			}
+		}
+		if(chunkSize < 1) return jsonError(400, "chunkSize must be positive");
+
+		/// Authorize + resolve the document first (PBAC via AccessPoint.find), then the chat config, then admission.
+		Query rq = QueryUtil.createQuery(type, FieldNames.FIELD_OBJECT_ID, objectId);
+		rq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		rq.planMost(true);
+		BaseRecord doc = IOSystem.getActiveContext().getAccessPoint().find(user, rq);
+		if(doc == null) return jsonError(404, "Document not found");
+		BaseRecord chatConfig = ChatUtil.resolveSummaryChatConfig(user, chatConfigName);
+		if(chatConfig == null) return jsonError(404, "Chat config not found: " + (chatConfigName != null && !chatConfigName.isBlank() ? chatConfigName : "contentAnalysis (library default)"));
+		ServerConfigUtil.requireEnabled(ServerConfigUtil.SERVER_EMBEDDING);
+		ChatUtil.requireLlmEnabled(user, chatConfig);
+
+		final ChunkEnumType fct = chunkType;
+		final int fcs = chunkSize;
+		if(async) {
+			for(AsyncJob j : AsyncJobRegistry.list(user)) {
+				if(!j.isTerminal() && SUMMARY_JOB_KIND.equals(j.getKind()) && objectId.equals(j.getKey())) {
+					Map<String, Object> body = new LinkedHashMap<>();
+					body.put("error", "A summary is already running for this object");
+					body.put("jobId", j.getJobId());
+					return Response.status(409).entity(JSONUtil.exportObject(body)).build();
+				}
+			}
+			AsyncJob job;
+			try {
+				job = AsyncJobRegistry.submit(user, SUMMARY_JOB_KIND, objectId, j -> summaryResult(ChatUtil.summarizeDocument(user, chatConfig, doc, fct, fcs, j.getProgress()), j.getProgress()));
+			}
+			catch(AsyncJobLimitException e) {
+				return jsonError(429, e.getMessage());
+			}
+			if(job != null) {
+				return Response.status(202).entity("{\"jobId\":\"" + job.getJobId() + "\",\"status\":\"" + job.getStatus().name().toLowerCase() + "\"}").build();
+			}
+			logger.warn("Async summary requested but the job could not be submitted — running synchronously");
+		}
+		SummarizeProgress progress = new SummarizeProgress();
+		try {
+			return Response.status(200).entity(summaryResult(ChatUtil.summarizeDocument(user, chatConfig, doc, fct, fcs, progress), progress)).build();
+		}
+		catch(IllegalStateException e) {
+			return jsonError(422, e.getMessage());
+		}
+	}
+
+	/// Job/response body for a summary run. A cancelled run is a normal result; no summary (or the
+	/// "[summary-pending]" placeholder written when the LLM produced nothing) is a failure.
+	private static String summaryResult(BaseRecord summary, SummarizeProgress progress) {
+		if(progress.isCancelled()) {
+			return "{\"summarized\":false,\"cancelled\":true}";
+		}
+		Object text = (summary != null && summary.hasField(FieldNames.FIELD_TEXT)) ? summary.get(FieldNames.FIELD_TEXT) : null;
+		if(summary == null || (text != null && text.toString().startsWith("[summary-pending]"))) {
+			throw new IllegalStateException("Summarization produced no summary (no content, or the LLM returned nothing) — any previous summary was kept");
+		}
+		return "{\"summarized\":true,\"cancelled\":false,\"summaryObjectId\":\"" + summary.get(FieldNames.FIELD_OBJECT_ID) + "\"}";
 	}
 	
 	@RolesAllowed({"user"})

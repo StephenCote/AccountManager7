@@ -3,8 +3,8 @@
  * Uses the shared persistent test user (ensureSharedTestUser — NEVER admin).
  *
  * Two describes:
- *  1. Empty-state + confirm-dialog wiring — fully deterministic, no LLM call actually fired
- *     (the build confirm dialog is cancelled rather than confirmed).
+ *  1. Empty-state + build-dialog wiring — fully deterministic, no LLM call actually fired
+ *     (the Embeddings, Summary & PageIndex dialog is cancelled rather than run).
  *  2. Build + tree render + ranked query — hits the LLM (summarization) via PageIndexUtil.
  *     GATED behind PAGEINDEX_E2E=1 and run single-threaded so the default 4-worker suite never
  *     fires parallel runs at the DGX Spark. Run it explicitly:
@@ -54,7 +54,7 @@ test.describe('PageIndex — empty state + build dialog (no LLM)', () => {
         await attachSharedSession(page, shared);
     });
 
-    test('PageIndex tab shows empty state with a Build Index affordance, and the confirm dialog opens', async ({ page }) => {
+    test('PageIndex tab shows empty state with a Build Index affordance, and the build dialog opens', async ({ page }) => {
         test.skip(!note || !note.objectId, 'Note fixture was not created');
 
         await page.goto('/#!/view/data.note/' + note.objectId);
@@ -68,12 +68,13 @@ test.describe('PageIndex — empty state + build dialog (no LLM)', () => {
         let buildBtn = page.locator('button:has-text("Build Index")');
         await expect(buildBtn).toBeVisible();
 
-        // Opens the confirm dialog — cancel it rather than confirm, so this test never fires the
+        // Opens the merged build dialog (PageIndex checked) — cancel it rather than run, so this test never fires the
         // real LLM-backed build call (that path is covered, gated, in the describe below).
         await buildBtn.click();
-        await expect(page.locator('text=Build PageIndex')).toBeVisible({ timeout: 5000 });
+        await expect(page.locator('[data-testid="content-index-dialog"]')).toBeVisible({ timeout: 5000 });
+        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toBeChecked();
         await page.locator('.am7-dialog-footer button:has-text("Cancel")').click();
-        await expect(page.locator('text=Build PageIndex')).toHaveCount(0);
+        await expect(page.locator('[data-testid="content-index-dialog"]')).toHaveCount(0);
 
         // Cancelling must not have built anything — empty state still shown.
         await expect(page.getByText('No PageIndex has been built for this document yet.')).toBeVisible();
@@ -138,11 +139,13 @@ test.describe('PageIndex — build, tree render, ranked query (live LLM)', () =>
         await expect(page.locator('button:has-text("Build Index")')).toBeVisible({ timeout: 10000 });
         await page.locator('button:has-text("Build Index")').click();
 
-        await expect(page.locator('text=Build PageIndex')).toBeVisible({ timeout: 5000 });
-        await page.locator('.am7-dialog-btn-primary:has-text("Build")').click();
+        await expect(page.locator('[data-testid="content-index-dialog"]')).toBeVisible({ timeout: 5000 });
+        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toBeChecked();
+        await page.locator('[data-testid="content-index-run"]').click();
 
         // Real LLM call (structural split + summarization) — generous timeout for completion toast.
-        await expect(page.locator('text=PageIndex build complete')).toBeVisible({ timeout: 150000 });
+        await expect(page.locator('[data-testid="content-index-row"] td[data-step="pageIndex"]')).toHaveAttribute('data-status', 'done', { timeout: 150000 });
+        await page.locator('[data-testid="content-index-close"]').click();
 
         // Tree renders with at least one node (Rebuild Index only shows once a tree exists).
         await expect(page.locator('button:has-text("Rebuild Index")')).toBeVisible({ timeout: 15000 });
