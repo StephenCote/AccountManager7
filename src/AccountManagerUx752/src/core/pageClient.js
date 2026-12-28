@@ -649,6 +649,30 @@ function patchObject(obj) {
     });
 }
 
+/// Move a group-scoped object into another group (Ux7 pageClient.promiseMoveObject). Groups are moved by
+/// reparenting, not here. PATCHes identity + groupId only (model-api.md: never re-send the whole record).
+/// Resolves to the patch result (true on success); updates the passed object's groupId/groupPath on success.
+async function moveObject(object, group) {
+    let type = object && (object[am7model.jsonModelKey] || object.schema);
+    if (!type || !group || group.id == null) return false;
+    if (/^auth\.group$/i.test(type)) {
+        console.warn("Use reparent to move groups");
+        return false;
+    }
+    let modType = am7model.getModel(type);
+    if (!modType || !am7model.isGroup(modType)) return false;
+    let patch = { groupId: group.id };
+    patch[am7model.jsonModelKey] = type;
+    if (object.id != null) patch.id = object.id;
+    if (object.objectId) patch.objectId = object.objectId;
+    let ok = await patchObject(patch);
+    if (ok) {
+        object.groupId = group.id;
+        object.groupPath = group.path;
+    }
+    return ok;
+}
+
 function makePath(type, subType, path) {
     return new Promise(function (resolve) {
         am7client.make(type, subType, path, function (v) {
@@ -913,6 +937,7 @@ const page = {
     deleteObject: deleteObject,
     createObject: createObject,
     patchObject: patchObject,
+    moveObject: moveObject,
     makePath: makePath,
     listByType: listByType,
     navigateToPath: navigateToPath,

@@ -68,6 +68,13 @@ page.components.contextMenu = contextMenu;
 import { gameStream } from './core/gameStream.js';
 page.components.gameStream = gameStream;
 
+// Camera + mood ring (biometrics). Ux7 self-registered these on page.components;
+// Magic8App and the cardGame Poker Face path still look them up there.
+import { camera } from './components/camera.js';
+import { moodRing } from './components/moodRing.js';
+page.components.camera = camera;
+page.components.moodRing = moodRing;
+
 // Form viewer component (carousel-based form rendering)
 import { form } from './components/form.js';
 page.components.form = form.component;

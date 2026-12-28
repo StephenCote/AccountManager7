@@ -70,6 +70,104 @@ let fullMode = false;
 /// Render <mcp:context> blocks as debug cards instead of stripping them (LLM Debug tab toggle).
 let showMcpContext = false;
 
+// ── Biometrics (camera → /rest/face/analyze → metrics appended to the user message) ──
+/// Ported from Ux7 view/chat.js (toggleCamera / handleFaceMetricCapture / doChat). While the camera is on,
+/// each capture replaces faceProfile; doSend appends "\n(Metrics: {...})" to non-empty user messages. The
+/// suffix is stripped from displayed history by LLMConnector / ChatTokenRenderer pruneToMark("(Metrics").
+let bioCamera = false;
+let faceProfile = null;
+/// Recent biometric events for the LLM Debug tab: { time, kind: "capture"|"noface"|"sent", text }.
+let bioLog = [];
+const BIO_LOG_MAX = 30;
+
+function logBio(kind, text) {
+    bioLog.push({ time: Date.now(), kind: kind, text: text });
+    if (bioLog.length > BIO_LOG_MAX) bioLog = bioLog.slice(-BIO_LOG_MAX);
+}
+
+/// One-line summary of a faceProfile: "fear (fear 91.06, neutral 4.51, angry 1.72) · race white".
+function summarizeFaceProfile(fp) {
+    if (!fp) return "";
+    let top = Object.entries(fp.emotions || {})
+        .sort(function(a, b) { return Number(b[1]) - Number(a[1]); })
+        .slice(0, 3)
+        .map(function(e) { return e[0] + " " + e[1]; });
+    return (fp.emotion || "?") + (top.length ? " (" + top.join(", ") + ")" : "") + (fp.race ? " · race " + fp.race : "");
+}
+
+function handleFaceMetricCapture(imageData) {
+    if (!imageData || !imageData.results || !imageData.results.length) {
+        logBio("noface", "No face in frame — keeping previous reading");
+        m.redraw();
+        return;
+    }
+    let id = imageData.results[0];
+    faceProfile = {
+        emotion: id.dominant_emotion,
+        emotions: Object.fromEntries(
+            Object.entries(id.emotion_scores || {}).map(function(e) { return [e[0], Number(e[1]).toFixed(2)]; })
+        ),
+        race: id.dominant_race
+    };
+    logBio("capture", summarizeFaceProfile(faceProfile));
+    m.redraw();
+}
+
+function toggleBioCamera() {
+    let cam = page.components.camera;
+    if (!cam) { page.toast("warn", "Camera component not available"); return; }
+    bioCamera = !bioCamera;
+    logBio("status", bioCamera ? "Camera on" : "Camera off");
+    if (bioCamera) {
+        // The capture code looks up video#facecam, so render it before starting.
+        m.redraw.sync();
+        if (!cam.devices().length) cam.initializeAndFindDevices(handleFaceMetricCapture);
+        else cam.startCapture(handleFaceMetricCapture);
+    } else {
+        cam.stopCapture();
+        faceProfile = null;
+    }
+}
+
+function stopBioCamera() {
+    if (bioCamera && page.components.camera) page.components.camera.stopCapture();
+    bioCamera = false;
+    faceProfile = null;
+}
+
+/// Outgoing message text: the user's message plus the latest biometric snapshot, when one exists.
+function withMetrics(message) {
+    if (!message.length || !bioCamera) return message;
+    if (!faceProfile) {
+        logBio("sent", "Message sent without metrics (no reading yet)");
+        return message;
+    }
+    let metrics = "(Metrics: " + JSON.stringify(faceProfile) + ")";
+    logBio("sent", metrics);
+    return message + "\n" + metrics;
+}
+
+/// LLM Debug tab: what the camera is collecting and what was attached to outgoing messages.
+function renderBiometricsDebug() {
+    let colors = { capture: "text-green-600 dark:text-green-400", noface: "text-amber-600 dark:text-amber-400", sent: "text-blue-600 dark:text-blue-400", status: "text-gray-500 dark:text-gray-400" };
+    return m("div", { class: "mb-3 rounded-lg border border-gray-200 dark:border-gray-700 p-2 text-xs", "data-testid": "chat-bio-debug" }, [
+        m("div", { class: "flex items-center gap-1 font-medium text-gray-700 dark:text-gray-200 mb-1" }, [
+            m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, bioCamera ? "photo_camera" : "no_photography"),
+            "Biometrics",
+            m("span", { class: "ml-auto font-normal " + (bioCamera ? "text-green-600 dark:text-green-400" : "text-gray-400") }, bioCamera ? "on" : "off")
+        ]),
+        m("div", { class: "text-gray-600 dark:text-gray-300 break-words", "data-testid": "chat-bio-current" },
+            faceProfile ? "Current: " + summarizeFaceProfile(faceProfile) : (bioCamera ? "Waiting for first reading…" : "Turn on the camera in the composer to collect face metrics.")),
+        bioLog.length ? m("div", { class: "mt-1 max-h-48 overflow-y-auto font-mono space-y-0.5", "data-testid": "chat-bio-log" },
+            bioLog.slice().reverse().map(function(e) {
+                return m("div", { class: "break-words " + (colors[e.kind] || "") }, [
+                    m("span", { class: "text-gray-400" }, new Date(e.time).toLocaleTimeString() + " "),
+                    e.kind + ": " + e.text
+                ]);
+            })) : null
+    ]);
+}
+
 /// Open the conversation panel on a tab, or close it when that tab is already showing.
 function togglePanel(tab) {
     if (panelOpen && panelTab === tab) panelOpen = false;
@@ -544,16 +642,17 @@ async function doSend(message) {
     if (!chatCfg.history.messages) chatCfg.history.messages = [];
     chatCfg.history.messages.push({ role: "user", content: message });
     m.redraw();
+    let outgoing = withMetrics(message);
 
     try {
         let stream = newChatStream();
         page.chatStream = stream;
-        LLMConnector.streamChat(inst.entity, message, stream);
+        LLMConnector.streamChat(inst.entity, outgoing, stream);
         // Don't clear pending here — onchatstart/onchatcomplete/onchaterror handle it
     } catch (e) {
         // Fallback to buffered chat
         try {
-            let resp = await LLMConnector.chat(inst.entity, message);
+            let resp = await LLMConnector.chat(inst.entity, outgoing);
             let content = LLMConnector.extractContent(resp);
             if (content) {
                 if (!chatCfg.history.messages) chatCfg.history.messages = [];
@@ -1317,7 +1416,10 @@ function renderPanelTab(info) {
         case "context": return m(ContextPanel.PanelView);
         case "memories": return m(MemoryPanel.PanelView);
         case "characters": return renderCharactersTab();
-        case "debug": return m("div", { class: "p-3", "data-testid": "chat-llm-debug-drawer" }, info ? m(LLMDebugPanel.SessionView, { info: info }) : null);
+        case "debug": return m("div", { class: "p-3", "data-testid": "chat-llm-debug-drawer" }, [
+            renderBiometricsDebug(),
+            info ? m(LLMDebugPanel.SessionView, { info: info }) : null
+        ]);
         default: return renderSettingsTab();
     }
 }
@@ -1399,6 +1501,11 @@ function renderEditBar() {
 function renderComposerTools() {
     if (!inst) return [];
     let tools = [];
+    // Biometrics: webcam emotion capture, sent with each message (Ux7 "Camera" toolbar toggle).
+    tools.push(iconButton(bioCamera ? "photo_camera" : "no_photography",
+        bioCamera ? "Biometrics on — face metrics are sent with each message (click to stop)" : "Biometrics off — click to send face metrics from the camera with each message",
+        toggleBioCamera,
+        { active: bioCamera, size: 18, attrs: { "data-testid": "chat-biometrics", "aria-pressed": bioCamera ? "true" : "false" } }));
     if (chatCfg.system) {
         tools.push(m("div", { class: "relative" }, [
             iconButton("psychology_alt", "Memory Gossip", function() {
@@ -1809,13 +1916,16 @@ const chatView = {
 
     onremove: function() {
         chatViewInitialized = false;
-        // Don't clear state — user may navigate back
+        // Don't clear state — user may navigate back. The camera is the exception (Ux7 stopped it too).
+        stopBioCamera();
     },
 
     view: function() {
         let debugInfo = sessionDebugInfo();
         if (debugInfo) LLMDebugPanel.setLastChatSession(debugInfo);
         return m("div", { class: "relative flex flex-1 w-full bg-white dark:bg-gray-950 min-h-0" }, [
+            // Hidden 1px video#facecam the camera component captures from (biometrics toggle)
+            (bioCamera && page.components.camera) ? page.components.camera.videoView() : null,
             // Left: sessions (hidden in fullscreen)
             renderSessionsSidebar(),
             // Center: header, messages, composer

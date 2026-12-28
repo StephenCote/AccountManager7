@@ -576,7 +576,11 @@ const Magic8App = {
     },
 
     _handleBiometricData(imageData) {
-        if (!imageData?.results?.length) return;
+        const testMode = !!this.sessionConfig?.director?.testMode;
+        if (!imageData?.results?.length) {
+            if (testMode) this._debugLog('Bio: no face in frame', 'warn');
+            return;
+        }
         const data = imageData.results[0];
         this.biometricData = data;
 
@@ -590,6 +594,22 @@ const Magic8App = {
         }
         if (data.gender_scores) this._genderMalePct = Math.round(data.gender_scores.Man || 0);
         if (this.biometricThemer) this.biometricThemer.updateFromBiometrics(data);
+        if (testMode) this._debugLog('Bio: ' + this._summarizeBiometrics(data), 'bio');
+    },
+
+    /** Test-mode summary of one face analysis result: emotion (top 3 scores), age, gender, race. */
+    _summarizeBiometrics(data) {
+        const top = Object.entries(data.emotion_scores || {})
+            .sort((a, b) => b[1] - a[1]).slice(0, 3)
+            .map(([k, v]) => k + ' ' + Number(v).toFixed(1));
+        const parts = [(data.dominant_emotion || '?') + (top.length ? ' (' + top.join(', ') + ')' : '')];
+        if (data.age != null) parts.push('age ' + data.age);
+        if (data.dominant_gender) {
+            const pct = data.gender_scores ? Math.round(data.gender_scores[data.dominant_gender] || 0) : null;
+            parts.push(data.dominant_gender + (pct != null ? ' ' + pct + '%' : ''));
+        }
+        if (data.dominant_race) parts.push('race ' + data.dominant_race);
+        return parts.join(' · ');
     },
 
     // ── Image Generation ────────────────────────────────────────────
@@ -1145,7 +1165,7 @@ const Magic8App = {
                         oncreate: (vn) => { vn.dom.scrollTop = vn.dom.scrollHeight; },
                         onupdate: (vn) => { vn.dom.scrollTop = vn.dom.scrollHeight; }
                     }, this.debugMessages.map((msg, i) => {
-                        const colors = { info: '#aaa', directive: '#6bf', label: '#fb4', voice: '#d8f', pass: '#6f6', fail: '#f66', error: '#f66' };
+                        const colors = { info: '#aaa', directive: '#6bf', label: '#fb4', voice: '#d8f', pass: '#6f6', fail: '#f66', error: '#f66', warn: '#fb4', bio: '#5ee' };
                         const t = new Date(msg.time);
                         const ts = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ':' + String(t.getSeconds()).padStart(2, '0');
                         return m('.debug-msg', { key: i, style: { color: colors[msg.type] || '#aaa', padding: '1px 0', lineHeight: '1.4', wordBreak: 'break-word' } },
@@ -1162,7 +1182,7 @@ const Magic8App = {
                         style: { width: '160px', borderRadius: '8px', border: '2px solid rgba(100, 200, 255, 0.5)', overflow: 'hidden', backgroundColor: 'rgba(0,0,0,0.6)' }
                     }, [
                         m('img', {
-                            src: am7client.base() + '/thumbnail/' + am7client.dotPath(am7client.currentOrganization) +
+                            src: am7client.base().replace('/rest', '') + '/thumbnail/' + am7client.dotPath(am7client.currentOrganization) +
                                 '/data.data' + this._lastCaptureObj.groupPath + '/' + this._lastCaptureObj.name + '/160x160',
                             style: { width: '100%', height: '160px', objectFit: 'cover', display: 'block' },
                             onerror: function() { this.style.display = 'none'; }
@@ -1173,7 +1193,7 @@ const Magic8App = {
                         style: { width: '160px', borderRadius: '8px', border: '2px solid rgba(100, 255, 100, 0.5)', overflow: 'hidden', backgroundColor: 'rgba(0,0,0,0.6)' }
                     }, [
                         m('img', {
-                            src: am7client.base() + '/thumbnail/' + am7client.dotPath(am7client.currentOrganization) +
+                            src: am7client.base().replace('/rest', '') + '/thumbnail/' + am7client.dotPath(am7client.currentOrganization) +
                                 '/data.data' + (this._lastGeneratedObj.groupPath || '') + '/' + (this._lastGeneratedObj.name || '') + '/160x160',
                             style: { width: '100%', height: '160px', objectFit: 'cover', display: 'block' },
                             onerror: function() { this.style.display = 'none'; }
@@ -1378,7 +1398,8 @@ const Magic8App = {
             if (tags?.length > 0) {
                 this._findImagesByTags(tags).then(found => {
                     if (found) {
-                        const url = am7client.base() + '/media/Public/data.data' + encodeURI(found.groupPath || '') + '/' + encodeURIComponent(found.name);
+                        // <app>/media, not <app>/rest/media (am7client.base() is the REST root)
+                        const url = am7client.base().replace('/rest', '') + '/media/Public/data.data' + encodeURI(found.groupPath || '') + '/' + encodeURIComponent(found.name);
                         if (this.imageGallery) this.imageGallery.showImmediate(url);
                         if (cfg.director?.testMode) this._debugLog('Tag image found: ' + tags.join('+') + ' → ' + found.name, 'pass');
                     } else {

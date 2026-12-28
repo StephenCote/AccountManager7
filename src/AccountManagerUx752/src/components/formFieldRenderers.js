@@ -657,9 +657,12 @@ renderers["object-link"] = function(ctx) {
     if (useEntity && useEntity.objectId && client) {
         let modelKey = useEntity[am7model.jsonModelKey];
         if (modelKey && modelKey.match(/^data\.data$/i)) {
-            uri = client.base() + "/media/" +
+            // MediaServlet is mapped at <app>/media, not under the REST root: client.base() ends in "/rest",
+            // which produced ".../rest/media/..." → 400 (Ux7 used g_application_path here). Encode the path
+            // segments so names like "x.png - 1 - <rand> - <seed>" (SD output) survive a copied link.
+            uri = am7model._appPath + "/media/" +
                 client.dotPath(client.currentOrganization) + "/" +
-                modelKey + useEntity.groupPath + "/" + useEntity.name;
+                modelKey + encodeURI(useEntity.groupPath || "") + "/" + encodeURIComponent(useEntity.name || "");
         } else {
             // client.base() already includes "/rest" — appending another "/rest/..." here
             // produced a broken "/rest/rest/model/..." URI (KI-19). "/full" is required to get

@@ -143,3 +143,59 @@ test.describe('object-link field fix (KI-19)', () => {
         await expect(archiveLink).toHaveAttribute('href', new RegExp('/rest/model/data\\.data/' + archive.objectId + '/full$'));
     });
 });
+
+/**
+ * data.data object-link (Info tab) must point at MediaServlet (<app>/media/...), not "<app>/rest/media/..."
+ * (client.base() is the REST root; that URL 400s). Name shaped like SD reimage output (spaces, " - n - seed")
+ * so the encoded link is exercised too. Live stack, shared test user.
+ */
+test.describe('object-link field for data.data (media URL)', () => {
+    let shared, dataObjectId, dataName;
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    test.beforeAll(async () => {
+        shared = await ensureSharedTestUser(null);
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        let dir = await ensurePath(ctx, 'auth.group', 'data', '~/ObjectLinkFixE2E');
+        expect(dir && dir.id).toBeTruthy();
+        dataName = 'capture-' + Date.now() + '.png - 1 - 2075419839 - 890536529';
+        let doc = await createObject(ctx, 'data.data', {
+            groupId: dir.id, groupPath: dir.path, name: dataName, contentType: 'image/png', dataBytesStore: PNG
+        });
+        expect(doc && doc.objectId).toBeTruthy();
+        dataObjectId = doc.objectId;
+        await ctx.get(REST + '/logout');
+        await ctx.dispose();
+    });
+
+    test.afterAll(async () => {
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        if (dataObjectId) await ctx.delete(REST + '/model/data.data/' + dataObjectId).catch(() => {});
+        await ctx.get(REST + '/logout');
+        await ctx.dispose();
+    });
+
+    test('Info tab link for an image opens the media URL and it serves the image', async ({ page }) => {
+        test.setTimeout(60000);
+        await attachSharedSession(page, shared);
+        await page.goto('/#!/view/data.data/' + dataObjectId);
+        let main = page.getByRole('main');
+        let infoTab = main.locator('button:visible:has-text("Info")');
+        await expect(infoTab).toBeVisible({ timeout: 20000 });
+        await infoTab.click();
+
+        let link = main.locator('a:visible:has(span:text("link"))').filter({ hasText: dataName });
+        await expect(link).toHaveCount(1, { timeout: 10000 });
+        let href = await link.getAttribute('href');
+        console.log('[object-link data.data] href=' + href);
+        expect(href).not.toContain('/rest/media');
+        expect(href).toMatch(/\/AccountManagerService7\/media\/[^/]+\/data\.data\/.+/);
+
+        let resp = await page.request.get(new URL(href, BASE_URL).toString());
+        console.log('[object-link data.data] GET ' + resp.status() + ' ' + resp.headers()['content-type']);
+        expect(resp.status()).toBe(200);
+        expect(resp.headers()['content-type']).toMatch(/^image\/png/);
+    });
+});

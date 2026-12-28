@@ -151,6 +151,13 @@ class ImageGenerationManager {
                 throw new Error('Camera component does not have capture method');
             }
 
+            // captureFrame() returns null while the video is not playing (camera still starting, denied,
+            // or no device) — skip this tick instead of throwing.
+            if (!imageData || typeof imageData !== 'string') {
+                console.warn('ImageGenerationManager: No camera frame available yet; skipping generation');
+                return null;
+            }
+
             // Extract base64 data
             let base64Image = imageData;
             if (imageData.includes(',')) {
@@ -265,8 +272,22 @@ class ImageGenerationManager {
 
             if (response && response.objectId) {
                 // Rename to distinguish from captures
+                // The server names reimage output "<source name> - <counter> - <rand> - <seed>" (SDUtil), so
+                // take the extension from the first ".ext" token, not split('.').pop() (which returned
+                // "png - 1 - <rand> - <seed>"). The rename must be persisted: the media URL below is built from
+                // it, and a local-only name points at a record that does not exist (Ux7 persisted it as a side
+                // effect of patching the whole record in moveObject).
                 if (response.name && !response.name.startsWith('generated-')) {
-                    response.name = 'generated-' + Date.now() + '.' + (response.name.split('.').pop() || 'png');
+                    const extMatch = response.name.match(/\.([A-Za-z0-9]{2,5})(?=\s|$)/);
+                    const newName = 'generated-' + Date.now() + '.' + (extMatch ? extMatch[1].toLowerCase() : 'png');
+                    const renamed = await getPage().patchObject({
+                        schema: response.schema || 'data.data',
+                        id: response.id,
+                        objectId: response.objectId,
+                        name: newName
+                    });
+                    if (renamed) response.name = newName;
+                    else console.warn('ImageGenerationManager: Rename to ' + newName + ' failed; keeping server name', response.name);
                 }
                 // Move generated image to ~/Magic8/Generated
                 const movedImage = await this._moveToGeneratedGroup(response);

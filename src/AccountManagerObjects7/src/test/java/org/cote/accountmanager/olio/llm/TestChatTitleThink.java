@@ -8,8 +8,18 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Configuration;
+import org.apache.logging.log4j.core.config.LoggerConfig;
 import org.cote.accountmanager.objects.tests.BaseTest;
 import org.cote.accountmanager.objects.tests.olio.OlioTestUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
@@ -97,8 +107,14 @@ public class TestChatTitleThink extends BaseTest {
 		cfg.set("extractMemories", false);
 		cfg.set("autoTitle", false);
 		cfg.set("assist", false);
+		/// Titles use the secondary analyzeModel: give it a different installed model than the main one.
+		String mainModel = cfg.get("model");
+		String analyzeModel = testProperties.getProperty("test.llm.pb.model");
+		assumeTrue("needs a second model distinct from the main one", analyzeModel != null && !analyzeModel.equals(mainModel));
+		cfg.set("analyzeModel", analyzeModel);
 
 		Chat chat = new Chat(user, cfg, pcfg);
+		assertEquals(analyzeModel, chat.resolveAnalyzeModel("unused"));
 		OpenAIRequest req = chat.newRequest(chat.getModel());
 		req.setStream(false);
 		chat.newMessage(req, "Make a short table of the five stages of grief with one example each.", Chat.userRole);
@@ -109,12 +125,63 @@ public class TestChatTitleThink extends BaseTest {
 		assertTrue("precondition: the stored assistant turn must carry <think> reasoning (model " + chat.getModel() + ")",
 			a1 != null && a1.contains("<think>"));
 
-		String[] t = chat.generateChatTitleAndIcon(req);
-		logger.info("[TITLE-THINK-TEST] title='" + t[0] + "' icon='" + t[1] + "'");
+		String[] t;
+		List<String> modelLines;
+		try (LogCapture cap = new LogCapture("titleModelCap")) {
+			t = chat.generateChatTitleAndIcon(req);
+			modelLines = cap.matching("generateTitleAndIcon: model=");
+		}
+		logger.info("[TITLE-THINK-TEST] title='" + t[0] + "' icon='" + t[1] + "' " + modelLines);
+		assertEquals("the title request must go to analyzeModel: " + modelLines,
+			List.of("generateTitleAndIcon: model=" + analyzeModel), modelLines);
 		assertNotNull(t[0]);
 		assertTrue("title must not carry reasoning: " + t[0], Chat.isUsableTitle(t[0]));
 		assertFalse("title must not contain a tag: " + t[0], t[0].contains("<"));
 		assertNotEquals("title came from the fallback, so the LLM path failed", chat.deriveFallbackTitle(req), t[0]);
 		assertTrue(t[0].length() <= 60);
+
+		/// Blank analyzeModel falls back to the config's main model.
+		cfg.set("analyzeModel", "");
+		assertEquals(mainModel, new Chat(user, cfg, pcfg).resolveAnalyzeModel("unused"));
+		cfg.set("analyzeModel", null);
+		assertEquals(mainModel, new Chat(user, cfg, pcfg).resolveAnalyzeModel("unused"));
+	}
+
+	/// Minimal log4j capture on Chat's logger (same approach as TestChatThinkHistoryStrip).
+	private static final class LogCapture implements AutoCloseable {
+		private final List<String> messages = new CopyOnWriteArrayList<>();
+		private final List<LoggerConfig> targets = new ArrayList<>();
+		private final AbstractAppender appender;
+		private final String tag;
+
+		LogCapture(String tag) {
+			this.tag = tag;
+			LoggerContext ctx = (LoggerContext) LogManager.getContext(false);
+			Configuration cfg = ctx.getConfiguration();
+			appender = new AbstractAppender(tag, null, null, true, null) {
+				@Override
+				public void append(LogEvent event) {
+					messages.add(event.getMessage().getFormattedMessage());
+				}
+			};
+			appender.start();
+			LoggerConfig root = cfg.getRootLogger();
+			LoggerConfig chatCfg = cfg.getLoggerConfig(Chat.class.getName());
+			targets.add(root);
+			if (chatCfg != null && chatCfg != root) targets.add(chatCfg);
+			for (LoggerConfig lc : targets) lc.addAppender(appender, Level.INFO, null);
+		}
+
+		List<String> matching(String needle) {
+			List<String> out = new ArrayList<>();
+			for (String m : messages) if (m.contains(needle)) out.add(m);
+			return out;
+		}
+
+		@Override
+		public void close() {
+			for (LoggerConfig lc : targets) lc.removeAppender(tag);
+			appender.stop();
+		}
 	}
 }
