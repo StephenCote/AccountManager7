@@ -70,6 +70,10 @@ export function planSteps(ops, selected) {
 }
 
 /** Request body for the summary endpoint. Omits chatConfigName with no pick (server default applies). Pure. */
+// The chunk fields shape the embeddings (vector store). The summary only uses them when it has to build a missing
+// store; its map pieces are sized from the chosen chat config context window (num_ctx), not from these.
+const CHUNK_HINT = "How the document is split for embeddings. The summary sizes its own pieces from the chat config context window (num_ctx).";
+
 export function summaryRequestBody(chatRef, chunkType, chunkSize) {
     let body = { chunkType: (chunkType || 'WORD').toUpperCase(), chunkSize: parseInt(chunkSize, 10) || 500 };
     if (chatRef && typeof chatRef.name === 'string' && chatRef.name.trim()) body.chatConfigName = chatRef.name.trim();
@@ -354,9 +358,9 @@ export function openContentIndexDialog(items, opts) {
                 STEP_ORDER.map(toggle)),
             m('div', { class: 'grid grid-cols-2 gap-3' + (chunkOff ? ' opacity-60' : '') }, [
                 m('div', [
-                    m('label', { class: 'field-label' }, 'Chunk Type'),
+                    m('label', { class: 'field-label', title: CHUNK_HINT }, 'Embedding Chunk Type'),
                     m('select', {
-                        class: 'select-field-full',
+                        class: 'select-field-full h-11',
                         'data-testid': 'content-index-chunktype',
                         value: chunkType,
                         disabled: chunkOff,
@@ -364,9 +368,12 @@ export function openContentIndexDialog(items, opts) {
                     }, CHUNK_TYPES.map(function (v) { return m('option', { value: v }, v); }))
                 ]),
                 m('div', [
-                    m('label', { class: 'field-label' }, 'Chunk Size'),
+                    m('label', { class: 'field-label', title: CHUNK_HINT }, 'Embedding Chunk Size'),
                     m('input', {
-                        class: 'text-field-compact',
+                        // text-field-full shares text-field-form (margin, padding, text size) with the Chunk Type
+                        // select's select-field-full, so the two sit level (text-field-compact did not); h-11 on both evens the
+                        // 1px height difference between a native select and a number input.
+                        class: 'text-field-full h-11',
                         type: 'number',
                         'data-testid': 'content-index-chunksize',
                         value: chunkSize,

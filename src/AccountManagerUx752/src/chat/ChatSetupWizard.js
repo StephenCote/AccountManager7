@@ -130,7 +130,8 @@ function renderStep3() {
                 m("span", { class: "text-gray-800 dark:text-white" }, _config.model)
             ])
         ]),
-        m("p", { class: "mt-3 text-xs text-gray-400" }, "This will create the shared library connection in /Library/Connections and chat config templates in /Library/ChatConfigs that reference it, available to all users.")
+        m("p", { class: "mt-3 text-xs text-gray-400" }, "This will create the shared library connection in /Library/Connections and chat config templates in /Library/ChatConfigs that reference it, available to all users."),
+        m("p", { class: "mt-1 text-xs text-gray-400", "data-testid": "chat-setup-model-fit" }, "Each template's context window is fitted to the model when the server reports it (an Ollama model's trained window, a LiteLLM model's input limit); otherwise the template values are used.")
     ]);
 }
 

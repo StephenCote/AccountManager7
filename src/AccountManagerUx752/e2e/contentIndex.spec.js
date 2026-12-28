@@ -113,15 +113,23 @@ test.describe('Content index dialog — wiring + embeddings step (no LLM)', () =
         expect(note && note.objectId, 'note fixture').toBeTruthy();
         await openNoteDialog(page, note);
 
-        // Three on/off switches on one line.
-        let tops = [];
         for (const s of ['embeddings', 'summary', 'pageIndex']) {
-            let sw = page.locator('[data-testid="content-index-' + s + '"]');
-            await expect(sw).toBeVisible();
-            await expect(sw).toHaveAttribute('role', 'switch');
-            tops.push(Math.round((await sw.boundingBox()).y));
+            await expect(isOn(page, s)).toBeVisible();
+            await expect(isOn(page, s)).toHaveAttribute('role', 'switch');
         }
-        expect(new Set(tops).size, 'switches share one row: ' + tops.join(',')).toBe(1);
+        // Layout, measured in ONE frame (the dialog animates in, so separate boundingBox() calls can each catch a
+        // different animation step): the three switches share a row; Chunk Type and Chunk Size have the same top
+        // and the same height.
+        let geo = await page.evaluate(() => {
+            const r = (id) => document.querySelector('[data-testid="' + id + '"]').getBoundingClientRect();
+            return {
+                tops: ['embeddings', 'summary', 'pageIndex'].map(s => Math.round(r('content-index-' + s).top)),
+                ct: r('content-index-chunktype'), cs: r('content-index-chunksize')
+            };
+        });
+        expect(new Set(geo.tops).size, 'switches share one row: ' + geo.tops.join(',')).toBe(1);
+        expect(Math.round(geo.cs.top), 'chunk size top vs chunk type top').toBe(Math.round(geo.ct.top));
+        expect(Math.round(geo.cs.height), 'chunk size height vs chunk type height').toBe(Math.round(geo.ct.height));
         await expect(isOn(page, 'embeddings')).toHaveAttribute('aria-checked', 'true');
         await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'false');
 
@@ -170,8 +178,9 @@ test.describe('Content index dialog — wiring + embeddings step (no LLM)', () =
         expect(notesDir && notesDir.objectId, '~/Notes directory').toBeTruthy();
         await page.goto('/#!/list/data.note/' + notesDir.objectId);
         await expect(hubButton(page)).toBeVisible({ timeout: 15000 });
-        // The button is inactive until the page has rows; wait for this run's fixture to be listed.
-        await expect(page.getByText(/contentIndexUi-/).first()).toBeVisible({ timeout: 15000 });
+        // The button is inactive until the page has rows (this run's fixture guarantees at least one, though with
+        // many notes it need not be on page 1).
+        await expect(hubButton(page)).not.toHaveClass(/inactive/, { timeout: 15000 });
         await hubButton(page).click();
         let dlg = page.locator('[data-testid="content-index-dialog"]');
         await expect(dlg).toBeVisible({ timeout: 5000 });

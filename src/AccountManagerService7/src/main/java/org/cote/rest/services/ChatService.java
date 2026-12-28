@@ -31,6 +31,7 @@ import org.cote.accountmanager.olio.llm.ChatSceneRenderUtil;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatResponse;
 import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
+import org.cote.accountmanager.olio.llm.ModelCapabilityUtil;
 import org.cote.accountmanager.olio.llm.ChatPersonaUtil;
 import org.cote.accountmanager.olio.llm.SummarizeProgress;
 import org.cote.accountmanager.policy.PolicyUtil;
@@ -311,6 +312,52 @@ public class ChatService {
 		}
 		ChatLibraryUtil.populateDefaults(user, serverUrl, model, serviceType);
 		return Response.status(200).entity("{\"status\":\"ok\"}").build();
+	}
+
+	/// Detect from model: what the connection's server reports about a model (context window, the Modelfile's sampling
+	/// defaults, size). Body {connectionId | connectionObjectId, model, apiVersion?}. The connection is read AS THE
+	/// CALLER (ModelCapabilityUtil.detect → AccessPoint); one it cannot read is 404, the same as a missing one. A server
+	/// that answers without usable info is still 200 with detected:false and a reason, so the form can say why.
+	@RolesAllowed({"admin","user"})
+	@POST
+	@Path("/model/detect")
+	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
+	public Response detectModel(String json, @Context HttpServletRequest request){
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		Long connectionId = null;
+		String connectionObjectId = null;
+		String model = null;
+		String apiVersion = null;
+		try {
+			JsonNode body = new ObjectMapper().readTree(json == null ? "" : json);
+			if (body == null || !body.isObject()) {
+				return Response.status(400).entity("{\"error\":\"A JSON object body is required\"}").build();
+			}
+			if (body.hasNonNull("connectionId") && body.get("connectionId").canConvertToLong()) connectionId = body.get("connectionId").asLong();
+			if (body.hasNonNull("connectionObjectId")) connectionObjectId = body.get("connectionObjectId").asText();
+			if (body.hasNonNull("model")) model = body.get("model").asText();
+			if (body.hasNonNull("apiVersion")) apiVersion = body.get("apiVersion").asText();
+		}
+		catch (Exception e) {
+			return Response.status(400).entity("{\"error\":\"The body is not valid JSON\"}").build();
+		}
+		if ((connectionId == null || connectionId <= 0L) && (connectionObjectId == null || connectionObjectId.isBlank())) {
+			return Response.status(400).entity("{\"error\":\"connectionId or connectionObjectId is required\"}").build();
+		}
+		if (model == null || model.isBlank()) {
+			return Response.status(400).entity("{\"error\":\"model is required\"}").build();
+		}
+		ModelCapabilityUtil.ModelCapabilities caps = ModelCapabilityUtil.detect(user, connectionId, connectionObjectId, model, apiVersion);
+		if (ModelCapabilityUtil.REASON_UNREADABLE.equals(caps.getReason())) {
+			return Response.status(404).entity("{\"error\":\"Connection not found\"}").build();
+		}
+		try {
+			return Response.status(200).entity(new ObjectMapper().writeValueAsString(caps.toMap())).build();
+		}
+		catch (Exception e) {
+			logger.error("detectModel: " + e.getMessage());
+			return Response.status(500).build();
+		}
 	}
 
 	/// Customize: give the caller a character pair (the system default character + their own) and a

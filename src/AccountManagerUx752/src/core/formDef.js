@@ -16,6 +16,7 @@
 import m from 'mithril';
 import { am7model } from './model.js';
 import { PageIndexTree } from '../components/pageIndexTree.js';
+import * as modelDetect from './modelDetect.js';
 
     /// Forms are keyed by the model's SIMPLE name (model.js prepareInstance: am7model.forms[schema.split(".").pop()],
     /// views/object.js setInst, tableListEditor/tableEntry persist paths) — e.g. auth.group → forms.group — never
@@ -5204,6 +5205,157 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
         return changed;
     }
 
+    /// Resolve the Dialog component (lazily importing dialogCore the first time) and hand it to fn.
+    function withDialog(fn) {
+        let { Dialog } = am7model._dialogCore || {};
+        if (!Dialog) {
+            try { Dialog = am7model._page.Dialog || window.am7Dialog; } catch(e) {}
+        }
+        if (Dialog) { fn(Dialog); return; }
+        import('../components/dialogCore.js').then(function(mod) {
+            am7model._dialogCore = mod;
+            fn(mod.Dialog);
+        });
+    }
+
+    /// Option values as the chatOptions form shows them (for change lists and "keep the current answer budget").
+    function currentOptions(inst) {
+        let e = (inst && inst.entity) || {};
+        let out = {};
+        modelDetect.OPTION_KEYS.forEach(function(k) { if (e[k] !== undefined) out[k] = e[k]; });
+        return out;
+    }
+
+    function modelStatusLine(state) {
+        let caps = state.caps;
+        let cls = "text-xs " + (caps && caps.detected ? "text-gray-600 dark:text-gray-300" : "text-gray-400");
+        let text = state.busy ? "Detecting model…" : (caps ? modelDetect.describeModel(caps) : "");
+        if (!text) return null;
+        return m("div", { class: cls, "data-testid": "model-detect-status" }, [
+            m("span", { class: "material-symbols-outlined align-middle mr-1", style: "font-size:16px" }, caps && caps.detected ? "memory" : "info"),
+            text
+        ]);
+    }
+
+    /// Detect from Model: ask the connection about the config's model, show what was found and exactly what would
+    /// change (the model's own sampling + its full window, the answer budget fitted to it), apply on confirm.
+    function showDetectDialog(Dlg, inst) {
+        let cfg = modelDetect.parentChatConfig(inst);
+        let state = { busy: true, caps: null };
+        let pending = null;
+        modelDetect.detectModel(cfg).then(function(caps) {
+            state.busy = false;
+            state.caps = caps;
+            pending = modelDetect.modelDefaults(caps, currentOptions(inst));
+            m.redraw();
+        });
+        Dlg.open({
+            title: 'Detect from Model',
+            size: 'md',
+            content: {
+                view: function() {
+                    let changes = pending ? modelDetect.changesFor(currentOptions(inst), pending) : [];
+                    return m("div", { class: "p-2 space-y-3", "data-testid": "model-detect-dialog" }, [
+                        modelStatusLine(state),
+                        state.busy || !state.caps || !state.caps.detected ? null :
+                            (changes.length ? m("table", { class: "w-full max-w-sm text-xs", "data-testid": "model-detect-changes" }, [
+                                m("tr", { class: "text-gray-500" }, [m("th", { class: "text-left" }, "Option"), m("th", { class: "text-right" }, "Now"), m("th", { class: "text-right" }, "Model")]),
+                                changes.map(function(c) {
+                                    return m("tr", { "data-option": c[0] }, [m("td", c[0]), m("td", { class: "text-right" }, c[1] === undefined ? "—" : String(c[1])), m("td", { class: "text-right font-medium" }, String(c[2]))]);
+                                })
+                            ]) : m("div", { class: "text-xs text-gray-500" }, "These options already match the model.")),
+                        m("div", { class: "text-xs text-gray-400" },
+                            "The model's window caps the context; the presets still choose the style and are fitted to it when applied.")
+                    ]);
+                }
+            },
+            actions: {
+                view: function() {
+                    let changes = pending ? modelDetect.changesFor(currentOptions(inst), pending) : [];
+                    return [
+                        { label: 'Cancel', onclick: function() { Dlg.close(); } },
+                        { label: 'Apply', icon: 'check', primary: true, disabled: !changes.length,
+                          attrs: { "data-testid": "model-detect-apply" },
+                          onclick: function() {
+                            Dlg.close();
+                            modelDetect.applyToInstance(inst, pending);
+                            am7model._page.toast("info", "Applied model defaults: " + state.caps.model, 3000);
+                            m.redraw();
+                          } }
+                    ];
+                }
+            }
+        });
+    }
+
+    /// LLM Chat Options Presets. When the owning chat config has a connection and model, the model is detected as the
+    /// dialog opens: "Model defaults" is offered first and every preset is fitted to the model's window (shown as
+    /// "ctx 40960 (preset 131072)") before it is applied. Without a detect the presets apply as written.
+    function showPresetDialog(Dlg, inst) {
+        let cfg = modelDetect.parentChatConfig(inst);
+        let canDetect = cfg && !modelDetect.detectRequestBody(cfg).error;
+        let state = { busy: !!canDetect, caps: null };
+        if (canDetect) {
+            modelDetect.detectModel(cfg).then(function(caps) { state.busy = false; state.caps = caps; m.redraw(); });
+        }
+        function apply(label, values, presetName) {
+            Dlg.close();
+            modelDetect.applyToInstance(inst, values);
+            /// inst is the chatOptions sub-instance; parentInst (views/object.js) is the chatConfig. A memory-enabled
+            /// preset turns memory on there (never off).
+            let memChanged = presetName ? applyPresetMemory(inst.parentInst, presetName) : [];
+            am7model._page.toast("info", "Applied preset: " + label + (memChanged.length ? " (memory extraction enabled)" : ""), 3000);
+            m.redraw();
+        }
+        function card(name, desc, values, raw, testid, onclick) {
+            let ctx = values.num_ctx;
+            let ctxText = "ctx=" + ctx + (raw && raw.num_ctx !== ctx ? " (preset " + raw.num_ctx + ")" : "");
+            return m("div", {
+                class: "p-3 cursor-pointer rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700",
+                "data-testid": testid,
+                onclick: onclick
+            }, [
+                m("div", { class: "font-medium text-sm" }, name),
+                m("div", { class: "text-xs text-gray-500" }, desc),
+                m("div", { class: "text-xs text-gray-400 mt-1" },
+                    ["temp=" + values.temperature, "top_p=" + values.top_p, "top_k=" + values.top_k,
+                     "repeat=" + values.repeat_penalty, ctxText, "max=" + values.max_tokens]
+                        .filter(function(s) { return !/=undefined/.test(s); }).join(" "))
+            ]);
+        }
+        Dlg.open({
+            title: 'LLM Chat Options Presets',
+            size: 'md',
+            content: {
+                view: function() {
+                    let caps = state.caps;
+                    let cards = [];
+                    let md = modelDetect.modelDefaults(caps, currentOptions(inst));
+                    if (md) {
+                        cards.push(card("Model defaults (" + caps.model + ")",
+                            "The model's own sampling settings and its full context window",
+                            Object.assign({}, currentOptions(inst), md), null, "preset-model-defaults",
+                            function() { apply("Model defaults", md, null); }));
+                    }
+                    Object.keys(chatOptionsPresets).forEach(function(name) {
+                        let p = presetValues(chatOptionsPresets[name]);
+                        let fitted = modelDetect.clampToModel(p, caps);
+                        cards.push(card(name, chatOptionsPresets[name].desc, fitted, p, "preset-" + name.replace(/[^A-Za-z]+/g, "-").toLowerCase(),
+                            function() { apply(name, fitted, name); }));
+                    });
+                    return m("div", { class: "p-2 space-y-2", "data-testid": "preset-dialog" }, [modelStatusLine(state)].concat(cards).filter(Boolean));
+                }
+            },
+            actions: [{ label: 'Cancel', onclick: function() { Dlg.close(); } }]
+        });
+    }
+
+    function presetValues(p) {
+        let out = {};
+        Object.keys(p).forEach(function(k) { if (k !== "desc") out[k] = p[k]; });
+        return out;
+    }
+
     forms.chatOptions = {
         label: "Options",
         fields: {
@@ -5214,56 +5366,18 @@ import { PageIndexTree } from '../components/pageIndexTree.js';
                 field: {
                     label: "Apply LLM Options Preset",
                     command: function(objectPage, inst, fieldName) {
-                        let { Dialog } = am7model._dialogCore || {};
-                        if (!Dialog) {
-                            try { Dialog = am7model._page.Dialog || window.am7Dialog; } catch(e) {}
-                        }
-                        if (!Dialog) {
-                            // Lazy import dialogCore
-                            import('../components/dialogCore.js').then(function(mod) {
-                                am7model._dialogCore = mod;
-                                showPresetDialog(mod.Dialog, inst);
-                            });
-                        } else {
-                            showPresetDialog(Dialog, inst);
-                        }
-
-                        function showPresetDialog(Dlg, inst) {
-                            Dlg.open({
-                                title: 'LLM Chat Options Presets',
-                                size: 'md',
-                                content: {
-                                    view: function() {
-                                        return m("div", { class: "p-2 space-y-2" }, Object.keys(chatOptionsPresets).map(function(name) {
-                                            let p = chatOptionsPresets[name];
-                                            return m("div", {
-                                                class: "p-3 cursor-pointer rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700",
-                                                onclick: function() {
-                                                    Dlg.close();
-                                                    Object.keys(p).forEach(function(k) {
-                                                        if (k !== "desc") {
-                                                            inst.entity[k] = p[k];
-                                                            inst.change(k);
-                                                        }
-                                                    });
-                                                    /// inst is the chatOptions sub-instance; parentInst (views/object.js) is the
-                                                    /// chatConfig. A memory-enabled preset turns memory on there (never off).
-                                                    let memChanged = applyPresetMemory(inst.parentInst, name);
-                                                    am7model._page.toast("info", "Applied preset: " + name + (memChanged.length ? " (memory extraction enabled)" : ""), 3000);
-                                                    m.redraw();
-                                                }
-                                            }, [
-                                                m("div", { class: "font-medium text-sm" }, name),
-                                                m("div", { class: "text-xs text-gray-500" }, p.desc),
-                                                m("div", { class: "text-xs text-gray-400 mt-1" },
-                                                    "temp=" + p.temperature + " top_p=" + p.top_p + " top_k=" + p.top_k + " repeat=" + p.repeat_penalty + " ctx=" + p.num_ctx)
-                                            ]);
-                                        }));
-                                    }
-                                },
-                                actions: [{ label: 'Cancel', onclick: function() { Dlg.close(); } }]
-                            });
-                        }
+                        withDialog(function(Dlg) { showPresetDialog(Dlg, inst); });
+                    }
+                }
+            },
+            detectModel: {
+                format: "button",
+                layout: "one",
+                icon: 'memory',
+                field: {
+                    label: "Detect from Model",
+                    command: function(objectPage, inst, fieldName) {
+                        withDialog(function(Dlg) { showDetectDialog(Dlg, inst); });
                     }
                 }
             },

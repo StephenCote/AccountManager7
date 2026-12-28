@@ -227,14 +227,18 @@ public class ChatLibraryUtil {
 		/// Seed a default connection so new chatConfigs have something to reference/pick.
 		BaseRecord defaultConnection = createLibraryConnection(adminUser, connLibDir, DEFAULT_CONNECTION_NAME, serverUrl, 120, libraryConnectionEnabledOnCreate(connectionEnabled));
 
+		/// Ask the server what the model can do, once, so each template's num_ctx / max_tokens is clamped to the model
+		/// (an RPG template asks for 131072 tokens; qwen3:8b was trained on 40960). Best effort: no answer = template values.
+		ModelCapabilityUtil.ModelCapabilities caps = detectForSeed(serverUrl, model, serviceType);
+
 		/// Chat config library entries from templates
 		String[] templateNames = ChatUtil.getChatConfigTemplateNames();
 		for (String templateName : templateNames) {
-			createLibraryChatConfig(adminUser, chatLibDir, templateName, templateName, defaultConnection, model, serviceType);
+			createLibraryChatConfig(adminUser, chatLibDir, templateName, templateName, defaultConnection, model, serviceType, caps);
 		}
 
 		/// Create "Open Chat" as an alias for the generalChat template
-		createLibraryChatConfig(adminUser, chatLibDir, OPEN_CHAT_NAME, "generalChat", defaultConnection, model, serviceType);
+		createLibraryChatConfig(adminUser, chatLibDir, OPEN_CHAT_NAME, "generalChat", defaultConnection, model, serviceType, caps);
 
 		/// Prompt config library entries from templates
 		String[] promptConfigNames = ChatUtil.getPromptConfigTemplateNames();
@@ -252,6 +256,24 @@ public class ChatLibraryUtil {
 			if (ptTemplate != null) {
 				createLibraryPromptTemplate(adminUser, promptTemplateLibDir, ptName, ptTemplate);
 			}
+		}
+	}
+
+	/// Detection for the library seed. serviceType is the wizard's string ("ollama", "openai", ...); it is read through a
+	/// throwaway chatConfig so the enum mapping is the model's own. Null model/server, or any failure, = no clamping.
+	static ModelCapabilityUtil.ModelCapabilities detectForSeed(String serverUrl, String model, String serviceType) {
+		if (serverUrl == null || model == null || model.isBlank()) return null;
+		try {
+			BaseRecord probe = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, new String[] {"serviceType"});
+			probe.set("serviceType", serviceType != null ? serviceType : LLMServiceEnumType.OLLAMA.toString());
+			LLMServiceEnumType svc = probe.getEnum("serviceType");
+			ModelCapabilityUtil.ModelCapabilities caps = ModelCapabilityUtil.detect(svc, serverUrl, null, model, null);
+			logger.info("Library seed model detection: " + ModelCapabilityUtil.describe(caps));
+			return caps;
+		}
+		catch (Exception e) {
+			logger.warn("Library seed model detection failed: " + e.getClass().getSimpleName());
+			return null;
 		}
 	}
 
@@ -367,7 +389,7 @@ public class ChatLibraryUtil {
 		}
 	}
 
-	private static void createLibraryChatConfig(BaseRecord adminUser, BaseRecord libDir, String name, String templateName, BaseRecord connection, String model, String serviceType) {
+	private static void createLibraryChatConfig(BaseRecord adminUser, BaseRecord libDir, String name, String templateName, BaseRecord connection, String model, String serviceType, ModelCapabilityUtil.ModelCapabilities caps) {
 		/// Check if already exists (idempotent) — an existing one gets the seed-gap repair instead
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_NAME, name);
 		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
@@ -399,6 +421,9 @@ public class ChatLibraryUtil {
 			}
 			if (serviceType != null) {
 				cfg.set("serviceType", serviceType);
+			}
+			if (caps != null && caps.isDetected() && ModelCapabilityUtil.applyLimits(cfg.get("chatOptions"), caps)) {
+				logger.info("Library chat config '" + name + "' clamped to model limits: " + ModelCapabilityUtil.describe(caps));
 			}
 
 			IOSystem.getActiveContext().getAccessPoint().create(adminUser, cfg);

@@ -1098,7 +1098,7 @@ public class ChatUtil {
 	/// NOTE: The session's chat promptTemplate is intentionally NOT used here —
 	/// it is for interactive chat (RPG, etc.) and not appropriate for summarization.
 	/// When a "pick summarization config" UI is added, it will feed a dedicated parameter.
-	private static SummarizePrompts resolveSummarizePrompts(BaseRecord user, BaseRecord promptTemplate, BaseRecord chatConfig, BaseRecord promptConfig) {
+	static SummarizePrompts resolveSummarizePrompts(BaseRecord user, BaseRecord promptTemplate, BaseRecord chatConfig, BaseRecord promptConfig) {
 		SummarizePrompts prompts = new SummarizePrompts();
 		logger.info("resolveSummarizePrompts: begin (session promptTemplate=" + (promptTemplate != null ? promptTemplate.get(FieldNames.FIELD_NAME) : "null")
 			+ ", session chatConfig=" + (chatConfig != null ? chatConfig.get(FieldNames.FIELD_NAME) : "null") + ")");
@@ -1138,6 +1138,10 @@ public class ChatUtil {
 				if (libChatConfig != null) {
 					logger.info("resolveSummarizePrompts: found library chatConfig '" + SUMMARY_CHAT_CONFIG_NAME + "' name=" + libChatConfig.get(FieldNames.FIELD_NAME));
 					IOSystem.getActiveContext().getReader().populate(libChatConfig);
+					/// Work on a copy: getLibraryConfig can return the query cache's shared instance, and the settings
+					/// below are this call's (the picked config's connection/model/context), not the library's.
+					/// (2026-12-28; until then this mutated the fetched record itself.)
+					libChatConfig = shallowCopy(libChatConfig);
 					/// Copy connection settings from session chatConfig onto the library config.
 					/// Connection info (serverUrl/apiKey/requestTimeout) now lives on the connection
 					/// sub-record; point the library config at the same already-decrypted connection.
@@ -1147,6 +1151,16 @@ public class ChatUtil {
 							if (chatConfig.get("model") != null) libChatConfig.set("model", chatConfig.get("model"));
 							if (chatConfig.get("apiVersion") != null) libChatConfig.set("apiVersion", chatConfig.get("apiVersion"));
 							libChatConfig.set("serviceType", chatConfig.get("serviceType"));
+							/// The context window travels with the model: a config for a larger-context model carries a
+							/// larger num_ctx, and summaryChunkChars sizes the map pieces from it. A config without
+							/// chatOptions (or num_ctx 0) keeps the library contentAnalysis value.
+							int pickedCtx = numCtx(chatConfig);
+							if (pickedCtx > 0) {
+								BaseRecord libOpts = libChatConfig.get("chatOptions");
+								BaseRecord opts = libOpts != null ? shallowCopy(libOpts) : RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_OPTIONS);
+								opts.set("num_ctx", pickedCtx);
+								libChatConfig.set("chatOptions", opts);
+							}
 						} catch (Exception e) {
 							logger.warn("resolveSummarizePrompts: failed to copy connection settings: " + e.getMessage());
 						}
@@ -1202,8 +1216,9 @@ public class ChatUtil {
 			/// 1. Library "summary" promptTemplate → 2. Resource file (last resort)
 			SummarizePrompts prompts = resolveSummarizePrompts(user, promptTemplate, chatConfig, promptConfig);
 
-			/// Step 1: Load chunks
-			List<String> chunks = loadChunks(user, ref);
+			/// Step 1: Load chunks, packed to the context window of the config the map calls run on
+			int pieceChars = summaryPieceChars(prompts, chatConfig);
+			List<String> chunks = loadChunks(user, ref, pieceChars);
 			if (chunks.isEmpty()) {
 				logger.warn("composeSummary: no chunks found for ref " + ref.getSchema());
 				return summaries;
@@ -1249,8 +1264,65 @@ public class ChatUtil {
 		return summaries;
 	}
 
-	/// Load vector store chunks for a reference record.
-	private static List<String> loadChunks(BaseRecord user, BaseRecord ref) {
+	/// Map-piece sizing for summarization (2026-12-28). Until then a piece was flushed as soon as it held 300 characters,
+	/// so each map call got roughly one embedding chunk whatever the model (4000 characters was only a ceiling), and a
+	/// 32K- or 64K-context model made as many calls as an 8K one. Now packPieces fills each piece with whole chunks up to
+	/// a size that scales with the context window of the config the summary runs on (num_ctx): the share of the window
+	/// that 4000 characters is of 8192 tokens. It is capped so the system prompt, the piece and the answer (max_tokens,
+	/// at most half the window) always fit, and floored at SUMMARY_MIN_CHARS.
+	static final int SUMMARY_BASE_CHARS = 4000;
+	static final int SUMMARY_BASE_CTX = 8192;
+	static final int SUMMARY_MIN_CHARS = 1000;
+	static final double SUMMARY_CHARS_PER_TOKEN = 3.5;
+	static final int SUMMARY_DEFAULT_MAX_TOKENS = 4096;
+
+	/// Map piece size for a resolved summarization: sized to the config the map calls actually run on.
+	static int summaryPieceChars(SummarizePrompts prompts, BaseRecord chatConfig) {
+		BaseRecord sizingConfig = prompts.chatConfig != null ? prompts.chatConfig : chatConfig;
+		int ctx = numCtx(sizingConfig);
+		int pieceChars = summaryChunkChars(ctx, prompts.mapSystem != null ? prompts.mapSystem.length() : 0, chatOptionInt(sizingConfig, "max_tokens"));
+		logger.info("composeSummary: map piece size " + pieceChars + " chars (num_ctx=" + (ctx > 0 ? ctx : "unset") + ")");
+		return pieceChars;
+	}
+
+	/// Pure: the largest map piece, in characters, for a context window. numCtx <= 0 (unknown) = the old fixed size.
+	static int summaryChunkChars(int numCtx, int promptChars, int maxTokens) {
+		if (numCtx <= 0) {
+			return SUMMARY_BASE_CHARS;
+		}
+		long proportional = (long) SUMMARY_BASE_CHARS * numCtx / SUMMARY_BASE_CTX;
+		int reserve = Math.min(maxTokens > 0 ? maxTokens : SUMMARY_DEFAULT_MAX_TOKENS, numCtx / 2);
+		int promptTokens = (int) Math.ceil(Math.max(0, promptChars) / SUMMARY_CHARS_PER_TOKEN);
+		/// 10% headroom: characters-per-token is an estimate, and Ollama silently truncates past num_ctx.
+		long fit = (long) ((numCtx - promptTokens - reserve) * SUMMARY_CHARS_PER_TOKEN * 0.9);
+		return (int) Math.max(SUMMARY_MIN_CHARS, Math.min(proportional, fit));
+	}
+
+	/// num_ctx of a chat config's chatOptions, or 0 when it has none.
+	static int numCtx(BaseRecord chatConfig) {
+		return chatOptionInt(chatConfig, "num_ctx");
+	}
+
+	static int chatOptionInt(BaseRecord chatConfig, String name) {
+		try {
+			BaseRecord opts = chatConfig != null && chatConfig.hasField("chatOptions") ? chatConfig.get("chatOptions") : null;
+			if (opts == null || !opts.hasField(name)) return 0;
+			Object v = opts.get(name);
+			return (v instanceof Number) ? ((Number) v).intValue() : 0;
+		} catch (Exception e) {
+			return 0;
+		}
+	}
+
+	/// A copy carrying the same field values (nested records shared): for per-call settings on a record that may be
+	/// the query cache's shared instance.
+	private static BaseRecord shallowCopy(BaseRecord rec) {
+		String[] names = rec.getFields().stream().map(FieldType::getName).toArray(String[]::new);
+		return rec.copyRecord(names);
+	}
+
+	/// Load vector store chunks for a reference record, packed into map pieces of at most maxLength characters.
+	private static List<String> loadChunks(BaseRecord user, BaseRecord ref, int maxLength) {
 		List<String> chunks = new ArrayList<>();
 		try {
 			VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
@@ -1268,40 +1340,40 @@ public class ChatUtil {
 				store.addAll(chats);
 			}
 
-			int minLength = 300;
-			int maxLength = 4000;
-			StringBuilder contentBuffer = new StringBuilder();
-			for (int i = 0; i < store.size(); i++) {
-				BaseRecord v = store.get(i);
+			List<String> texts = new ArrayList<>();
+			for (BaseRecord v : store) {
 				long id = v.get(FieldNames.FIELD_ID);
 				String cit = getCitationText(v, "chunk", false);
 				if (cit != null && cit.length() > 0) {
 					if (chatIds.contains(id)) {
 						cit = "<chat>" + System.lineSeparator() + cit + System.lineSeparator() + "</chat>";
 					}
-					contentBuffer.append(cit + System.lineSeparator());
-				}
-				/// Flush when buffer exceeds maxLength regardless of position
-				if (contentBuffer.length() >= maxLength) {
-					chunks.add(contentBuffer.toString());
-					contentBuffer = new StringBuilder();
-					continue;
-				}
-				if (i < (store.size() - 1) && contentBuffer.length() < minLength) {
-					continue;
-				}
-				if (contentBuffer.length() > 0) {
-					chunks.add(contentBuffer.toString());
-					contentBuffer = new StringBuilder();
+					texts.add(cit);
 				}
 			}
-			if (contentBuffer.length() > 0) {
-				chunks.add(contentBuffer.toString());
-			}
+			chunks.addAll(packPieces(texts, maxLength));
 		} catch (Exception e) {
 			logger.error("loadChunks: " + e.getMessage());
 		}
 		return chunks;
+	}
+
+	/// Pack ordered chunk texts into map pieces: each piece takes whole chunks while it stays within maxLength.
+	/// A single chunk longer than maxLength becomes its own piece (chunks are never split).
+	static List<String> packPieces(List<String> texts, int maxLength) {
+		List<String> pieces = new ArrayList<>();
+		StringBuilder buf = new StringBuilder();
+		String sep = System.lineSeparator();
+		for (String t : texts) {
+			if (t == null || t.isEmpty()) continue;
+			if (buf.length() > 0 && buf.length() + t.length() + sep.length() > maxLength) {
+				pieces.add(buf.toString());
+				buf = new StringBuilder();
+			}
+			buf.append(t).append(sep);
+		}
+		if (buf.length() > 0) pieces.add(buf.toString());
+		return pieces;
 	}
 
 	/// Default number of concurrent LLM calls for summarization.

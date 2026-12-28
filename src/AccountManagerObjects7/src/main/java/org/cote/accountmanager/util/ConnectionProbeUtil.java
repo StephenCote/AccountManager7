@@ -104,6 +104,15 @@ public final class ConnectionProbeUtil {
 
 	/// GET url with the given headers. Never throws. A blank or unparseable URL is REASON_NOT_CONFIGURED.
 	public static Probe get(String url, Map<String, String> headers) {
+		return send(url, headers, null);
+	}
+
+	/// POST a JSON body (Ollama /api/show is POST-only). Same transport rules and reasons as get.
+	public static Probe postJson(String url, Map<String, String> headers, String json) {
+		return send(url, headers, json != null ? json : "{}");
+	}
+
+	private static Probe send(String url, Map<String, String> headers, String json) {
 		long start = System.currentTimeMillis();
 		if(url == null || url.isBlank()) {
 			return new Probe(REASON_NOT_CONFIGURED, 0, null, 0L);
@@ -114,7 +123,13 @@ public final class ConnectionProbeUtil {
 			if(uri.getScheme() == null || !(uri.getScheme().equalsIgnoreCase("http") || uri.getScheme().equalsIgnoreCase("https"))) {
 				return new Probe(REASON_NOT_CONFIGURED, 0, null, 0L);
 			}
-			b = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(TIMEOUT_SECONDS)).GET();
+			b = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(TIMEOUT_SECONDS));
+			if(json == null) {
+				b.GET();
+			}
+			else {
+				b.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+			}
 		}
 		catch(IllegalArgumentException e) {
 			return new Probe(REASON_NOT_CONFIGURED, 0, null, 0L);
