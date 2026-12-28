@@ -177,8 +177,6 @@ test('chat biometrics toggle captures face metrics and sends them with the user 
         await expect(bio.locator('[data-testid="chat-bio-current"]')).toContainText('Current: ' + emotion);
         let bioLog = bio.locator('[data-testid="chat-bio-log"]');
         await expect(bioLog).toContainText('status: Camera on');
-        await expect(bioLog).toContainText('camera: capturing: Capturing a frame every');
-        await expect(bioLog).toContainText('camera: analyzed: Frame #');
         await expect(bioLog).toContainText('capture: ' + emotion);
         await expect(bioLog).toContainText('sent: (Metrics: {"emotion":"' + emotion + '"');
         console.log('[chat-bio] debug log: ' + (await bioLog.innerText()).split('\n').slice(0, 4).join(' | '));
@@ -251,8 +249,7 @@ test('chat biometrics posts camera frames to the face endpoint in Firefox', asyn
         let resp = await req.response();
         console.log('[chat-bio-ff] face response HTTP ' + (resp && resp.status()));
 
-        // Off then straight back on: the second start must reopen the device (no permission stream to reuse) and
-        // still reach the face endpoint — the NotReadableError reopen path.
+        // Off then straight back on: capture must start again and reach the face endpoint.
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'false');
         let faceReq2 = page.waitForRequest(r => r.url().includes('/rest/face/analyze') && r.method() === 'POST', { timeout: 30000 });
@@ -260,6 +257,7 @@ test('chat biometrics posts camera frames to the face endpoint in Firefox', asyn
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
         await faceReq2;
         console.log('[chat-bio-ff] face request sent again after off/on');
+
     } finally {
         let r = await api.post(REST + '/model/search', { data: { schema: 'io.query', type: 'olio.llm.chatRequest', cache: false,
             request: ['objectId'], fields: [{ name: 'name', comparator: 'like', value: 'BioChat-' + stamp + '%' }] } }).catch(() => null);

@@ -79,7 +79,6 @@ let faceProfile = null;
 /// Recent biometric events for the LLM Debug tab: { time, kind: "capture"|"noface"|"sent", text }.
 let bioLog = [];
 const BIO_LOG_MAX = 30;
-let _bioCamUnsub = null;
 
 function logBio(kind, text) {
     bioLog.push({ time: Date.now(), kind: kind, text: text });
@@ -117,18 +116,19 @@ function handleFaceMetricCapture(imageData) {
 function toggleBioCamera() {
     let cam = page.components.camera;
     if (!cam) { page.toast("warn", "Camera component not available"); return; }
+    // Ux7 view/chat.js toggleCamera, verbatim in behaviour.
     bioCamera = !bioCamera;
     logBio("status", bioCamera ? "Camera on" : "Camera off");
-    // Mirror the camera component's step-by-step status (permission → devices → stream → playing → sending)
-    // into the Biometrics log, so a capture that never reaches the server shows where it stopped.
-    if (bioCamera && !_bioCamUnsub && cam.onStatus) {
-        _bioCamUnsub = cam.onStatus(function(s) { logBio("camera", s.state + ": " + s.text); m.redraw(); });
-    }
     if (bioCamera) {
-        // The capture code looks up video#facecam, so render it before starting.
-        m.redraw.sync();
-        if (!cam.devices().length) cam.initializeAndFindDevices(handleFaceMetricCapture);
-        else cam.startCapture(handleFaceMetricCapture);
+        const tryStart = function() {
+            if (!cam.devices().length) cam.initializeAndFindDevices(handleFaceMetricCapture);
+            else cam.startCapture(handleFaceMetricCapture);
+        };
+        // Same as Magic8App._startBiometricCapture: video#facecam must be rendered before startCapture looks it up
+        // (Ux7 started immediately, so a second toggle-on found no element).
+        if (!document.querySelector('#facecam')) {
+            requestAnimationFrame(function() { m.redraw.sync(); setTimeout(tryStart, 50); });
+        } else tryStart();
     } else {
         cam.stopCapture();
         faceProfile = null;
@@ -137,7 +137,6 @@ function toggleBioCamera() {
 
 function stopBioCamera() {
     if (bioCamera && page.components.camera) page.components.camera.stopCapture();
-    if (_bioCamUnsub) { _bioCamUnsub(); _bioCamUnsub = null; }
     bioCamera = false;
     faceProfile = null;
 }
@@ -1931,12 +1930,12 @@ const chatView = {
         let debugInfo = sessionDebugInfo();
         if (debugInfo) LLMDebugPanel.setLastChatSession(debugInfo);
         return m("div", { class: "relative flex flex-1 w-full bg-white dark:bg-gray-950 min-h-0" }, [
-            // Hidden 1px video#facecam the camera component captures from (biometrics toggle)
-            (bioCamera && page.components.camera) ? page.components.camera.videoView() : null,
             // Left: sessions (hidden in fullscreen)
             renderSessionsSidebar(),
             // Center: header, messages, composer
             m("div", { class: "flex-1 flex flex-col min-w-0" }, [
+                // Ux7 view/chat.js: the camera videoView is the first child of the content column (list-results).
+                (bioCamera && page.components.camera) ? page.components.camera.videoView() : null,
                 renderToolbar(),
                 inst ? m("div", {
                     class: "flex-1 overflow-y-auto",
