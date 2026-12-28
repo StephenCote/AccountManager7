@@ -72,7 +72,7 @@ test.describe('PageIndex — empty state + build dialog (no LLM)', () => {
         // real LLM-backed build call (that path is covered, gated, in the describe below).
         await buildBtn.click();
         await expect(page.locator('[data-testid="content-index-dialog"]')).toBeVisible({ timeout: 5000 });
-        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toBeChecked();
+        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toHaveAttribute('aria-checked', 'true');
         await page.locator('.am7-dialog-footer button:has-text("Cancel")').click();
         await expect(page.locator('[data-testid="content-index-dialog"]')).toHaveCount(0);
 
@@ -140,7 +140,7 @@ test.describe('PageIndex — build, tree render, ranked query (live LLM)', () =>
         await page.locator('button:has-text("Build Index")').click();
 
         await expect(page.locator('[data-testid="content-index-dialog"]')).toBeVisible({ timeout: 5000 });
-        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toBeChecked();
+        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toHaveAttribute('aria-checked', 'true');
         await page.locator('[data-testid="content-index-run"]').click();
 
         // Real LLM call (structural split + summarization) — generous timeout for completion toast.

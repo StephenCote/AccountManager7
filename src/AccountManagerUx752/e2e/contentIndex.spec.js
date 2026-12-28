@@ -52,6 +52,7 @@ async function attachSharedSession(page, shared) {
 }
 
 const hubButton = (page) => page.locator('button:has(span:text-is("hub"))').first();
+const isOn = (page, step) => page.locator('[data-testid="content-index-' + step + '"]');
 const stepCell = (page, step) => page.locator('[data-testid="content-index-row"] td[data-step="' + step + '"]').first();
 
 async function openNoteDialog(page, note) {
@@ -112,21 +113,38 @@ test.describe('Content index dialog — wiring + embeddings step (no LLM)', () =
         expect(note && note.objectId, 'note fixture').toBeTruthy();
         await openNoteDialog(page, note);
 
+        // Three on/off switches on one line.
+        let tops = [];
         for (const s of ['embeddings', 'summary', 'pageIndex']) {
-            await expect(page.locator('[data-testid="content-index-' + s + '"]')).toBeVisible();
+            let sw = page.locator('[data-testid="content-index-' + s + '"]');
+            await expect(sw).toBeVisible();
+            await expect(sw).toHaveAttribute('role', 'switch');
+            tops.push(Math.round((await sw.boundingBox()).y));
         }
-        await expect(page.locator('[data-testid="content-index-embeddings"]')).toBeChecked();
-        await expect(page.locator('[data-testid="content-index-summary"]')).not.toBeChecked();
+        expect(new Set(tops).size, 'switches share one row: ' + tops.join(',')).toBe(1);
+        await expect(isOn(page, 'embeddings')).toHaveAttribute('aria-checked', 'true');
+        await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'false');
 
-        // Checking Summarize reveals the chat-config picker, which resolves the library default (contentAnalysis first).
-        await page.locator('[data-testid="content-index-summary"]').check();
+        // The chat config is always shown: disabled while Summary is off, enabled when it is on, and it resolves the
+        // library default (contentAnalysis first). Neither toggling it nor starting the run resizes the dialog.
+        let dlg = page.locator('[data-testid="content-index-dialog"]');
         let cfg = page.locator('[data-testid="content-index-chatconfig"]');
         await expect(cfg).toBeVisible();
+        await expect(cfg).toHaveAttribute('aria-disabled', 'true');
         await expect(cfg).not.toContainText('Resolving', { timeout: 15000 });
         await expect(cfg).toContainText(/contentAnalysis|generalChat/);
-        await page.locator('[data-testid="content-index-summary"]').uncheck();
+        await expect(page.locator('[data-testid="content-index-progress"]')).toBeVisible();
+        let h0 = (await dlg.boundingBox()).height;
+        await isOn(page, 'summary').click();
+        await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'true');
+        await expect(cfg).not.toHaveAttribute('aria-disabled', 'true');
+        expect((await dlg.boundingBox()).height, 'dialog height unchanged by turning Summary on').toBe(h0);
+        await isOn(page, 'summary').click();
+        await expect(cfg).toHaveAttribute('aria-disabled', 'true');
 
         await page.locator('[data-testid="content-index-run"]').click();
+        await expect(page.locator('[data-testid="content-index-row"]').first()).toBeVisible({ timeout: 10000 });
+        expect((await dlg.boundingBox()).height, 'dialog height unchanged by starting the run').toBe(h0);
         await expect(stepCell(page, 'embeddings')).toHaveAttribute('data-status', 'done', { timeout: 60000 });
         await expect(page.locator('text=Indexing complete for')).toBeVisible({ timeout: 10000 });
         await expect(page.locator('[data-testid="content-index-row"] td[data-step="summary"]')).toHaveCount(0);
@@ -140,9 +158,9 @@ test.describe('Content index dialog — wiring + embeddings step (no LLM)', () =
         await page.locator('button:has-text("PageIndex")').click();
         await page.locator('button:has-text("Build Index")').click();
         await expect(page.locator('[data-testid="content-index-dialog"]')).toBeVisible({ timeout: 5000 });
-        await expect(page.locator('[data-testid="content-index-pageIndex"]')).toBeChecked();
-        await expect(page.locator('[data-testid="content-index-embeddings"]')).not.toBeChecked();
-        await expect(page.locator('[data-testid="content-index-summary"]')).not.toBeChecked();
+        await expect(isOn(page, 'pageIndex')).toHaveAttribute('aria-checked', 'true');
+        await expect(isOn(page, 'embeddings')).toHaveAttribute('aria-checked', 'false');
+        await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'false');
         await page.locator('.am7-dialog-footer button:has-text("Cancel")').click();
         await expect(page.locator('[data-testid="content-index-dialog"]')).toHaveCount(0);
         await expect(page.getByText('No PageIndex has been built for this document yet.')).toBeVisible();
@@ -232,7 +250,8 @@ test.describe('Content index dialog — embeddings + summary (live LLM)', () => 
 
     async function runEmbeddingsAndSummary(page) {
         await openNoteDialog(page, note);
-        await page.locator('[data-testid="content-index-summary"]').check();
+        await isOn(page, 'summary').click();
+        await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'true');
         await pickChatConfig(page, chatConfigName);
         await page.locator('[data-testid="content-index-run"]').click();
         await expect(stepCell(page, 'embeddings')).toHaveAttribute('data-status', 'done', { timeout: 60000 });

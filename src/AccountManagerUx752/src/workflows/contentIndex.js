@@ -270,21 +270,26 @@ export function openContentIndexDialog(items, opts) {
 
     // ---- view ---------------------------------------------------------
 
-    function checkbox(step, label, hint) {
-        if (!union[step]) return null;
-        return m('label', { class: 'flex items-start gap-2 cursor-pointer' }, [
-            m('input', {
-                type: 'checkbox',
-                class: 'mt-1',
+    /**
+     * One step's on/off switch — the shared design-system .toggle-field/.toggle-knob (as core/view.js,
+     * featureConfig.js and appPanel.js render them), with role="switch" + aria-checked. Always rendered so the
+     * row never reflows: a step none of the items support is shown disabled, as is every switch once running.
+     */
+    function toggle(step) {
+        let on = !!selected[step];
+        let disabled = !union[step] || phase !== 'setup';
+        return m('div', { class: 'flex items-center gap-2' + (disabled ? ' opacity-60' : '') }, [
+            m('button', {
+                type: 'button',
+                role: 'switch',
+                class: 'toggle-field mt-0' + (on ? ' active' : '') + (disabled ? ' cursor-not-allowed' : ''),
                 'data-testid': 'content-index-' + step,
-                checked: selected[step],
-                disabled: phase !== 'setup',
-                onchange: function (e) { selected[step] = e.target.checked; }
-            }),
-            m('span', [
-                m('span', { class: 'text-sm font-medium text-gray-700 dark:text-gray-200' }, label),
-                m('span', { class: 'block text-xs text-gray-500 dark:text-gray-400' }, hint)
-            ])
+                'aria-checked': on ? 'true' : 'false',
+                'aria-label': STEP_LABELS[step],
+                disabled: disabled,
+                onclick: function () { if (!disabled) selected[step] = !selected[step]; }
+            }, m('span', { class: 'toggle-knob' })),
+            m('span', { class: 'text-sm font-medium text-gray-700 dark:text-gray-200' }, STEP_LABELS[step])
         ]);
     }
 
@@ -298,9 +303,16 @@ export function openContentIndexDialog(items, opts) {
         'n/a': ['block', 'text-gray-300']
     };
 
+    /// Status area: one fixed height in every phase, so neither starting the run nor toggling a step resizes the dialog.
+    const STATUS_BOX = 'h-48 rounded border border-gray-200 dark:border-gray-700 overflow-y-auto';
+
     function progressView() {
+        if (phase === 'setup') {
+            return m('div', { class: STATUS_BOX + ' flex items-center justify-center text-xs text-gray-400', 'data-testid': 'content-index-progress' },
+                'Status appears here when the run starts.');
+        }
         let steps = STEP_ORDER.filter(function (s) { return selected[s]; });
-        return m('div', { class: 'rounded border border-gray-200 dark:border-gray-700 max-h-64 overflow-y-auto', 'data-testid': 'content-index-progress' }, [
+        return m('div', { class: STATUS_BOX, 'data-testid': 'content-index-progress' }, [
             m('table', { class: 'w-full text-xs' }, [
                 m('thead', m('tr', { class: 'text-left text-gray-500' }, [
                     m('th', { class: 'p-1' }, 'Object')
@@ -327,7 +339,10 @@ export function openContentIndexDialog(items, opts) {
     }
 
     function renderContent() {
-        let showChunk = selected.embeddings || selected.summary;
+        // Chunk options apply to embeddings and summary; the chat config to the summary only. Both stay visible
+        // and are disabled rather than hidden, so the dialog keeps one size.
+        let chunkOff = phase !== 'setup' || !(selected.embeddings || selected.summary);
+        let chatOff = phase !== 'setup' || !selected.summary;
         let names = items.slice(0, 3).map(itemLabel).join(', ') + (items.length > 3 ? ' and ' + (items.length - 3) + ' more' : '');
         return m('div', { class: 'p-4 space-y-4', 'data-testid': 'content-index-dialog' }, [
             m('div', { class: 'text-sm text-gray-600 dark:text-gray-300' }, [
@@ -335,19 +350,16 @@ export function openContentIndexDialog(items, opts) {
                 items.length === 1 ? null : names,
                 o.scopeNote ? m('span', { class: 'block text-xs text-gray-400' }, o.scopeNote) : null
             ]),
-            m('div', { class: 'space-y-2' }, [
-                checkbox('embeddings', 'Rebuild embeddings', 'Replace the vectors used by chat attachments and vector search with fresh ones built from the current content.'),
-                checkbox('summary', 'Summarize', 'Replace the summary note in ~/Notes/Summaries (the summary chat attach uses). Calls the LLM; the existing embeddings are reused.'),
-                checkbox('pageIndex', 'Build PageIndex', 'Build the hierarchical outline + section summaries. Calls the LLM; a stopped build keeps the existing index.')
-            ]),
-            showChunk ? m('div', { class: 'grid grid-cols-2 gap-3' }, [
+            m('div', { class: 'flex flex-wrap items-center gap-6', 'data-testid': 'content-index-steps' },
+                STEP_ORDER.map(toggle)),
+            m('div', { class: 'grid grid-cols-2 gap-3' + (chunkOff ? ' opacity-60' : '') }, [
                 m('div', [
                     m('label', { class: 'field-label' }, 'Chunk Type'),
                     m('select', {
                         class: 'select-field-full',
                         'data-testid': 'content-index-chunktype',
                         value: chunkType,
-                        disabled: phase !== 'setup',
+                        disabled: chunkOff,
                         onchange: function (e) { chunkType = e.target.value; }
                     }, CHUNK_TYPES.map(function (v) { return m('option', { value: v }, v); }))
                 ]),
@@ -358,21 +370,21 @@ export function openContentIndexDialog(items, opts) {
                         type: 'number',
                         'data-testid': 'content-index-chunksize',
                         value: chunkSize,
-                        disabled: phase !== 'setup',
+                        disabled: chunkOff,
                         oninput: function (e) { chunkSize = e.target.value; }
                     })
                 ])
-            ]) : null,
-            selected.summary ? renderChatConfigControl({
+            ]),
+            renderChatConfigControl({
                 testid: 'content-index-chatconfig',
                 ref: chatRef,
                 resolving: resolvingChat,
                 stacked: true,
-                disabled: phase !== 'setup',
+                disabled: chatOff,
                 title: 'Connection and model for the summary (the library summary template and analysis settings apply)',
                 onPick: function (ref) { chatRef = ref; m.redraw(); }
-            }) : null,
-            phase !== 'setup' ? progressView() : null
+            }),
+            progressView()
         ]);
     }
 
