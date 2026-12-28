@@ -26,6 +26,7 @@ import org.cote.accountmanager.agent.AgentToolManager;
 import org.cote.accountmanager.agent.AM7AgentTool;
 import org.cote.accountmanager.agent.ChainExecutor;
 import org.cote.accountmanager.mcp.McpContextBuilder;
+import org.cote.accountmanager.olio.llm.ChatClock;
 import org.cote.accountmanager.olio.llm.ChatListener;
 import org.cote.accountmanager.olio.llm.ChatSceneRenderUtil;
 import org.cote.accountmanager.olio.llm.ChatRequest;
@@ -613,6 +614,8 @@ public class ChatService {
 			if (chatReqOid != null) {
 				chat.setChatRequestObjectId(chatReqOid);
 			}
+			/// The browser's zone rides on the incoming (not the stored) request; display only.
+			chat.setClientZone(ChatClock.zoneFor(chatReq));
 		}
 
 		String citDesc = "";

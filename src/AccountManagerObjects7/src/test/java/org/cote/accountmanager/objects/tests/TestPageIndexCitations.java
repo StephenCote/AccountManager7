@@ -138,4 +138,76 @@ public class TestPageIndexCitations extends BaseTest {
 		}
 		assertTrue("[FLAG-ON] no citation contained the expected PageIndex content (\"Tuesday\"/\"ledger\")", matched);
 	}
+
+	/// 2026-12-28 reading map: a multi-section story. The citations must lead with the PageIndex outline (sections
+	/// in story order), and the retrieved passages must follow in story order — not relevance order — each with a
+	/// `position` label. Before the change there was no outline and passages arrived ranked by similarity.
+	private static String section(String heading, String body, int repeat) {
+		StringBuilder sb = new StringBuilder(heading).append("\n\n");
+		for (int i = 0; i < repeat; i++) sb.append(body).append(" ");
+		return sb.append("\n\n").toString();
+	}
+
+	@Test
+	public void testReadingMapOutlineFirstAndPassagesInStoryOrder() {
+		assumeTrue("PAGEINDEX_LLM not set — skipping live LLM PageIndex test", llmEnabled());
+		logger.info("=== testReadingMapOutlineFirstAndPassagesInStoryOrder ===");
+
+		Factory mf = ioContext.getFactory();
+		OrganizationContext octx = getTestOrganization("/Development/PageIndexCitations");
+		BaseRecord testUser = mf.getCreateUser(octx.getAdminUser(), "testUser1", octx.getOrganizationId());
+		assertNotNull("Test user is null", testUser);
+
+		String story =
+			section("CHAPTER ONE: DENIAL", "Nora arrives at the academy insisting she will study botany. The matriculation "
+				+ "officer reads her implant aloud and says ranching. Nora laughs and says the reader must be broken.", 8)
+			+ section("CHAPTER TWO: ANGER", "Nora shouts at Professor Mallory that the implant chose wrong. She throws the "
+				+ "assignment slip into the fountain. Mallory answers that no single right answer exists.", 8)
+			+ section("CHAPTER THREE: BARGAINING", "At the ranch Lily offers Nora cyber cloth to cover the hip implant. Nora "
+				+ "promises to work twice as hard if they will only let her keep a greenhouse.", 8)
+			+ section("CHAPTER FOUR: DEPRESSION", "Nora stops writing to her family. The greenhouse seedlings die. Meena "
+				+ "finds her sitting in the dark barn and does not say anything for a long time.", 8)
+			+ section("CHAPTER FIVE: ACCEPTANCE", "Kristof is brought to the ranch at the end. Meena tells Nora what that "
+				+ "means, and Nora finally understands what the ranch is for.", 8);
+		BaseRecord doc = buildIndexedDoc(testUser, octx, "reading-map-" + System.currentTimeMillis() + ".txt", story);
+
+		BaseRecord chatConfig = OlioTestUtil.getChatConfig(testUser, LLMServiceEnumType.OLLAMA, "PageIndexCitations ReadingMap Chat", testProperties);
+		BaseRecord promptConfig = OlioTestUtil.getPromptConfig(testUser, "PageIndexCitations ReadingMap Prompt");
+		chatConfig.setValue("usePageIndex", true);
+		chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
+		assertNotNull("chatConfig update returned null", chatConfig);
+
+		/// Touches the last and the first chapters, so relevance order and story order differ.
+		ChatRequest creq = buildChatRequest(chatConfig, promptConfig, doc, "What does Meena tell Nora about Kristof, and how did Nora first react to the implant?");
+		OpenAIRequest oreq = ChatUtil.getOpenAIRequest(testUser, creq);
+		List<String> citations = ChatUtil.getDataCitations(testUser, oreq, creq);
+		assertNotNull(citations);
+		for (String c : citations) logger.info("[READING-MAP-CIT] " + c.replace('\n', ' ').substring(0, Math.min(400, c.length())));
+
+		int outlineAt = -1;
+		int firstPassage = -1;
+		List<Double> fractions = new ArrayList<>();
+		for (int i = 0; i < citations.size(); i++) {
+			String c = citations.get(i);
+			if (c.contains("urn:am7:pageindex:outline")) {
+				outlineAt = i;
+				int d = c.indexOf("DENIAL"), a = c.indexOf("ANGER"), b = c.indexOf("BARGAINING"), dep = c.indexOf("DEPRESSION"), acc = c.indexOf("ACCEPTANCE");
+				assertTrue("outline lists the chapters in story order: " + c, d >= 0 && d < a && a < b && b < dep && dep < acc);
+			} else if (c.contains("\"position\"")) {
+				if (firstPassage < 0) firstPassage = i;
+				java.util.regex.Matcher pm = java.util.regex.Pattern.compile("\"position\" *: *\"([^\"]*)\"").matcher(c);
+				assertTrue("position field readable", pm.find());
+				String pos = pm.group(1);
+				java.util.regex.Matcher pct = java.util.regex.Pattern.compile("about (\\d+)%").matcher(pos);
+				fractions.add(pos.contains("near the start") ? 0.0 : pos.contains("near the end") ? 100.0 : pct.find() ? Double.parseDouble(pct.group(1)) : -1.0);
+			}
+		}
+		logger.info("[READING-MAP] outlineAt=" + outlineAt + " firstPassage=" + firstPassage + " fractions=" + fractions);
+		assertTrue("an outline citation is present", outlineAt >= 0);
+		assertTrue("at least two positioned passages", fractions.size() >= 2);
+		assertTrue("the outline comes before the passages", outlineAt < firstPassage);
+		for (int i = 1; i < fractions.size(); i++) {
+			assertTrue("passages in story order: " + fractions, fractions.get(i) >= fractions.get(i - 1));
+		}
+	}
 }

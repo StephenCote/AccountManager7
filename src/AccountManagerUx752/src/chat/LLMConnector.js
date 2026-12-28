@@ -48,6 +48,17 @@ function connectionKey(ref) {
     return ref.objectId || (ref.id ? String(ref.id) : null);
 }
 
+// The browser's IANA zone (e.g. "America/Chicago"), sent with each chat message as the ephemeral
+// chatRequest.clientTimeZone so the server shows ${now.*} / ${chat.*} and memory ages in the user's zone.
+// Never stored server-side. Undefined when the runtime cannot tell; the server then uses its own zone.
+function clientTimeZone() {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    } catch (e) {
+        return undefined;
+    }
+}
+
 function trackConnection(sessionId, type) {
     let id = ++_connectionIdCounter;
     let conn = {
@@ -413,6 +424,7 @@ const LLMConnector = {
         }
         session.message = message;
         session.uid = page.uid();
+        session.clientTimeZone = clientTimeZone();
         await LLMConnector.resolveConnection(session.chatConfig.connection);
         let timeoutMs = LLMConnector.requestTimeoutMs(session.chatConfig);
         let connId = trackConnection(session.objectId, "buffered");
@@ -449,7 +461,8 @@ const LLMConnector = {
             schema: schema,
             objectId: session.objectId,
             uid: page.uid(),
-            message: message
+            message: message,
+            clientTimeZone: clientTimeZone()
         };
         // Track this stream connection with hard timeout. streamChat is synchronous, so the timeout
         // comes from the connection cache; warm it for the next call if this is the first stream.

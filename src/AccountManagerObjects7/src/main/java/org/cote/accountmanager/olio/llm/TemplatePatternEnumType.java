@@ -33,6 +33,17 @@ public enum TemplatePatternEnumType {
 	MEMORY_FACTS("memory.facts"),
 	MEMORY_LAST_SESSION("memory.lastSession"),
 	MEMORY_RELATIONSHIP("memory.relationship"),
+	/// Current date / time in the chat config's timeZone (ChatClock), 2026-12-28.
+	NOW_DATE("now.date"),
+	NOW_DAY("now.day"),
+	NOW_TIME("now.time"),
+	NOW_DATETIME("now.dateTime"),
+	NOW_ISO("now.iso"),
+	/// This chat's timeline (olio.llm.chatRequest createdDate / modifiedDate), 2026-12-28.
+	CHAT_STARTED("chat.started"),
+	CHAT_LAST_REPLY("chat.lastReply"),
+	CHAT_SPAN("chat.span"),
+	CHAT_SINCE_LAST("chat.sinceLast"),
 	NLP_COMMAND("nlp.command"),
 	NLP("nlp"),
 

@@ -183,8 +183,8 @@ public class PromptUtil {
 			return templ;
 		}
 		if(chatConfig == null) {
-			// logger.info("No chat configuration provided");
-			return templ;
+			/// No chat config (characters unset): the other stages need one, but the time tokens do not.
+			return replaceTimeTokens(templ, null);
 		}
 
 	    PromptBuilderContext ctx = new PromptBuilderContext(promptConfig, chatConfig, templ, firstPerson);
@@ -222,7 +222,11 @@ public class PromptUtil {
 	    // Stage 10: buildCharacterDescriptionReplacements - ${system.characterDesc}, etc.
 	    // Stage 11: buildProfileReplacements    - ${profile.*} compatibility
 	    // Stage 12: buildInteractionReplacements - ${interaction.description}
+	    //
+	    // Stage 0 (runs first): buildDateTimeReplacements - ${now.date}, ${now.day}, ${now.time}, ${now.dateTime},
+	    //   ${now.iso}. No dependencies; the values contain no tokens. Zone: chatConfig.timeZone (ChatClock).
 
+	    buildDateTimeReplacements(ctx);
 	    buildRaceReplacements(ctx);
 	    buildSceneReplacements(ctx);
 	    buildSettingReplacements(ctx);
@@ -242,6 +246,56 @@ public class PromptUtil {
 
 	}
 	
+	/// Chat time context for the ${now.*} / ${chat.*} tokens, set by Chat.refreshSystemPrompt for the duration of
+	/// one turn's prompt composition (system prompt and both intros) and cleared in its finally: the display zone
+	/// (the real chat config's timeZone — the pipeline may be handed a null config when characters are unset) and
+	/// the chat request's createdDate / modifiedDate. Not consumed on read, unlike the memory thread-locals.
+	private static final ThreadLocal<Object[]> chatTime = new ThreadLocal<>();
+
+	public static void setChatTime(java.time.ZoneId zone, java.util.Date started, java.util.Date lastReply) {
+		chatTime.set(new Object[] {zone, started, lastReply});
+	}
+
+	public static void clearChatTime() {
+		chatTime.remove();
+	}
+
+	/// Replace the time tokens in `templ` (2026-12-28):
+	///   ${now.date} "Monday, December 28, 2026"  ${now.day} "Monday"  ${now.time} "11:42 AM CST"
+	///   ${now.dateTime} date + time               ${now.iso} "2026-12-28T11:42-06:00"
+	///   ${chat.started}   when this chat began (date + time)
+	///   ${chat.lastReply} when the last reply was saved (date + time), "no replies yet" on the first turn
+	///   ${chat.span}      start to last reply, "3 days, 4 hours"
+	///   ${chat.sinceLast} last reply to now, "2 hours"
+	/// ${chat.*} are "" when the chat request's dates are unknown (buffer-mode and analysis calls have none).
+	/// Zone: the turn's chat time context (the browser's clientTimeZone) if set, else the server zone.
+	static String replaceTimeTokens(String templ, BaseRecord chatConfig) {
+		if (templ == null || (templ.indexOf("${now.") < 0 && templ.indexOf("${chat.") < 0)) return templ;
+		Object[] ct = chatTime.get();
+		java.time.ZoneId zone = (ct != null && ct[0] != null) ? (java.time.ZoneId) ct[0] : java.time.ZoneId.systemDefault();
+		java.time.ZonedDateTime now = ChatClock.nowIn(zone);
+		String t = templ;
+		t = TemplatePatternEnumType.NOW_DATETIME.replace(t, ChatClock.dateTime(now));
+		t = TemplatePatternEnumType.NOW_DATE.replace(t, ChatClock.date(now));
+		t = TemplatePatternEnumType.NOW_DAY.replace(t, ChatClock.day(now));
+		t = TemplatePatternEnumType.NOW_TIME.replace(t, ChatClock.time(now));
+		t = TemplatePatternEnumType.NOW_ISO.replace(t, ChatClock.iso(now));
+
+		java.util.Date started = ct != null ? (java.util.Date) ct[1] : null;
+		java.util.Date last = ct != null ? (java.util.Date) ct[2] : null;
+		/// A reply stamps modifiedDate; until then it equals createdDate (both set by DateTimeFactory at create).
+		boolean replied = started != null && last != null && last.getTime() - started.getTime() >= 1000L;
+		t = TemplatePatternEnumType.CHAT_STARTED.replace(t, started != null ? ChatClock.dateTime(java.time.ZonedDateTime.ofInstant(started.toInstant(), zone)) : "");
+		t = TemplatePatternEnumType.CHAT_LAST_REPLY.replace(t, replied ? ChatClock.dateTime(java.time.ZonedDateTime.ofInstant(last.toInstant(), zone)) : (started != null ? "no replies yet" : ""));
+		t = TemplatePatternEnumType.CHAT_SPAN.replace(t, replied ? ChatClock.span(started.toInstant(), last.toInstant()) : "");
+		t = TemplatePatternEnumType.CHAT_SINCE_LAST.replace(t, replied ? ChatClock.span(last.toInstant(), ChatClock.now()) : "");
+		return t;
+	}
+
+	private static void buildDateTimeReplacements(PromptBuilderContext ctx) {
+		ctx.template = replaceTimeTokens(ctx.template, ctx.chatConfig);
+	}
+
 	private static void buildMemoryReplacements(PromptBuilderContext ctx) {
 		// Consume thread-local memory context set by Chat.java
 		String memCtx = pendingMemoryContext.get();

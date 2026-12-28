@@ -7,6 +7,7 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -159,6 +160,9 @@ public class Chat {
 	/// The chatRequest objectId — different from the session/OpenAIRequest objectId.
 	/// Set by ChatListener.sendMessageToServer for use in title/icon event routing.
 	private String chatRequestObjectId = null;
+	/// The sender's zone for this turn, from the ephemeral chatRequest.clientTimeZone the browser sends. Display only
+	/// (${now.*}, ${chat.*}, memory ages); null means the server zone.
+	private volatile java.time.ZoneId clientZone = null;
 	private int requestTimeout = 120;
 	/// Phase 14: Separate timeout for internal analyze/memory extraction LLM calls.
 	/// Default 120s. Legacy configs without the field keep this default.
@@ -705,6 +709,14 @@ public class Chat {
 
 	public String getChatRequestObjectId() {
 		return chatRequestObjectId;
+	}
+
+	public java.time.ZoneId getClientZone() {
+		return clientZone != null ? clientZone : java.time.ZoneId.systemDefault();
+	}
+
+	public void setClientZone(java.time.ZoneId clientZone) {
+		this.clientZone = clientZone;
 	}
 
 	public void setChatRequestObjectId(String chatRequestObjectId) {
@@ -1417,6 +1429,10 @@ public class Chat {
 			return;
 		}
 		ChatUtil.saveSession(user, req);
+		/// The last reply's time, for ${chat.lastReply} / ${chat.span} / ${chat.sinceLast} (2026-12-28).
+		if (chatRequestObjectId != null) {
+			ChatUtil.touchChatRequest(user, chatRequestObjectId);
+		}
 		if (chatConfig != null) {
 			ChatUtil.applyTags(user, chatConfig, req);
 		}
@@ -1613,6 +1629,17 @@ public class Chat {
 	/// Replaces the preamble messages in-place so dynamic tokens (memory, scene, episode, etc.)
 	/// are always freshly resolved. Call at the start of each turn before adding the user message.
 	public void refreshSystemPrompt(OpenAIRequest req) {
+		/// ${now.*} / ${chat.*} (2026-12-28): one zone and one timeline for the system prompt and both intros.
+		java.util.Date[] timeline = ChatUtil.getChatTimeline(user, chatRequestObjectId);
+		PromptUtil.setChatTime(getClientZone(), timeline != null ? timeline[0] : null, timeline != null ? timeline[1] : null);
+		try {
+			refreshSystemPromptInner(req);
+		} finally {
+			PromptUtil.clearChatTime();
+		}
+	}
+
+	private void refreshSystemPromptInner(OpenAIRequest req) {
 		if ((promptConfig == null && promptTemplate == null) || req == null) return;
 
 		BaseRecord systemChar = null;
@@ -5772,6 +5799,8 @@ public class Chat {
 
 			long id1 = Math.min(sysId, usrId);
 			long id2 = Math.max(sysId, usrId);
+			/// Dates and ages on recalled memories are shown in the sender's browser zone (ChatClock, 2026-12-28).
+			java.time.ZoneId memZone = getClientZone();
 
 			logger.info("Memory budget allocation: total=" + memoryBudget + " tokens, scored=" + scored.size() + " memories");
 
@@ -5806,7 +5835,7 @@ public class Chat {
 					}
 					systemIncluded++;
 
-					addMemoryToContext(ctxBuilder, ms.memory, id1, id2);
+					addMemoryToContext(ctxBuilder, ms.memory, id1, id2, memZone);
 					categorizeMemory(ms.memory, memType, relationshipSummaries, factSummaries,
 						decisionSummaries, emotionSummaries);
 					injectedDrafts.add(toMemoryDraft(ms.memory, memType));
@@ -5832,7 +5861,7 @@ public class Chat {
 					continue;
 				}
 				systemIncluded++;
-				addMemoryToContext(ctxBuilder, ms.memory, id1, id2);
+				addMemoryToContext(ctxBuilder, ms.memory, id1, id2, memZone);
 				categorizeMemory(ms.memory, memType, relationshipSummaries, factSummaries,
 					decisionSummaries, emotionSummaries);
 				injectedDrafts.add(toMemoryDraft(ms.memory, memType));
@@ -5853,7 +5882,7 @@ public class Chat {
 			/// Count only what the system prompt carries, so it does not change with per-turn recall.
 			PromptUtil.setMemoryCount(systemIncluded);
 
-			pendingRecallNote = MemoryFormatter.asRecallNote(recallDrafts);
+			pendingRecallNote = MemoryFormatter.asRecallNote(recallDrafts, memZone);
 			if (!recallDrafts.isEmpty()) {
 				logger.info("[MEM-RECALL] " + recallDrafts.size() + " memory(ies) recalled for the latest message go in a wire-only note ("
 					+ pendingRecallNote.length() + " chars), not the system prompt");
@@ -5883,7 +5912,7 @@ public class Chat {
 				if (v != null) style = v.toString();
 			} catch (Exception ignore) { /* default */ }
 			if ("systemSection".equalsIgnoreCase(style)) {
-				String section = MemoryFormatter.asSystemSection(injectedDrafts);
+				String section = MemoryFormatter.asSystemSection(injectedDrafts, MemoryFormatter.DEFAULT_GUIDANCE, memZone);
 				logger.info("[RETRIEVAL] systemSection: drafts=" + injectedDrafts.size()
 					+ " bytes=" + section.length());
 				return section;
@@ -6094,11 +6123,13 @@ public class Chat {
 		int importance = 5;
 		try { summary = memory.get("summary"); } catch (Exception ignore) {}
 		try { content = memory.get("content"); } catch (Exception ignore) {}
+		java.util.Date created = null;
+		try { created = memory.get(FieldNames.FIELD_CREATED_DATE); } catch (Exception ignore) {}
 		try {
 			Object imp = memory.get("importance");
 			if (imp instanceof Number) importance = ((Number) imp).intValue();
 		} catch (Exception ignore) {}
-		return new MemoryFormatter.MemoryDraft(memType, summary, content, importance);
+		return new MemoryFormatter.MemoryDraft(memType, summary, content, importance, created);
 	}
 
 	/// Phase 0 (ConversationQualityPlan): record the summary (preferred)
@@ -6204,23 +6235,26 @@ public class Chat {
 	}
 
 	/// Helper: add a memory record to the MCP context builder.
-	private static void addMemoryToContext(McpContextBuilder ctxBuilder, BaseRecord memory, long id1, long id2) {
+	private static void addMemoryToContext(McpContextBuilder ctxBuilder, BaseRecord memory, long id1, long id2, java.time.ZoneId zone) {
 		String content = memory.get("content");
 		String summary = memory.get("summary");
 		String memoryType = getMemoryType(memory);
 		String objId = memory.hasField(FieldNames.FIELD_OBJECT_ID) ? memory.get(FieldNames.FIELD_OBJECT_ID) : null;
 		String uri = "am7://memory/" + id1 + "/" + id2 + (objId != null ? "/" + objId : "");
-		ctxBuilder.addResource(
-			uri,
-			"urn:am7:narrative:memory",
-			Map.of(
-				"content", content != null ? content : "",
-				"summary", summary != null ? summary : "",
-				"memoryType", memoryType,
-				"importance", memory.get("importance")
-			),
-			true
-		);
+		/// HashMap, not Map.of: Map.of throws on a null value (importance can be absent).
+		Map<String, Object> data = new HashMap<>();
+		data.put("content", content != null ? content : "");
+		data.put("summary", summary != null ? summary : "");
+		data.put("memoryType", memoryType);
+		data.put("importance", memory.get("importance"));
+		/// When it was recorded, absolute and relative to now (2026-12-28), so the model can order and age it.
+		java.util.Date created = null;
+		try { created = memory.get(FieldNames.FIELD_CREATED_DATE); } catch (Exception ignore) {}
+		if (created != null) {
+			data.put("createdDate", java.time.ZonedDateTime.ofInstant(created.toInstant(), zone).toLocalDate().toString());
+			data.put("when", ChatClock.whenLabel(created, zone));
+		}
+		ctxBuilder.addResource(uri, "urn:am7:narrative:memory", data, true);
 	}
 
 	/// Helper: categorize a memory into the appropriate summary list for template variables.

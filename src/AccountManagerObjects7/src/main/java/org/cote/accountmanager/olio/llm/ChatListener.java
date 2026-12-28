@@ -176,6 +176,8 @@ public class ChatListener implements IChatListener {
 		/// Pass chatRequest objectId for title/icon event routing (different from session objectId)
 		String chatReqOid = vChatReq.get(FieldNames.FIELD_OBJECT_ID);
 		chat.setChatRequestObjectId(chatReqOid);
+		/// The browser's zone rides on the incoming (not the stored) request; display only.
+		chat.setClientZone(ChatClock.zoneFor(chatReq));
 
 		asyncRequests.put(oid, req);
 		asyncRequestCount.put(oid, 0);

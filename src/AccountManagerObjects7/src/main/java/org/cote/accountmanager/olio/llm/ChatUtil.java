@@ -754,7 +754,114 @@ public class ChatUtil {
 		}
 		return cit;
 	}
+	/// Chat timeline (2026-12-28): olio.llm.chatRequest inherits common.dateTime, so createdDate is when the chat
+	/// began (DateTimeFactory, on create) and modifiedDate is stamped here after every saved reply. Chats created
+	/// before the column existed read the time the column was added (Postgres fills a new timestamp column with
+	/// now()), not their real start.
+	/// Returns {createdDate, modifiedDate} (either may be null), or null when the chat request is not readable.
+	public static java.util.Date[] getChatTimeline(BaseRecord user, String chatRequestObjectId) {
+		if(user == null || chatRequestObjectId == null) return null;
+		try {
+			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatRequestObjectId);
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+			q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_CREATED_DATE, FieldNames.FIELD_MODIFIED_DATE});
+			q.setCache(false);
+			BaseRecord rec = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+			if(rec == null) return null;
+			return new java.util.Date[] {rec.get(FieldNames.FIELD_CREATED_DATE), rec.get(FieldNames.FIELD_MODIFIED_DATE)};
+		}
+		catch(Exception e) {
+			logger.warn("Could not read the chat timeline for " + chatRequestObjectId + ": " + e.getMessage());
+			return null;
+		}
+	}
+
+	/// Stamp the chat request's modifiedDate with "now" (the last reply). A PATCH of identity + modifiedDate, as the
+	/// user through AccessPoint, so a viewer who may not update the chat simply does not stamp it. Returns whether
+	/// it was written; never throws.
+	public static boolean touchChatRequest(BaseRecord user, String chatRequestObjectId) {
+		if(user == null || chatRequestObjectId == null) return false;
+		try {
+			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatRequestObjectId);
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+			q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID});
+			q.setCache(false);
+			BaseRecord rec = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+			if(rec == null) return false;
+			BaseRecord patch = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_REQUEST, new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_MODIFIED_DATE});
+			patch.set(FieldNames.FIELD_ID, rec.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, rec.get(FieldNames.FIELD_OBJECT_ID));
+			patch.set(FieldNames.FIELD_MODIFIED_DATE, java.util.Date.from(ChatClock.now()));
+			boolean ok = IOSystem.getActiveContext().getAccessPoint().update(user, patch) != null;
+			if(!ok) logger.warn("Could not stamp the last reply time on chat " + chatRequestObjectId);
+			return ok;
+		}
+		catch(Exception e) {
+			logger.warn("Could not stamp the last reply time on chat " + chatRequestObjectId + ": " + e.getMessage());
+			return false;
+		}
+	}
+
+	/// One document's citations, in the order a reader needs them (2026-12-28): its summary chunks; then, when it
+	/// has a PageIndex, the reading map (outline in story order with short section summaries, sized from num_ctx);
+	/// then the retrieved passages sorted into story order, each carrying a `position` label. Every block goes
+	/// through the same "already in the conversation" dedup as before, so an unchanged outline is sent once.
+	static void appendDocumentCitations(OpenAIRequest req, List<String> dataCit, BaseRecord doc, List<BaseRecord> summaryChunks,
+			List<BaseRecord> tree, List<BaseRecord> passages, int numCtx) {
+		for(BaseRecord s : summaryChunks) {
+			String txt = getFilteredCitationText(req, s, "chunk");
+			if(txt != null) dataCit.add(txt);
+		}
+		if(tree != null && !tree.isEmpty()) {
+			String block = readingMapCitation(doc, tree, numCtx);
+			if(block != null && !inConversation(req, block)) {
+				logger.info("Adding PageIndex reading map for " + doc.getSchema() + " (" + block.length() + " chars, budget "
+					+ DocumentReadingMap.outlineBudget(numCtx) + ")");
+				dataCit.add(block);
+			}
+		}
+		List<DocumentReadingMap.Placed> placed = DocumentReadingMap.inReadingOrder(passages, tree);
+		for(DocumentReadingMap.Placed p : placed) {
+			String txt = getFilteredCitationText(req, p.record, "chunk", p.label);
+			if(txt != null) dataCit.add(txt);
+		}
+	}
+
+	/// The outline as an MCP resource: {about, sections: [one line per section, indented by depth]}. null when the
+	/// tree has no sections.
+	static String readingMapCitation(BaseRecord doc, List<BaseRecord> tree, int numCtx) {
+		String name = doc.hasField(FieldNames.FIELD_NAME) ? doc.get(FieldNames.FIELD_NAME) : null;
+		String outline = DocumentReadingMap.outline(name, tree, DocumentReadingMap.outlineBudget(numCtx));
+		if(outline.isEmpty()) return null;
+		String[] lines = outline.split("\n");
+		Map<String, Object> data = new HashMap<>();
+		data.put("about", lines[0]);
+		data.put("sections", new ArrayList<>(Arrays.asList(lines).subList(1, lines.length)));
+		data.put("referenceType", doc.getSchema());
+		String uri = Am7Uri.toUri(doc);
+		if(uri == null) uri = "am7://default/" + doc.getSchema() + "/" + doc.get(FieldNames.FIELD_OBJECT_ID);
+		McpContextBuilder builder = new McpContextBuilder();
+		builder.addResource(uri + "/pageIndex/outline", "urn:am7:pageindex:outline", data, true);
+		return builder.build();
+	}
+
+	private static boolean inConversation(OpenAIRequest req, String block) {
+		return req.getMessages().stream().anyMatch(m -> m.getContent() != null && m.getContent().contains(block));
+	}
+
+	/// As getFilteredCitationText(req, chunk, type), with the passage's place in its document (DocumentReadingMap).
+	public static String getFilteredCitationText(OpenAIRequest req, BaseRecord storeChunk, String type, String position) {
+		String cit = getFilteredCitationText(req, storeChunk, type);
+		if(cit == null || position == null) return cit;
+		/// Re-render with the position rather than re-parse: same dedup outcome, one more field in the data map.
+		return getCitationText(storeChunk, type, true, position);
+	}
+
 	public static String getCitationText(BaseRecord storeChunk, String type, boolean includeMeta) {
+		return getCitationText(storeChunk, type, includeMeta, null);
+	}
+
+	public static String getCitationText(BaseRecord storeChunk, String type, boolean includeMeta, String position) {
 		BaseRecord chunk = storeChunk;
 		String cnt = storeChunk.get("content");
 		if(cnt == null || cnt.length() == 0) {
@@ -804,6 +911,8 @@ public class ChatUtil {
 		data.put("name", name);
 		data.put("referenceType", refType != null ? refType : "");
 		data.put("referenceId", refId);
+		/// Where the passage sits in its document ("§2.3 Stage 2: Anger · about 27% of the way through").
+		if(position != null) data.put("position", position);
 		McpContextBuilder builder = new McpContextBuilder();
 		builder.addResource(uri, "urn:am7:vector:search-result", data, true);
 		return builder.build();
@@ -1735,28 +1844,36 @@ public class ChatUtil {
 						}
 						vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 3, 0.6, false));
 					}
-					vects.addAll(vu.find(callerOrgId, frec, frec.getSchema(), tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
-					//if(findSummaryNote) {
+					/// This document's citations are assembled together (2026-12-28): its summary, then — when it has
+					/// a PageIndex — the reading map (outline), then the retrieved passages in story order, each
+					/// labelled with where it sits. Before, passages arrived in relevance order with no outline, so a
+					/// model reading a long story got fragments with no sense of order or flow.
+					List<BaseRecord> docPassages = new ArrayList<>(vu.find(callerOrgId, frec, frec.getSchema(), tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
+					List<BaseRecord> summaryChunks = new ArrayList<>();
 					if(!frec.getSchema().equals(ModelNames.MODEL_TAG)) {
 						String uname = getSummaryName(frec);
 						BaseRecord summaryNote = DocumentUtil.getNote(user, uname + summarySuffix, notePath);
 						if(summaryNote != null) {
 							List<BaseRecord> chunks = vu.getVectorStore(summaryNote, new String[] {FieldNames.FIELD_CONTENT, FieldNames.FIELD_CHUNK, FieldNames.FIELD_CHUNK_COUNT, FieldNames.FIELD_VECTOR_REFERENCE, FieldNames.FIELD_VECTOR_REFERENCE_TYPE, FieldNames.FIELD_ID});
 							logger.info("Adding " + chunks.size() + " summary notes");
-							vects.addAll(chunks);
-							//vects.addAll(vu.find(summaryNote, summaryNote.getSchema(), new BaseRecord[0], new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6));
+							summaryChunks.addAll(chunks);
 						}
 					}
 					/// PageIndex branch: frec already came from AccessPoint.find with the authorized user
-					/// above, so PageIndexUtil.retrieve (the unauthenticated utility) is safe to call directly
-					/// here — do NOT re-resolve/re-authorize. countPageIndex gate avoids a wasted retrieve call
-					/// (and its query-embedding cost) for docs that were never indexed.
-					/// A plain chat citation lookup: with the embedding switch off it is SKIPPED silently (no query embedding).
-					if(usePageIndex && ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING) && PageIndexUtil.countPageIndex(frec) > 0) {
-						List<BaseRecord> piHits = PageIndexUtil.retrieve(frec, msg, 5);
-						logger.info("Adding " + piHits.size() + " PageIndex citation(s) for " + frec.getSchema());
-						vects.addAll(piHits);
+					/// above, so PageIndexUtil.retrieve / getTree (unauthenticated utilities) are safe to call directly
+					/// here — do NOT re-resolve/re-authorize. countPageIndex gate avoids wasted calls for docs that were
+					/// never indexed. The outline needs no embedding; retrieval embeds the query, so with the embedding
+					/// switch off it is SKIPPED silently.
+					List<BaseRecord> tree = null;
+					if(usePageIndex && PageIndexUtil.countPageIndex(frec) > 0) {
+						tree = PageIndexUtil.getTree(frec);
+						if(ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
+							List<BaseRecord> piHits = PageIndexUtil.retrieve(frec, msg, 5);
+							logger.info("Adding " + piHits.size() + " PageIndex citation(s) for " + frec.getSchema());
+							docPassages.addAll(piHits);
+						}
 					}
+					appendDocumentCitations(req, dataCit, frec, summaryChunks, tree, docPassages, numCtx(chatConfig));
 				}
 			}
 		}

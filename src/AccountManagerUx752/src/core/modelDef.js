@@ -10631,7 +10631,8 @@
     {
       "name": "olio.llm.chatRequest",
       "inherits": [
-        "data.directory"
+        "data.directory",
+        "common.dateTime"
       ],
       "group": "ChatRequests",
       "icon": "chat",
@@ -10660,6 +10661,13 @@
           "type": "string",
           "maxLength": 64,
           "ephemeral": true
+        },
+        {
+          "name": "clientTimeZone",
+          "type": "string",
+          "maxLength": 64,
+          "ephemeral": true,
+          "description": "The sender's IANA time zone, sent by the browser with each message. Not stored; sets the zone for ${now.*} / ${chat.*} tokens and memory ages that turn."
         },
         {
           "name": "chatConfig",
