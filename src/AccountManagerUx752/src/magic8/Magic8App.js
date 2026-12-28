@@ -563,6 +563,12 @@ const Magic8App = {
         const captureCallback = (imageData) => this._handleBiometricData(imageData);
         const captureIntervalSec = this.sessionConfig?.biometrics?.captureInterval;
         if (captureIntervalSec > 0) page.components.camera.setCaptureInterval(captureIntervalSec);
+        // Test mode: show the camera's step-by-step status (permission → devices → stream → playing → sending).
+        if (this.sessionConfig?.director?.testMode && page.components.camera.onStatus && !this._camStatusUnsub) {
+            this._debugLog('Bio: capture interval ' + (captureIntervalSec > 0 ? captureIntervalSec + 's' : 'default'), 'bio');
+            this._camStatusUnsub = page.components.camera.onStatus(s =>
+                this._debugLog('Cam ' + s.state + ': ' + s.text, s.state === 'error' ? 'error' : (s.state === 'skip' ? 'warn' : 'bio')));
+        }
 
         const tryStart = () => {
             const devices = page.components.camera.devices();
@@ -921,6 +927,7 @@ const Magic8App = {
         } else if (this.sessionRecorder) { this.sessionRecorder.dispose(); this.sessionRecorder = null; }
 
         if (page.components.camera) page.components.camera.stopCapture();
+        if (this._camStatusUnsub) { this._camStatusUnsub(); this._camStatusUnsub = null; }
         this.audioEngine?.dispose(); this.textSequence?.dispose();
         this.voiceSequence?.dispose(); this.imageGallery?.dispose();
         this.imageGenerator?.dispose();

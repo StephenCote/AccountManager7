@@ -79,6 +79,7 @@ let faceProfile = null;
 /// Recent biometric events for the LLM Debug tab: { time, kind: "capture"|"noface"|"sent", text }.
 let bioLog = [];
 const BIO_LOG_MAX = 30;
+let _bioCamUnsub = null;
 
 function logBio(kind, text) {
     bioLog.push({ time: Date.now(), kind: kind, text: text });
@@ -118,6 +119,11 @@ function toggleBioCamera() {
     if (!cam) { page.toast("warn", "Camera component not available"); return; }
     bioCamera = !bioCamera;
     logBio("status", bioCamera ? "Camera on" : "Camera off");
+    // Mirror the camera component's step-by-step status (permission → devices → stream → playing → sending)
+    // into the Biometrics log, so a capture that never reaches the server shows where it stopped.
+    if (bioCamera && !_bioCamUnsub && cam.onStatus) {
+        _bioCamUnsub = cam.onStatus(function(s) { logBio("camera", s.state + ": " + s.text); m.redraw(); });
+    }
     if (bioCamera) {
         // The capture code looks up video#facecam, so render it before starting.
         m.redraw.sync();
@@ -131,6 +137,7 @@ function toggleBioCamera() {
 
 function stopBioCamera() {
     if (bioCamera && page.components.camera) page.components.camera.stopCapture();
+    if (_bioCamUnsub) { _bioCamUnsub(); _bioCamUnsub = null; }
     bioCamera = false;
     faceProfile = null;
 }
@@ -149,7 +156,7 @@ function withMetrics(message) {
 
 /// LLM Debug tab: what the camera is collecting and what was attached to outgoing messages.
 function renderBiometricsDebug() {
-    let colors = { capture: "text-green-600 dark:text-green-400", noface: "text-amber-600 dark:text-amber-400", sent: "text-blue-600 dark:text-blue-400", status: "text-gray-500 dark:text-gray-400" };
+    let colors = { capture: "text-green-600 dark:text-green-400", noface: "text-amber-600 dark:text-amber-400", sent: "text-blue-600 dark:text-blue-400", status: "text-gray-500 dark:text-gray-400", camera: "text-gray-500 dark:text-gray-400" };
     return m("div", { class: "mb-3 rounded-lg border border-gray-200 dark:border-gray-700 p-2 text-xs", "data-testid": "chat-bio-debug" }, [
         m("div", { class: "flex items-center gap-1 font-medium text-gray-700 dark:text-gray-200 mb-1" }, [
             m("span", { class: "material-symbols-outlined", style: "font-size:16px" }, bioCamera ? "photo_camera" : "no_photography"),

@@ -10,7 +10,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { test, expect, chromium, request as pwRequest } from '@playwright/test';
+import { test, expect, chromium, firefox, request as pwRequest } from '@playwright/test';
 import { ensureSharedTestUser, deleteObject, requireServices } from './helpers/api.js';
 import { login } from './helpers/auth.js';
 
@@ -177,6 +177,8 @@ test('chat biometrics toggle captures face metrics and sends them with the user 
         await expect(bio.locator('[data-testid="chat-bio-current"]')).toContainText('Current: ' + emotion);
         let bioLog = bio.locator('[data-testid="chat-bio-log"]');
         await expect(bioLog).toContainText('status: Camera on');
+        await expect(bioLog).toContainText('camera: capturing: Capturing a frame every');
+        await expect(bioLog).toContainText('camera: analyzed: Frame #');
         await expect(bioLog).toContainText('capture: ' + emotion);
         await expect(bioLog).toContainText('sent: (Metrics: {"emotion":"' + emotion + '"');
         console.log('[chat-bio] debug log: ' + (await bioLog.innerText()).split('\n').slice(0, 4).join(' | '));
@@ -200,5 +202,60 @@ test('chat biometrics toggle captures face metrics and sends them with the user 
         await api.get(REST + '/logout').catch(function () {});
         await api.dispose();
         await camBrowser.close();
+    }
+});
+
+/**
+ * Firefox: the camera turned on but /rest/face/analyze was never called (reported 2026-12-28 on Firefox 162).
+ * Firefox's fake camera is a test pattern (no face), so this asserts only that capture frames reach the face
+ * endpoint at all — the request, not the analysis. Needs the Playwright Firefox build (`npx playwright install firefox`).
+ */
+test('chat biometrics posts camera frames to the face endpoint in Firefox', async () => {
+    await requireServices(test, ['face']);
+    let ffBrowser = await firefox.launch({ firefoxUserPrefs: {
+        'media.navigator.streams.fake': true,
+        'media.navigator.permission.disabled': true,
+        'network.dns.localDomains': 'localhost'
+    } });
+    let ctx = await ffBrowser.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
+    let page = await ctx.newPage();
+    let shared = await ensureSharedTestUser(null);
+    let api = await pwRequest.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
+    await api.post(REST + '/login', { data: { schema: 'auth.credential', organizationPath: '/Development',
+        name: shared.testUserName, credential: b64(shared.testPassword), type: 'hashed_password' } });
+    let stamp = Date.now();
+    page.on('console', msg => {
+        let t = msg.text();
+        if (/camera|getUserMedia|webcam|face|permission|device|video/i.test(t)) console.log('[chat-bio-ff][browser ' + msg.type() + '] ' + t);
+    });
+    try {
+        await login(page, { user: shared.testUserName, password: shared.testPassword });
+        await page.goto('/#!/main');
+        let box = page.locator('[data-testid="quick-chat"] input[name="quickchat"]');
+        await expect(box).toBeVisible({ timeout: 30000 });
+        await box.fill('BioChat-' + stamp + ' firefox');
+        await box.press('Enter');
+        await page.waitForURL(/#!\/chat/, { timeout: 30000 });
+
+        let toggle = page.locator('[data-testid="chat-biometrics"]');
+        await expect(toggle).toBeVisible({ timeout: 30000 });
+        let faceReq = page.waitForRequest(r => r.url().includes('/rest/face/analyze') && r.method() === 'POST', { timeout: 30000 });
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        let state = async () => page.evaluate(() => {
+            let v = document.querySelector('video#facecam');
+            return v ? { paused: v.paused, readyState: v.readyState, w: v.videoWidth, h: v.videoHeight, hasStream: !!v.srcObject } : null;
+        });
+        let req = await faceReq.catch(async (e) => { console.log('[chat-bio-ff] video state: ' + JSON.stringify(await state())); throw e; });
+        console.log('[chat-bio-ff] face request sent: ' + req.url() + ' | video ' + JSON.stringify(await state()));
+        let resp = await req.response();
+        console.log('[chat-bio-ff] face response HTTP ' + (resp && resp.status()));
+    } finally {
+        let r = await api.post(REST + '/model/search', { data: { schema: 'io.query', type: 'olio.llm.chatRequest', cache: false,
+            request: ['objectId'], fields: [{ name: 'name', comparator: 'like', value: 'BioChat-' + stamp + '%' }] } }).catch(() => null);
+        let body = r && r.ok() ? await r.json() : null;
+        for (let s of (body && body.results) || []) await deleteObject(api, 'olio.llm.chatRequest', s.objectId).catch(function () {});
+        await api.dispose();
+        await ffBrowser.close();
     }
 });
