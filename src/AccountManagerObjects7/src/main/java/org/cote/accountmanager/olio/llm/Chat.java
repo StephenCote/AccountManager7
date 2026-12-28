@@ -1121,7 +1121,7 @@ public class Chat {
 						chatReqRec = IOSystem.getActiveContext().getAccessPoint().find(user, cq);
 						if (chatReqRec != null) {
 							String existingTitle = chatReqRec.get("chatTitle");
-							titleExists = existingTitle != null && !existingTitle.isEmpty();
+							titleExists = isUsableTitle(existingTitle);
 						}
 					} catch (Exception e) {
 						// attribute not found — proceed with generation
@@ -1456,13 +1456,24 @@ public class Chat {
 		logger.info("generateTitleAndIcon: userMsg=" + (userMsg != null ? userMsg.substring(0, Math.min(50, userMsg.length())) : "null") + " assistMsg=" + (assistMsg != null ? "present" : "null"));
 		if (userMsg == null || assistMsg == null) return new String[] { deriveFallbackTitle(req), "chat" };
 
+		/// A thinking model's stored reply starts with its <think> reasoning, so the first 200 chars were all
+		/// reasoning and the title described (or echoed) that. Title from the visible answer and the user's own
+		/// words only (MCP context blocks are ephemeral data, not what the chat is about).
+		userMsg = userMsg.replaceAll("(?s)<mcp:context[^>]*>.*?</mcp:context>", "").trim();
+		String visibleAssist = MultiAspectMemoryParser.stripThink(assistMsg);
+		if (!visibleAssist.isEmpty()) assistMsg = visibleAssist;
+		if (userMsg.isEmpty()) return new String[] { deriveFallbackTitle(req), "chat" };
+
 		if (userMsg.length() > 200) userMsg = userMsg.substring(0, 200) + "...";
 		if (assistMsg.length() > 200) assistMsg = assistMsg.substring(0, 200) + "...";
 
 		OpenAIRequest titleReq = new OpenAIRequest();
-		titleReq.setModel(req.getModel());
 		titleReq.setStream(false);
 		applyChatOptions(titleReq);
+		/// Titles use the config's secondary analyzeModel (blank = the main model), set AFTER applyChatOptions,
+		/// which overwrites the model with the primary one. Same chatConfig, same connection.
+		titleReq.setModel(resolveAnalyzeModel(req.getModel()));
+		logger.info("generateTitleAndIcon: model=" + titleReq.getModel());
 		try {
 			titleReq.set("temperature", 0.3);
 			String tokField = ChatUtil.getOutputCapField(chatConfig, serviceType);
@@ -1470,6 +1481,10 @@ public class Chat {
 				titleReq.set(tokField, 200);
 			}
 		} catch (Exception e) { /* ignore */ }
+		/// A title needs no reasoning, and with a 200-token cap a thinking model often never closes <think>.
+		/// applyChatOptions copied the chat's think setting; force it off (same as memory extraction). Reaches
+		/// the wire only on an Ollama upstream — parseTitleAndIcon strips inline <think> for the others.
+		try { titleReq.set("think", false); } catch (Exception e) { /* field may not exist */ }
 
 		OpenAIMessage sysMsg = new OpenAIMessage();
 		sysMsg.setRole(systemRole);
@@ -1509,28 +1524,9 @@ public class Chat {
 					}
 					logger.info("generateTitleAndIcon: LLM raw content=" + (content != null ? content.substring(0, Math.min(200, content.length())) : "null"));
 					if (content != null) {
-						content = content.trim();
-						/// Strip markdown code fences if present
-						content = content.replaceAll("(?s)^```[a-z]*\\s*", "").replaceAll("(?s)\\s*```$", "").trim();
-						/// Filter to non-empty lines
-						String[] allLines = content.split("\\r?\\n");
-						java.util.List<String> nonEmpty = new java.util.ArrayList<>();
-						for (String l : allLines) {
-							String trimmed = l.trim();
-							if (!trimmed.isEmpty()) nonEmpty.add(trimmed);
-						}
-						if (!nonEmpty.isEmpty()) {
-							title = nonEmpty.get(0).replaceAll("^\"|\"$", "").replaceAll("^Title:\\s*", "").trim();
-							if (title.length() > 60) title = title.substring(0, 60);
-						}
-						if (nonEmpty.size() >= 2) {
-							icon = nonEmpty.get(1).replaceAll("^Icon:\\s*", "").trim().toLowerCase().replaceAll("[^a-z0-9_]", "");
-							if (icon.isEmpty()) icon = null;
-						}
-						if (icon != null && !ALLOWED_CHAT_ICONS.contains(icon)) {
-							logger.info("generateTitleAndIcon: LLM returned non-whitelisted icon '" + icon + "', falling back to 'chat'");
-							icon = "chat";
-						}
+						String[] parsed = parseTitleAndIcon(content);
+						title = parsed[0];
+						icon = parsed[1];
 						logger.info("generateTitleAndIcon: parsed title='" + title + "' icon='" + icon + "'");
 					}
 				}
@@ -1544,6 +1540,57 @@ public class Chat {
 		}
 		/// Phase 7: Fallback title from first user message when LLM fails
 		return new String[] { deriveFallbackTitle(req), "chat" };
+	}
+
+	/// The config's secondary analyzeModel; blank falls back to the config's main model, then to `fallback`
+	/// (the request's model). Package-visible for tests.
+	String resolveAnalyzeModel(String fallback) {
+		String m = chatConfig != null ? chatConfig.get("analyzeModel") : null;
+		if (m == null || m.trim().isEmpty()) m = chatConfig != null ? chatConfig.get("model") : null;
+		if (m == null || m.trim().isEmpty()) m = fallback;
+		return m;
+	}
+
+	/// Parse the title LLM's reply into {title, icon}; either may be null. Reasoning is removed first: a thinking
+	/// model behind an upstream that ignores `think` puts `<think>…</think>` ahead of the answer, and the old
+	/// parser took its first line ("<think>") as the title. An unclosed block (cut off by the token cap) leaves
+	/// nothing usable, so the title is null and the caller retries or falls back. Package-visible for tests.
+	static String[] parseTitleAndIcon(String content) {
+		String title = null;
+		String icon = null;
+		if (content == null) return new String[] { null, null };
+		String c = MultiAspectMemoryParser.stripThink(content);
+		/// Strip markdown code fences if present
+		c = c.replaceAll("(?s)^```[a-z]*\\s*", "").replaceAll("(?s)\\s*```$", "").trim();
+		java.util.List<String> nonEmpty = new java.util.ArrayList<>();
+		for (String l : c.split("\\r?\\n")) {
+			String trimmed = l.trim();
+			if (!trimmed.isEmpty()) nonEmpty.add(trimmed);
+		}
+		if (!nonEmpty.isEmpty()) {
+			/// Label first, then quotes: `Title: "X"` must yield X, not "X (the quote strip only sees line ends).
+			title = nonEmpty.get(0).replaceAll("^(?i)Title:\\s*", "").replaceAll("^\"|\"$", "").trim();
+			if (title.length() > 60) title = title.substring(0, 60);
+			if (!isUsableTitle(title)) title = null;
+		}
+		if (nonEmpty.size() >= 2) {
+			icon = nonEmpty.get(1).replaceAll("^(?i)Icon:\\s*", "").trim().toLowerCase().replaceAll("[^a-z0-9_]", "");
+			if (icon.isEmpty()) icon = null;
+		}
+		if (icon != null && !ALLOWED_CHAT_ICONS.contains(icon)) {
+			logger.info("generateTitleAndIcon: LLM returned non-whitelisted icon '" + icon + "', falling back to 'chat'");
+			icon = "chat";
+		}
+		return new String[] { title, icon };
+	}
+
+	/// False for blank titles and for reasoning-tag leakage ("<think>Okay, let's…"), which earlier builds
+	/// persisted. The auto-title "already titled" checks use this too, so such a title is regenerated on the
+	/// next exchange instead of being kept forever.
+	static boolean isUsableTitle(String title) {
+		if (title == null || title.trim().isEmpty()) return false;
+		String l = title.toLowerCase();
+		return !(l.contains("<think") || l.contains("</think") || l.contains("<thought") || l.contains("<reasoning"));
 	}
 
 	/// Phase 7 (MemoryRefactor2): Derive a fallback title from the first user message.

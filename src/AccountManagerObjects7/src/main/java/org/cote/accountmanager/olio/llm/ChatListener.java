@@ -415,7 +415,7 @@ public class ChatListener implements IChatListener {
 				/// fails (LLM timeout, network error), subsequent exchanges will retry.
 				if (chatReqRec != null) {
 					String existingTitle = chatReqRec.get("chatTitle");
-					if (existingTitle != null && !existingTitle.isEmpty()) {
+					if (Chat.isUsableTitle(existingTitle)) {
 						logger.info("Title already exists, skipping generation: " + existingTitle);
 						chatReqRec = null; // signal to skip
 					}
