@@ -425,4 +425,132 @@ test.describe('Chat image action notes (live backend)', () => {
         await expect(page.locator('img[data-token-key^="' + ids[0] + '"]').first()).toBeVisible({ timeout: 20000 });
         await expect(page.locator('img[data-token-key^="' + ids[1] + '"]').first()).toBeVisible({ timeout: 20000 });
     });
+
+    /// 2026-12-28 regression: a tag token resolved for session A's character, the user switched to session B
+    /// while the resolve was in flight, and the patch went to B (the global `inst`) — the role fallback then
+    /// wrote A's character image into B's message. Two sessions, two system characters, each with an image
+    /// under the same content tag; A's tag search is held open while the view switches to B in-app.
+    test('a resolve in flight when the session changes never patches the other session', async ({ page }) => {
+        test.setTimeout(300000);
+        page.on('pageerror', e => console.log('[pageerror] ' + e.message));
+        let stamp = RUN_TS + Date.now().toString(36);
+        let ctag = 'e2ex' + stamp;
+        let tok = '${image.' + ctag + '}';
+        let nameA = 'ImageXA-' + stamp, nameB = 'ImageXB-' + stamp;
+
+        let setup = await page.evaluate(async ({ nameA, nameB, promptOid, cfgA, tok, ctag, stamp, imgB64, bobName }) => {
+            let { am7client } = await import('/src/core/am7client.js');
+            let { am7model } = await import('/src/core/model.js');
+            let { am7chat } = await import('/src/chat/chatUtil.js');
+            let { am7view } = await import('/src/core/view.js');
+            let { page: pg } = await import('/src/core/pageClient.js');
+            let create = (t, o) => new Promise(r => am7client.create(t, o, r));
+
+            let gal = await pg.makePath('auth.group', 'data', '~/Gallery/ImageNotesE2E');
+            let tagDir = await pg.makePath('auth.group', 'data', '~/Tags');
+            let chars = await pg.makePath('auth.group', 'data', '~/Characters');
+            let chat = await pg.makePath('auth.group', 'data', '~/Chat');
+            async function getTag(tagName) {
+                let q = am7client.newQuery('data.tag');
+                q.field('name', tagName); q.field('type', 'data.data'); q.cache(false);
+                let qr = await pg.search(q);
+                let t = qr && qr.results && qr.results.length ? qr.results[0] : null;
+                if (!t) {
+                    let nt = am7model.newPrimitive('data.tag');
+                    nt.name = tagName; nt.type = 'data.data'; nt.groupId = tagDir.id; nt.groupPath = tagDir.path;
+                    t = await create('data.tag', nt);
+                }
+                return t;
+            }
+            async function seedImage(charName, label) {
+                let d = am7model.newPrimitive('data.data');
+                d.name = ctag + '-' + label + '.png'; d.contentType = 'image/png'; d.groupId = gal.id; d.groupPath = gal.path;
+                d.dataBytesStore = imgB64;
+                let c = await create('data.data', d);
+                for (let tn of [charName, ctag]) {
+                    let t = await getTag(tn);
+                    await new Promise(r => am7client.member('data.tag', t.objectId, null, 'data.data', c.objectId, true, r));
+                }
+                return c.objectId;
+            }
+            // Second system character (Carl) and a config that uses him; A uses the fixture config (Bob).
+            let carl = await create('olio.charPerson', { schema: 'olio.charPerson', name: 'Carl X' + stamp, firstName: 'Carl', lastName: 'X' + stamp, gender: 'male', age: 40, race: ['E'], groupId: chars.id, groupPath: chars.path });
+            let fullA = await am7client.getFull('olio.llm.chatConfig', cfgA);
+            let cfgB = await create('olio.llm.chatConfig', {
+                schema: 'olio.llm.chatConfig', name: 'ImageXCfgB-' + stamp, groupId: chat.id, groupPath: chat.path,
+                model: 'qwen3:8b', serviceType: 'ollama', stream: false, prune: true, messageTrim: 20,
+                systemCharacter: { schema: 'olio.charPerson', objectId: carl.objectId, id: carl.id },
+                userCharacter: fullA.userCharacter ? { schema: 'olio.charPerson', objectId: fullA.userCharacter.objectId, id: fullA.userCharacter.id } : undefined,
+                promptConfig: { schema: 'olio.llm.promptConfig', objectId: promptOid }
+            });
+            if (!carl || !carl.objectId || !cfgB || !cfgB.objectId) return { error: 'carl/cfgB create failed' };
+            let bobImg = await seedImage(bobName, 'bob');
+            let carlImg = await seedImage('Carl X' + stamp, 'carl');
+
+            async function seedSession(name, cfgOid, text) {
+                let req = await am7chat.getChatRequest(name, { objectId: cfgOid }, { objectId: promptOid });
+                let q0 = am7client.newQuery('olio.llm.chatRequest');
+                q0.field('objectId', req.objectId); q0.cache(false);
+                q0.entity.request.push('id', 'objectId', 'session', 'sessionType');
+                let full = (await pg.search(q0)).results[0];
+                let q = am7view.viewQuery(am7model.newInstance(full.sessionType));
+                q.field('id', full.session.id); q.cache(false); q.entity.request.push('messages');
+                let sess = (await pg.search(q)).results[0];
+                if (!sess.messages) sess.messages = [];
+                sess.messages.push({ schema: 'olio.llm.openai.openaiMessage', role: 'assistant', content: text + ' ' + tok });
+                if (!sess[am7model.jsonModelKey]) sess[am7model.jsonModelKey] = full.sessionType;
+                await pg.patchObject(sess);
+                am7client.clearCache(full.sessionType);
+                return { sessionId: full.session.id, sessionType: full.sessionType };
+            }
+            // Different text, so B's message is reachable only through the patch's role fallback.
+            let a = await seedSession(nameA, cfgA, 'From A');
+            let b = await seedSession(nameB, cfgB.objectId, 'From B');
+            await Promise.resolve(am7client.clearCache('olio.llm.chatRequest', false));
+            return { a, b, bobImg, carlImg };
+        }, {
+            nameA, nameB, promptOid: _prompt.objectId, cfgA: _cfg.objectId, tok, ctag, stamp, bobName: 'Bob Notes' + RUN_TS,
+            imgB64: fs.readFileSync(path.resolve(HERE, '..', 'public', 'media', 'maleModel.png')).toString('base64')
+        });
+        expect(setup.error, JSON.stringify(setup)).toBeUndefined();
+        console.log('[image-x] seeded ' + JSON.stringify(setup));
+
+        // Hold the FIRST data.tag search (A's resolve) open for 12 s; later ones pass straight through.
+        let held = false;
+        await page.route('**/rest/model/search', async (route) => {
+            let body = route.request().postData() || '';
+            if (!held && body.indexOf('"data.tag"') !== -1 && body.indexOf(ctag) === -1 && body.indexOf('Bob Notes') !== -1) {
+                held = true;
+                console.log('[image-x] holding A tag search');
+                await new Promise(r => setTimeout(r, 12000));
+            }
+            await route.continue();
+        });
+
+        // Open A (reload lists both seeded rows), then switch to B in-app — no reload, so A's resolve keeps running.
+        await selectSession(page, nameA);
+        await expect.poll(() => held, { timeout: 30000 }).toBe(true);
+        let sidebar = await ensureChatSessionsSidebar(page);
+        await sidebar.locator('input[placeholder="Filter sessions..."]').fill(nameB);
+        let rowB = sidebar.locator('div.cursor-pointer:has(span[title="Delete session"])', { hasText: nameB });
+        await expect(rowB).toHaveCount(1, { timeout: 15000 });
+        await rowB.click();
+        await expect(page.locator('h2', { hasText: nameB })).toBeVisible({ timeout: 15000 });
+
+        // B must resolve to Carl's image, and never carry Bob's.
+        let bContent = null;
+        await expect.poll(async () => {
+            let msgs = await readSession(page, setup.b.sessionType, setup.b.sessionId);
+            let m1 = msgs ? msgs.find(mm => mm.role === 'assistant' && (mm.content || '').indexOf('From B') === 0) : null;
+            bContent = m1 ? m1.content : null;
+            return bContent && bContent.indexOf(setup.bobImg) !== -1 ? 'bob' : (bContent && bContent.indexOf(setup.carlImg) !== -1 ? 'carl' : 'none');
+        }, { timeout: 150000, intervals: [2000] }).toBe('carl');
+        // Let A's held resolve finish, then confirm it did not land in B afterwards either.
+        await page.waitForTimeout(15000);
+        let msgsB = await readSession(page, setup.b.sessionType, setup.b.sessionId);
+        let finalB = msgsB.find(mm => mm.role === 'assistant' && (mm.content || '').indexOf('From B') === 0).content;
+        console.log('[image-x] B: ' + finalB);
+        expect(finalB.indexOf(setup.bobImg), "session A's character image must never be written into session B").toBe(-1);
+        expect((finalB.match(/\[image\]/g) || []).length).toBe(1);
+    });
 });

@@ -414,9 +414,13 @@ async function getHistory() {
  * and patching every message that contained it gave the user's intro the system character's picture.
  * Only an occurrence NOT already followed by an [image] note is replaced, so annotation is idempotent.
  * Returns true when something was patched.
+ * forInst pins the session the token was resolved in. Without it the patch went to whatever session was open
+ * when the (possibly minutes-long, SD-generating) resolve finished, and the role fallback below then wrote one
+ * session's character image into another session's message. A changed session is refused, not redirected.
  */
-async function patchChatImageToken(replacements) {
+async function patchChatImageToken(replacements, forInst) {
     if (!inst || !replacements || !replacements.length) return false;
+    if (forInst && forInst !== inst) return false;
     let entity = inst.entity;
     if (!entity || !entity.session || !entity.sessionType) return false;
     let patched = false;
@@ -447,8 +451,8 @@ async function patchChatImageToken(replacements) {
                 }
                 if (patched) {
                     await page.patchObject(req);
-                    // Reload history if not streaming
-                    if (!chatCfg.streaming) {
+                    // Reload history if not streaming, and only into the session it belongs to
+                    if (!chatCfg.streaming && (!forInst || forInst === inst)) {
                         let h = await getHistory();
                         if (h) {
                             if (!h.messages) h.messages = [];
@@ -484,6 +488,11 @@ async function resolveChatImages(msgIndex) {
     if (!am7imageTokens) return;
     // Skip during streaming
     if (chatCfg.streaming) return;
+    /// Skip while doPeek is loading: it sets the characters before it replaces the history, so the history on
+    /// screen can belong to other characters. doPeek re-arms the renderer guards when it finishes.
+    if (chatCfg.peek || !inst) return;
+    /// The session this pass resolves for. Every patch is pinned to it (see patchChatImageToken).
+    let passInst = inst;
     let maxIterations = 10;
     let iteration = 0;
     /// Attempts per token string this pass, so a patch that does not land (PBAC, race) cannot loop.
@@ -497,6 +506,7 @@ async function resolveChatImages(msgIndex) {
 
     while (iteration < maxIterations) {
         iteration++;
+        if (inst !== passInst || chatCfg.peek) break;
 
         let msgs = chatCfg.history ? chatCfg.history.messages : null;
         if (!msgs || !msgs[msgIndex]) return;
@@ -532,6 +542,10 @@ async function resolveChatImages(msgIndex) {
         try {
             let resolved = await am7imageTokens.resolve(pending, character, { exclude: exclude });
             if (!resolved || !resolved.image) break;
+            /// The resolve can take minutes (SD generation). If the session or this role's character changed
+            /// meanwhile, the image belongs to a character no longer in this chat: drop it, never patch it.
+            let nowChar = msg.role === "user" ? chatCfg.user : chatCfg.system;
+            if (inst !== passInst || chatCfg.peek || !nowChar || nowChar.objectId !== character.objectId) break;
             usedIds.add(resolved.image.objectId);
             let resolvedToken = pending.id
                 ? pending.match
@@ -539,7 +553,8 @@ async function resolveChatImages(msgIndex) {
             if (!pending.id || am7imageTokens.needsImageNote(msg.content, pending.match)) {
                 let caption = await am7imageTokens.describeImage(resolved.image.objectId);
                 let note = am7imageTokens.buildImageNote(character, pending.tags, caption);
-                await patchChatImageToken([{ from: pending.match, to: resolvedToken + note, role: msg.role, content: msg.content }]);
+                if (inst !== passInst) break;
+                await patchChatImageToken([{ from: pending.match, to: resolvedToken + note, role: msg.role, content: msg.content }], passInst);
             }
         } catch (e) {
             console.error("Error resolving image token:", pending.match, e);
