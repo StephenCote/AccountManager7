@@ -39,32 +39,22 @@ function newTreeComponent() {
             entity.path = treeMatrix[selectedNode].path + "/" + treeMatrix[selectedNode].name;
         }
 
-        page.components.dialog.open({
-            title: "New " + type,
-            content: {
-                view: function() {
-                    return m("div", { class: "p-4" }, [
-                        m("label", { class: "block text-sm font-medium mb-1" }, "Name"),
-                        m("input", {
-                            class: "w-full px-3 py-2 border rounded text-sm",
-                            type: "text",
-                            value: entity.name || "",
-                            oninput: function(e) { entity.name = e.target.value; }
-                        })
-                    ]);
-                }
+        // Ux7 tree.js inlineType: the legacy entityType dialog renders the model's own form (auth.group → name +
+        // type, roles/permissions likewise). The Ux752 port replaced it with a name-only input, so inlineAdd's
+        // `newGrp.type = data.entity.type` copied nothing and new groups were created as type UNKNOWN — which
+        // /media cannot serve from (MediaUtil looks the folder up as DATA).
+        page.components.dialog.setDialog({
+            label: "New " + type,
+            entityType: type,
+            size: 50,
+            data: { entity },
+            confirm: async function (data) {
+                page.components.dialog.close();
+                if (fConfirm) await fConfirm(data);
             },
-            actions: [
-                {
-                    label: "Cancel",
-                    onclick: function() { page.components.dialog.close(); if (fCancel) fCancel(); }
-                },
-                {
-                    label: "Create",
-                    primary: true,
-                    onclick: function() { page.components.dialog.close(); if (fConfirm) fConfirm({ entity }); }
-                }
-            ]
+            cancel: async function (data) {
+                if (fCancel) await fCancel(data);
+            }
         });
     }
 

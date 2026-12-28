@@ -250,6 +250,16 @@ test('chat biometrics posts camera frames to the face endpoint in Firefox', asyn
         console.log('[chat-bio-ff] face request sent: ' + req.url() + ' | video ' + JSON.stringify(await state()));
         let resp = await req.response();
         console.log('[chat-bio-ff] face response HTTP ' + (resp && resp.status()));
+
+        // Off then straight back on: the second start must reopen the device (no permission stream to reuse) and
+        // still reach the face endpoint — the NotReadableError reopen path.
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        let faceReq2 = page.waitForRequest(r => r.url().includes('/rest/face/analyze') && r.method() === 'POST', { timeout: 30000 });
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await faceReq2;
+        console.log('[chat-bio-ff] face request sent again after off/on');
     } finally {
         let r = await api.post(REST + '/model/search', { data: { schema: 'io.query', type: 'olio.llm.chatRequest', cache: false,
             request: ['objectId'], fields: [{ name: 'name', comparator: 'like', value: 'BioChat-' + stamp + '%' }] } }).catch(() => null);

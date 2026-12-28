@@ -43,6 +43,60 @@ function skip(reason) {
     setStatus("skip", "Frame not sent: " + reason, "warn");
 }
 
+// ── Streams ─────────────────────────────────────────────────────────
+/// The stream opened for the permission prompt, kept open for reuse (see initializeAndFindDevices).
+let probeStream = null;
+let probeDeviceId = null;
+
+function streamLive(s) {
+    return !!(s && s.getVideoTracks().some(t => t.readyState === 'live'));
+}
+
+function releaseProbe() {
+    if (probeStream) probeStream.getTracks().forEach(t => t.stop());
+    probeStream = null;
+    probeDeviceId = null;
+}
+
+/// Hand over the permission stream if it is live and is the requested camera (or the browser did not report
+/// which device it is and there is only one camera). The caller owns it afterwards.
+function takeProbe(deviceId) {
+    if (!streamLive(probeStream)) { releaseProbe(); return null; }
+    let match = probeDeviceId ? probeDeviceId === deviceId : videoDevices.length <= 1;
+    if (!match) return null;
+    let s = probeStream;
+    probeStream = null;
+    probeDeviceId = null;
+    return s;
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/// getUserMedia with the two recoveries a reopen needs: NotReadableError ("Failed to allocate videosource" — the
+/// device was just released and the OS has not freed it yet) is retried with a back-off; an id that cannot be
+/// matched (OverconstrainedError / NotFoundError) falls back to the default camera.
+async function openStream(constraints) {
+    let delays = [400, 1000, 2000];
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+            let name = err && err.name;
+            if (name === 'NotReadableError' && attempt < delays.length) {
+                setStatus("stream", "Camera busy (" + (err.message || name) + "); retry " + (attempt + 1) + "/" + delays.length + " in " + delays[attempt] + "ms", "warn");
+                await sleep(delays[attempt]);
+                continue;
+            }
+            if ((name === 'OverconstrainedError' || name === 'NotFoundError') && constraints.video && constraints.video.deviceId) {
+                setStatus("stream", "Selected camera could not be opened (" + name + "); trying the default camera", "warn");
+                constraints = { video: true };
+                continue;
+            }
+            throw err;
+        }
+    }
+}
+
 function deviceLabel(d) {
     return d.label || ("Camera " + d.deviceId.slice(0, 8));
 }
@@ -69,7 +123,13 @@ async function initializeAndFindDevices(fCaptureHandler) {
         return;
     }
 
-    stream.getTracks().forEach(track => track.stop());
+    // Keep the permission stream instead of stopping it and immediately reopening the same device: Firefox on
+    // Windows often has not released the hardware yet and rejects the reopen with
+    // "NotReadableError: Failed to allocate videosource". startCapture reuses it when it is the chosen camera.
+    releaseProbe();
+    probeStream = stream;
+    let probeTrack = stream.getVideoTracks()[0];
+    probeDeviceId = probeTrack && probeTrack.getSettings ? (probeTrack.getSettings().deviceId || null) : null;
 
     try {
         const devices = await navigator.mediaDevices.enumerateDevices();
@@ -77,7 +137,9 @@ async function initializeAndFindDevices(fCaptureHandler) {
         setStatus("devices", videoDevices.length + " camera(s): " + videoDevices.map(deviceLabel).join(", "));
 
         if (videoDevices.length > 0) {
-            selectedDeviceId = videoDevices[0].deviceId;
+            // Default to the camera the permission stream already has open, so the common case needs no reopen.
+            let probeDev = probeDeviceId && videoDevices.find(d => d.deviceId === probeDeviceId);
+            selectedDeviceId = (probeDev || videoDevices[0]).deviceId;
             isInitialized = true;
             if (videoDevices.length > 1) {
                 pickCamera(fCaptureHandler);
@@ -86,10 +148,12 @@ async function initializeAndFindDevices(fCaptureHandler) {
             }
         } else {
             deviceInit = false;
+            releaseProbe();
             page.toast("warn", "No webcams found.");
         }
     } catch (err) {
         deviceInit = false;
+        releaseProbe();
         page.toast("error", "Error finding devices.");
         setStatus("error", "Device enumeration failed: " + (err && err.message), "error");
     }
@@ -112,10 +176,10 @@ function pickCamera(fCaptureHandler) {
         closable: true,
         content: { view: function() { return m("div", { class: "p-2", "data-testid": "camera-picker" }, camera.cameraListView()); } },
         onClose: function() {
-            if (!isCapturing) setStatus("picker", "Camera selection closed without starting", "warn");
+            if (!isCapturing) { releaseProbe(); setStatus("picker", "Camera selection closed without starting", "warn"); }
         },
         actions: [
-            { label: "Cancel", onclick: function() { dlg.close(); } },
+            { label: "Cancel", onclick: function() { dlg.close(); if (!isCapturing) releaseProbe(); } },
             { label: "Start", primary: true, onclick: function() {
                 dlg.close();
                 let d = videoDevices.find(v => v.deviceId === selectedDeviceId);
@@ -143,17 +207,23 @@ async function startCapture(fCaptureHandler) {
         setStatus("error", "Video element #facecam not found", "error");
         page.toast("error", "Video element not found.");
         isCapturing = false;
+        releaseProbe();
         return;
     }
     if (vid.srcObject) {
         vid.srcObject.getTracks().forEach(track => track.stop());
+        vid.srcObject = null;
     }
 
-    const constraints = { video: { deviceId: { exact: selectedDeviceId } } };
-    setStatus("stream", "Opening camera stream");
-
     try {
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        let stream = takeProbe(selectedDeviceId);
+        if (stream) {
+            setStatus("stream", "Reusing the permission stream (no reopen)");
+        } else {
+            releaseProbe();
+            setStatus("stream", "Opening camera stream");
+            stream = await openStream({ video: { deviceId: { exact: selectedDeviceId } } });
+        }
         if (!isCapturing) { // stopped while the stream was opening
             stream.getTracks().forEach(track => track.stop());
             return;
@@ -172,8 +242,11 @@ async function startCapture(fCaptureHandler) {
         setStatus("capturing", "Capturing a frame every " + CAPTURE_INTERVAL_SECONDS + "s");
     } catch (err) {
         isCapturing = false;
-        setStatus("error", "Camera stream failed: " + (err && (err.name + " " + err.message)), "error");
-        page.toast("error", "Camera access error");
+        let name = err && err.name;
+        let hint = name === 'NotReadableError' ? " — the camera is in use by another tab or app"
+            : name === 'NotAllowedError' ? " — camera permission was denied or dismissed" : "";
+        setStatus("error", "Camera stream failed: " + (err && (err.name + " " + err.message)) + hint, "error");
+        page.toast("error", "Camera access error: " + (name || "unknown") + hint, 8000);
     }
 }
 
@@ -249,6 +322,7 @@ const camera = {
             vid.srcObject.getTracks().forEach(track => track.stop());
             vid.srcObject = null;
         }
+        releaseProbe();
         let was = isCapturing;
         isCapturing = false;
         capturing = false;
