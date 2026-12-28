@@ -231,15 +231,18 @@ async function startCapture(fCaptureHandler) {
         let track = stream.getVideoTracks()[0];
         vid.srcObject = stream;
         setStatus("stream", "Stream open: " + (track ? track.label : "video") + " — waiting for playback");
+        vid.onloadedmetadata = () => setStatus("playing", "Video metadata " + vid.videoWidth + "x" + vid.videoHeight + " (readyState " + vid.readyState + ")");
         vid.onplaying = () => setStatus("playing", "Video playing " + vid.videoWidth + "x" + vid.videoHeight);
-        // Do not depend on the 'playing' event alone to start capturing (Ux7 did): if it never fires, the camera
-        // stays on and nothing is sent. Ask for playback explicitly and start the interval now; captureAndSend
-        // reports why a frame was skipped until the video is ready.
-        try { await vid.play(); } catch (e) { setStatus("playing", "video.play() rejected: " + (e && (e.name + " " + e.message)), "warn"); }
+        // Start the capture interval FIRST and never block on playback: neither the 'playing' event (Ux7) nor the
+        // play() promise is guaranteed to settle — in Firefox with a real webcam play() stayed pending forever and
+        // an `await` here meant the interval never started. captureAndSend reports why each frame is skipped until
+        // the video can be drawn, and nudges play() itself.
         lastSkipReason = null;
         if (captureIntervalId) clearInterval(captureIntervalId);
         captureIntervalId = setInterval(() => captureAndSend(fCaptureHandler), CAPTURE_INTERVAL_SECONDS * 1000);
         setStatus("capturing", "Capturing a frame every " + CAPTURE_INTERVAL_SECONDS + "s");
+        let p = vid.play();
+        if (p && p.catch) p.catch(e => setStatus("playing", "video.play() rejected: " + (e && (e.name + " " + e.message)), "warn"));
     } catch (err) {
         isCapturing = false;
         let name = err && err.name;
