@@ -145,7 +145,7 @@ test.describe('PageIndex — build, tree render, ranked query (live LLM)', () =>
 
         // Real LLM call (structural split + summarization) — generous timeout for completion toast.
         await expect(page.locator('[data-testid="content-index-row"] td[data-step="pageIndex"]')).toHaveAttribute('data-status', 'done', { timeout: 150000 });
-        await page.locator('[data-testid="content-index-close"]').click();
+        await page.locator('[data-testid="index-run-dismiss"]').click();
 
         // Tree renders with at least one node (Rebuild Index only shows once a tree exists).
         await expect(page.locator('button:has-text("Rebuild Index")')).toBeVisible({ timeout: 15000 });

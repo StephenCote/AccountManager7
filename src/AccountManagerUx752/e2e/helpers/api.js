@@ -567,7 +567,7 @@ export function resolveChatRoute() {
     return chatRoutePromise;
 }
 
-// ── Deployment service switches (scratch/service-switches/plan.md) ─────────────────────────────────
+// ── Deployment service switches (aiDocs/ServiceSwitchesPlan.md) ─────────────────────────────────
 //
 // llm, sd, face, tag, voice.tts, voice.stt and embedding are each OFF until a /System administrator turns
 // them on (Admin > Service Status, the setup Services step, or Console7 -serverConfigEnable). A spec that

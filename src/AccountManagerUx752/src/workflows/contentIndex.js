@@ -7,6 +7,7 @@ import { renderChatConfigControl, resolveDefaultChatConfig } from '../components
 import { vectorizeObject, CHUNK_TYPES } from './vectorize.js';
 import { buildPageIndex, stopPageIndex, activeBuild } from './pageIndex.js';
 import { pollJob, cancelJob } from './sceneExtractor.js';
+import { STEP_ORDER, STEP_LABELS, addRun, itemLabel } from './indexRuns.js';
 
 /**
  * Embeddings, Summary & PageIndex — one dialog for the three content-indexing operations (2026-12-28).
@@ -28,10 +29,13 @@ import { pollJob, cancelJob } from './sceneExtractor.js';
  * Embeddings go first because a store rebuild drops the summary chunk the summarizer appends to it; the
  * summary step then re-adds a current one. Stop cancels the running job (summary / PageIndex) and skips
  * every remaining step; an embeddings call in flight cannot be interrupted and is allowed to finish.
+ *
+ * Run closes the dialog and hands the run to indexRuns.js, which shows it in a non-modal dock on every page
+ * and in the LLM Debug monitor — a long summary or PageIndex build must not block the UI behind a modal.
  */
 
-export const STEP_ORDER = ['embeddings', 'summary', 'pageIndex'];
-export const STEP_LABELS = { embeddings: 'Embeddings', summary: 'Summary', pageIndex: 'PageIndex' };
+// The run itself is shown off the modal (indexRuns.js: a page dock + the LLM Debug monitor); Run closes the dialog.
+export { STEP_ORDER, STEP_LABELS };
 
 const SUMMARY_JOB_DEADLINE_MS = 3 * 60 * 60 * 1000;
 const SUMMARY_PHASES = {
@@ -126,10 +130,6 @@ export async function summarizeDocument(type, objectId, body, hooks) {
     return { ok: res.summarized === true, cancelled: false, error: res.summarized === true ? null : 'No summary produced' };
 }
 
-function itemLabel(it) {
-    return it.name || it.objectId;
-}
-
 /**
  * Open the dialog.
  * @param {Array<{type: string, objectId: string, name: string}>} items
@@ -166,11 +166,8 @@ export function openContentIndexDialog(items, opts) {
         m.redraw();
     });
 
-    let phase = 'setup'; // setup | running | done
-    let stopRequested = false;
-    let current = null;  // {item, step, jobId, text}
-    let status = {};     // objectId -> {step: 'pending'|'running'|'done'|'failed'|'stopped'|'skipped'|'n/a'}
-    let errors = {};     // objectId -> [messages]
+    let phase = 'setup'; // setup | started (the run then lives in indexRuns.js, not in this dialog)
+    let rec = null;      // the registered run: {title, items, steps, status, errors, current, phase, stopRequested, stop}
     let resolveRun;
     let settled = false;
     let runPromise = new Promise(function (r) { resolveRun = r; });
@@ -178,13 +175,11 @@ export function openContentIndexDialog(items, opts) {
 
     function anySelected() { return STEP_ORDER.some(function (s) { return selected[s]; }); }
 
-    function stepStatus(objectId, step) { return (status[objectId] || {})[step]; }
-
     async function stop() {
-        if (phase !== 'running' || stopRequested) return;
-        stopRequested = true;
+        if (!rec || rec.phase !== 'running' || rec.stopRequested) return;
+        rec.stopRequested = true;
         m.redraw();
-        let c = current;
+        let c = rec.current;
         if (!c) return;
         try {
             if (c.step === 'summary' && c.jobId) await cancelJob(c.jobId);
@@ -195,6 +190,7 @@ export function openContentIndexDialog(items, opts) {
     }
 
     async function runStep(it, step) {
+        let current = rec.current;
         if (step === 'embeddings') {
             current.text = 'chunking and embedding…';
             m.redraw();
@@ -206,7 +202,7 @@ export function openContentIndexDialog(items, opts) {
                 onJob: function (jobId) {
                     current.jobId = jobId;
                     // Stop pressed between submit and the first poll: cancel now.
-                    if (stopRequested) cancelJob(jobId);
+                    if (rec.stopRequested) cancelJob(jobId);
                 },
                 onProgress: function (job) { current.text = describeJob('summary', job); m.redraw(); }
             });
@@ -216,7 +212,7 @@ export function openContentIndexDialog(items, opts) {
             if (activeBuild(it.type, it.objectId)) current.text = 'reattaching to the running build…';
             let r = await buildPageIndex(it.type, it.objectId, function (job) {
                 current.text = describeJob('pageIndex', job);
-                if (stopRequested && !job.cancelled) stopPageIndex(it.type, it.objectId);
+                if (rec.stopRequested && !job.cancelled) stopPageIndex(it.type, it.objectId);
                 m.redraw();
             });
             return { ok: r.built, cancelled: r.cancelled, error: r.error || (r.built || r.cancelled ? null : 'no content extracted') };
@@ -226,15 +222,26 @@ export function openContentIndexDialog(items, opts) {
 
     async function run() {
         if (!anySelected() || phase !== 'setup') return;
-        phase = 'running';
+        phase = 'started';
+        let what = items.length === 1 ? itemLabel(items[0]) : items.length + ' objects';
+        rec = addRun({
+            title: what,
+            items: items,
+            steps: STEP_ORDER.filter(function (s) { return selected[s]; }),
+            status: {},   // objectId -> {step: 'pending'|'running'|'done'|'failed'|'stopped'|'skipped'|'n/a'}
+            errors: {},   // objectId -> [messages]
+            current: null, // {item, step, jobId, text}
+            phase: 'running',
+            stopRequested: false,
+            stop: stop
+        });
         items.forEach(function (it) {
             let ops = contentOps(it.type);
-            status[it.objectId] = {};
-            STEP_ORDER.forEach(function (s) {
-                if (!selected[s]) return;
-                status[it.objectId][s] = ops[s] ? 'pending' : 'n/a';
-            });
+            rec.status[it.objectId] = {};
+            rec.steps.forEach(function (s) { rec.status[it.objectId][s] = ops[s] ? 'pending' : 'n/a'; });
         });
+        // Hand off: the dock shows the run; the page is usable again straight away.
+        Dialog.close();
         m.redraw();
         let counts = { done: 0, failed: 0 };
         for (let i = 0; i < items.length; i++) {
@@ -242,9 +249,9 @@ export function openContentIndexDialog(items, opts) {
             let steps = planSteps(contentOps(it.type), selected);
             for (let j = 0; j < steps.length; j++) {
                 let step = steps[j];
-                if (stopRequested) { status[it.objectId][step] = 'skipped'; continue; }
-                current = { item: it, step: step, jobId: null, text: 'starting…' };
-                status[it.objectId][step] = 'running';
+                if (rec.stopRequested) { rec.status[it.objectId][step] = 'skipped'; continue; }
+                rec.current = { item: it, step: step, jobId: null, text: 'starting…' };
+                rec.status[it.objectId][step] = 'running';
                 m.redraw();
                 let r;
                 try {
@@ -252,24 +259,23 @@ export function openContentIndexDialog(items, opts) {
                 } catch (e) {
                     r = { ok: false, error: (e && e.message) || String(e) };
                 }
-                if (r.cancelled) status[it.objectId][step] = 'stopped';
-                else if (r.ok) { status[it.objectId][step] = 'done'; counts.done++; }
+                if (r.cancelled) rec.status[it.objectId][step] = 'stopped';
+                else if (r.ok) { rec.status[it.objectId][step] = 'done'; counts.done++; }
                 else {
-                    status[it.objectId][step] = 'failed';
+                    rec.status[it.objectId][step] = 'failed';
                     counts.failed++;
-                    (errors[it.objectId] = errors[it.objectId] || []).push(STEP_LABELS[step] + ': ' + (r.error || 'failed'));
+                    (rec.errors[it.objectId] = rec.errors[it.objectId] || []).push(STEP_LABELS[step] + ': ' + (r.error || 'failed'));
                 }
-                current = null;
+                rec.current = null;
                 m.redraw();
             }
         }
-        phase = 'done';
+        rec.phase = 'done';
         m.redraw();
-        let what = items.length === 1 ? itemLabel(items[0]) : items.length + ' objects';
-        if (stopRequested) page.toast('warn', 'Indexing stopped for ' + what + ' — ' + counts.done + ' step(s) completed');
+        if (rec.stopRequested) page.toast('warn', 'Indexing stopped for ' + what + ' — ' + counts.done + ' step(s) completed');
         else if (counts.failed) page.toast('error', 'Indexing ' + what + ': ' + counts.done + ' step(s) done, ' + counts.failed + ' failed');
         else page.toast('success', 'Indexing complete for ' + what);
-        settle({ results: status, errors: errors, stopped: stopRequested });
+        settle({ results: rec.status, errors: rec.errors, stopped: rec.stopRequested });
     }
 
     // ---- view ---------------------------------------------------------
@@ -294,51 +300,6 @@ export function openContentIndexDialog(items, opts) {
                 onclick: function () { if (!disabled) selected[step] = !selected[step]; }
             }, m('span', { class: 'toggle-knob' })),
             m('span', { class: 'text-sm font-medium text-gray-700 dark:text-gray-200' }, STEP_LABELS[step])
-        ]);
-    }
-
-    const STATUS_ICON = {
-        pending: ['schedule', 'text-gray-400'],
-        running: ['progress_activity', 'text-blue-500 animate-spin'],
-        done: ['check_circle', 'text-green-600'],
-        failed: ['error', 'text-red-500'],
-        stopped: ['stop_circle', 'text-amber-500'],
-        skipped: ['remove_circle_outline', 'text-gray-400'],
-        'n/a': ['block', 'text-gray-300']
-    };
-
-    /// Status area: one fixed height in every phase, so neither starting the run nor toggling a step resizes the dialog.
-    const STATUS_BOX = 'h-48 rounded border border-gray-200 dark:border-gray-700 overflow-y-auto';
-
-    function progressView() {
-        if (phase === 'setup') {
-            return m('div', { class: STATUS_BOX + ' flex items-center justify-center text-xs text-gray-400', 'data-testid': 'content-index-progress' },
-                'Status appears here when the run starts.');
-        }
-        let steps = STEP_ORDER.filter(function (s) { return selected[s]; });
-        return m('div', { class: STATUS_BOX, 'data-testid': 'content-index-progress' }, [
-            m('table', { class: 'w-full text-xs' }, [
-                m('thead', m('tr', { class: 'text-left text-gray-500' }, [
-                    m('th', { class: 'p-1' }, 'Object')
-                ].concat(steps.map(function (s) { return m('th', { class: 'p-1 text-center' }, STEP_LABELS[s]); })))),
-                m('tbody', items.map(function (it) {
-                    let isCur = current && current.item === it;
-                    return [
-                        m('tr', { class: 'border-t border-gray-100 dark:border-gray-800', 'data-testid': 'content-index-row' }, [
-                            m('td', { class: 'p-1 truncate max-w-[14rem]', title: itemLabel(it) }, itemLabel(it))
-                        ].concat(steps.map(function (s) {
-                            let st = stepStatus(it.objectId, s) || 'pending';
-                            let ic = STATUS_ICON[st] || STATUS_ICON.pending;
-                            return m('td', { class: 'p-1 text-center', 'data-step': s, 'data-status': st, title: st },
-                                m('span', { class: 'material-symbols-outlined ' + ic[1], style: 'font-size: 16px;' }, ic[0]));
-                        }))),
-                        isCur ? m('tr', m('td', { class: 'px-1 pb-1 text-blue-600 dark:text-blue-300', colspan: steps.length + 1 },
-                            STEP_LABELS[current.step] + ' — ' + (current.text || ''))) : null,
-                        (errors[it.objectId] || []).length ? m('tr', m('td', { class: 'px-1 pb-1 text-red-500', colspan: steps.length + 1 },
-                            errors[it.objectId].join(' · '))) : null
-                    ];
-                }))
-            ])
         ]);
     }
 
@@ -391,7 +352,8 @@ export function openContentIndexDialog(items, opts) {
                 title: 'Connection and model for the summary (the library summary template and analysis settings apply)',
                 onPick: function (ref) { chatRef = ref; m.redraw(); }
             }),
-            progressView()
+            m('p', { class: 'text-xs text-gray-400', 'data-testid': 'content-index-background-note' },
+                'Run closes this dialog; progress and Stop stay in the corner of the page and in App > LLM Debug.')
         ]);
     }
 
@@ -407,18 +369,7 @@ export function openContentIndexDialog(items, opts) {
                 }
             ];
         }
-        if (phase === 'running') {
-            return [
-                { label: 'Close', icon: 'close', attrs: { 'data-testid': 'content-index-close' }, onclick: function () { Dialog.close(); } },
-                {
-                    label: stopRequested ? 'Stopping…' : 'Stop', icon: 'stop', destructive: true,
-                    disabled: stopRequested,
-                    attrs: { 'data-testid': 'content-index-stop' },
-                    onclick: function () { stop(); }
-                }
-            ];
-        }
-        return [{ label: 'Close', icon: 'check', primary: true, attrs: { 'data-testid': 'content-index-close' }, onclick: function () { Dialog.close(); } }];
+        return [];
     }
 
     Dialog.open({
@@ -426,7 +377,7 @@ export function openContentIndexDialog(items, opts) {
         size: 'md',
         content: { view: renderContent },
         actions: { view: actions },
-        // Closing mid-run keeps it going: the outcome arrives as a toast and the returned promise still resolves.
+        // Run closes the dialog itself (phase 'started'), so only a close before Run resolves null.
         onClose: function () { if (phase === 'setup') settle(null); }
     });
     return runPromise;

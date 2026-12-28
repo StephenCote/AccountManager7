@@ -1452,6 +1452,11 @@ function newObjectPage() {
                 objectId = newId;
                 objectType = newType;
                 objectNew = false;
+                // Drop the previous object's instance too, as onremove does before a fresh oninit: loadEntity
+                // nulls entity but not inst, so the next render drew the old instance's chrome against a null
+                // entity and Mithril failed mid-update (no tab bar, no favorite) on a direct A->B jump.
+                inst = null;
+                loadError = null;
                 pinst = {};
                 foreignData = {};
                 valuesState = {};

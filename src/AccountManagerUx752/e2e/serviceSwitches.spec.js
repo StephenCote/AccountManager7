@@ -1,5 +1,5 @@
 /**
- * Deployment service switches (scratch/service-switches/plan.md) — REST contract + Ux752 behaviour, live.
+ * Deployment service switches (aiDocs/ServiceSwitchesPlan.md) — REST contract + Ux752 behaviour, live.
  *
  * Seven switches (llm, sd, face, tag, voice.tts, voice.stt, embedding), each the boolean `enabled` on a /System
  * /Library/Connections system.connection record, default OFF. This spec:

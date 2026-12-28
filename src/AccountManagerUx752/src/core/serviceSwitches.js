@@ -1,5 +1,5 @@
 /**
- * Deployment service switches (scratch/service-switches/plan.md; aiDocs/ServiceStatusDesign.md).
+ * Deployment service switches (aiDocs/ServiceSwitchesPlan.md; aiDocs/ServiceStatusDesign.md).
  *
  * Seven deployment-level on/off switches, each the boolean `enabled` on a /System `/Library/Connections`
  * system.connection record named after the service. Default OFF (fail-closed). llm has a second tier

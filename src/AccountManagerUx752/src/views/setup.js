@@ -126,7 +126,7 @@ let state = {
     /// service status) instead of redirecting straight to sign-in.
     result: null,
     /// Service switches the operator ticked ({name: true}). Every box starts UNCHECKED: services are off
-    /// until switched on (scratch/service-switches/plan.md). `serviceList` is what GET /rest/setup/state
+    /// until switched on (aiDocs/ServiceSwitchesPlan.md). `serviceList` is what GET /rest/setup/state
     /// reported, else the built-in seven.
     services: {},
     serviceList: SETUP_SERVICES.slice()

@@ -144,3 +144,124 @@ test.describe('Detect from Model', () => {
         await page.locator('.am7-dialog-footer button:has-text("Cancel")').last().click();
     });
 });
+
+/// Regression (2026-12-28): Detect from Model + Save changes ONLY the open chat config. Two throwaway configs in
+/// ~/Chat share the fixture's connection and start at num_ctx 8192; A is detected, applied and saved; B is then opened
+/// in the same page session (the object view reuses its state between objects) and both are read back from the
+/// server with the cache off. Each config's chatOptions is its own embedded copy in its own row.
+test.describe('Detect from Model — scope', () => {
+    let shared, dir, conn, a, b;
+    const fields = ['id', 'objectId', 'name', 'chatOptions'];
+
+    async function readOpts(ctx, oid) {
+        let r = await ctx.post(REST + '/model/search', {
+            data: {
+                schema: 'io.query', type: 'olio.llm.chatConfig', cache: false, request: fields,
+                fields: [
+                    { name: 'objectId', comparator: 'equals', value: oid },
+                    { name: 'organizationId', comparator: 'equals', value: dir.organizationId }
+                ]
+            }
+        });
+        expect(r.ok()).toBeTruthy();
+        let body = await r.json();
+        return body.results[0].chatOptions;
+    }
+
+    async function createCfg(ctx, name) {
+        let r = await ctx.post(REST + '/model', {
+            data: {
+                schema: 'olio.llm.chatConfig', name: name, groupId: dir.id, groupPath: dir.path,
+                model: 'goekdenizguelmez/JOSIEFIED-Qwen3:8b', connection: { schema: 'system.connection', id: conn.id },
+                chatOptions: { schema: 'olio.llm.chatOptions', num_ctx: 8192, max_tokens: 4096, temperature: 0.9 }
+            }
+        });
+        expect(r.ok(), 'create ' + name + ': ' + r.status()).toBeTruthy();
+        return await r.json();
+    }
+
+    async function uiNumCtx(page) {
+        return await page.evaluate(() => {
+            const lbl = document.querySelector('label[for="num_ctx"]');
+            const box = lbl && lbl.parentElement;
+            const inp = box && (box.querySelector('input[type="number"]') || box.querySelector('input'));
+            return inp ? Number(inp.value) : null;
+        });
+    }
+
+    async function openOptions(page, oid) {
+        await page.goto('/#!/view/olio.llm.chatConfig/' + oid);
+        await page.waitForFunction((o) => window.location.hash.includes(o), oid, { timeout: 15000 });
+        await page.locator('.form-tab-bar button:has-text("Options")').first().click();
+        await expect(page.getByRole('button', { name: /Detect from Model/ }).first()).toBeVisible({ timeout: 10000 });
+    }
+
+    test.beforeAll(async ({ request }) => {
+        shared = await ensureSharedTestUser(null);
+        let name = await ensureChatConfig(request, null);
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        dir = await ensurePath(ctx, 'auth.group', 'data', '~/Chat');
+        let r = await ctx.post(REST + '/model/search', {
+            data: {
+                schema: 'io.query', type: 'olio.llm.chatConfig', cache: false, request: ['id', 'connection'],
+                fields: [
+                    { name: 'name', comparator: 'equals', value: name },
+                    { name: 'groupId', comparator: 'equals', value: dir.id },
+                    { name: 'organizationId', comparator: 'equals', value: dir.organizationId }
+                ]
+            }
+        });
+        conn = (await r.json()).results[0].connection;
+        let stamp = Date.now();
+        a = await createCfg(ctx, 'detect-scope-A-' + stamp);
+        b = await createCfg(ctx, 'detect-scope-B-' + stamp);
+        await ctx.dispose();
+    });
+
+    test.afterAll(async () => {
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        for (const c of [a, b]) {
+            if (c && c.objectId) await ctx.delete(REST + '/model/olio.llm.chatConfig/' + c.objectId);
+        }
+        await ctx.dispose();
+    });
+
+    test('Apply + Save on A leaves B untouched (server and UI)', async ({ page }) => {
+        // The direct A->B jump used to throw inside Mithril's update (B rendered without tab bar or favorite) -
+        // fail on any script error, not only on the values.
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(String(err)));
+        page.on('console', (msg) => { if (msg.type() === 'error' && /TypeError|ReferenceError/.test(msg.text())) pageErrors.push(msg.text()); });
+        await requireServices(test, ['llm']);
+        await attachSharedSession(page, shared);
+        await openOptions(page, a.objectId);
+        expect(await uiNumCtx(page)).toBe(8192);
+        await page.getByRole('button', { name: /Detect from Model/ }).first().click();
+        await expect(page.locator('[data-testid="model-detect-status"]')).toContainText('-token window', { timeout: 15000 });
+        await page.locator('[data-testid="model-detect-apply"]').click();
+        await expect(page.locator('[data-testid="model-detect-dialog"]')).toHaveCount(0, { timeout: 5000 });
+        expect(await uiNumCtx(page)).toBe(40960);
+        await page.locator('.result-nav button:has(span:text-is("save"))').first().click();
+        await expect(page.getByText('Saved!').first()).toBeVisible({ timeout: 10000 });
+
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        let oa = await readOpts(ctx, a.objectId);
+        let ob = await readOpts(ctx, b.objectId);
+        console.log('[model-detect-scope] A=' + JSON.stringify(oa) + ' B=' + JSON.stringify(ob));
+        expect(oa.num_ctx, 'A saved with the model window').toBe(40960);
+        // Embedded options are stored without fields at their model default (num_ctx 8192, max_tokens 4096), so an
+        // absent field reads as the default.
+        expect(ob.num_ctx ?? 8192, 'B unchanged on the server').toBe(8192);
+        expect(ob.max_tokens ?? 4096).toBe(4096);
+        expect(ob.top_k, 'B did not get the model sampling').toBeUndefined();
+        expect(ob.temperature).toBe(0.9);
+        await ctx.dispose();
+
+        await openOptions(page, b.objectId);
+        expect(await uiNumCtx(page), 'B unchanged in the UI').toBe(8192);
+        expect(pageErrors, 'no script errors across the A->B jump').toEqual([]);
+    });
+});

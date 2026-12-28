@@ -9,7 +9,7 @@
  *            /System administrators; this view only renders what it was given and never synthesizes a row.
  *   Table 2: Connections — every system.connection the caller can read, with per-row Test / Deep.
  *
- *   Service switches (scratch/service-switches/plan.md): seven deployment on/off switches (llm, sd, face, tag,
+ *   Service switches (aiDocs/ServiceSwitchesPlan.md): seven deployment on/off switches (llm, sd, face, tag,
  *            voice.tts, voice.stt, embedding), default OFF. Each deployment row whose name IS a switch name gets an
  *            On/Off toggle; llm and voice.stt have no deployment check, so they appear as switch-only rows (only
  *            when the server reported switches — nothing is synthesized from a guess). The toggle is enabled only

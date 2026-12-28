@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Deployment service switches (scratch/service-switches/plan.md, Ux752 section): the shared pure module
+ * Deployment service switches (aiDocs/ServiceSwitchesPlan.md, Ux752 section): the shared pure module
  * (core/serviceSwitches.js), the Service Status client + view additions (switch column, switch-only rows,
  * disabled chip, Test/Deep disabled, toggle then re-run, /System-only toggling), the banner's "disabled is not
  * degraded" invariant, the setup wizard's Services payload, the generic connection editor's `enabled`

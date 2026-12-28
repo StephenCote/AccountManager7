@@ -9,6 +9,7 @@
  */
 import m from 'mithril';
 import { applicationPath } from '../core/config.js';
+import { indexRunsSection, listRuns } from '../workflows/indexRuns.js';
 
 let _data = null;
 let _loaded = false;
@@ -190,7 +191,11 @@ function inlineView() {
                 onclick: fetchActive
             }, m("span", { class: "material-symbols-outlined", style: "font-size: 18px;" }, "refresh"))
         ]),
-        isEmpty
+        /// This tab's content-index runs (client-side registry, workflows/indexRuns.js) — the same runs as the page dock.
+        indexRunsSection(SECTION),
+        isEmpty && listRuns().length
+            ? null
+            : isEmpty
             ? m("div", { class: "text-gray-500 text-center py-4" },
                 !_loaded ? "Loading…" : (_data ? "No active requests" : "LLM status unavailable"))
             : [

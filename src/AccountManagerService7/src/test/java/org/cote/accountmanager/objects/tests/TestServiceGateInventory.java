@@ -13,7 +13,7 @@ import java.util.List;
 
 import org.junit.Test;
 
-/// Gate-coverage INVENTORY for the deployment service switches (scratch/service-switches/plan.md, Tests). A fixed,
+/// Gate-coverage INVENTORY for the deployment service switches (aiDocs/ServiceSwitchesPlan.md, Tests). A fixed,
 /// hand-maintained list of every gated entry point; for each one this test locates the method in the SOURCE file,
 /// extracts its body by brace matching, and fails if
 ///   (a) the method can no longer be found (renamed/moved - update the list deliberately), or

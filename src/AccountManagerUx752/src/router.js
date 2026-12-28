@@ -25,6 +25,7 @@ import { startPolling, stopPolling } from './components/notifications.js';
 import { contextMenuComponent } from './components/contextMenu.js';
 import { ObjectPicker } from './components/picker.js';
 import { serviceStatusBanner } from './components/serviceStatusBanner.js';
+import { IndexRunDock } from './workflows/indexRuns.js';
 import './components/breadcrumb.js'; // registers page.components.breadCrumb
 
 // --- Performance: guard components skip re-render when state unchanged ---
@@ -69,6 +70,8 @@ const OverlayGuard = {
         return [
             m(contextMenuComponent),
             page.authenticated() ? m(serviceStatusBanner.component) : null,
+            // Content-index runs (Embeddings, Summary & PageIndex) after their dialog closes: non-modal, every page.
+            page.authenticated() ? m(IndexRunDock) : null,
             page.loadToast(),
             page.components.dialog.loadDialogs()
         ];
@@ -165,6 +168,11 @@ const routes = {
     "/view/:type/:objectId": {
         oninit: function (v) { objectPageControl.view.oninit(v); },
         oncreate: function (v) { if (objectPageControl.view.oncreate) objectPageControl.view.oncreate(v); },
+        /// Same route, different :objectId (a picker View button, a link, a typed URL) reuses this component, so oninit
+        /// does not run again. objectPage's onbeforeupdate detects the new objectId and reloads; without this passthrough
+        /// the page kept showing - and Save kept writing - the previous object (found 2026-12-28: Detect from Model on
+        /// config A, then opening config B, showed A and would have saved A). Returns undefined, so the redraw proceeds.
+        onbeforeupdate: function (v) { objectPageControl.view.onbeforeupdate(v); },
         onremove: function () { objectPageControl.view.onremove(); },
         view: function (vnode) {
             try {

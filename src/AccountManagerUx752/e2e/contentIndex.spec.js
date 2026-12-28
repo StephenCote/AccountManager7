@@ -134,30 +134,40 @@ test.describe('Content index dialog — wiring + embeddings step (no LLM)', () =
         await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'false');
 
         // The chat config is always shown: disabled while Summary is off, enabled when it is on, and it resolves the
-        // library default (contentAnalysis first). Neither toggling it nor starting the run resizes the dialog.
+        // library default (contentAnalysis first). Toggling Summary does not resize the dialog.
         let dlg = page.locator('[data-testid="content-index-dialog"]');
         let cfg = page.locator('[data-testid="content-index-chatconfig"]');
         await expect(cfg).toBeVisible();
         await expect(cfg).toHaveAttribute('aria-disabled', 'true');
         await expect(cfg).not.toContainText('Resolving', { timeout: 15000 });
         await expect(cfg).toContainText(/contentAnalysis|generalChat/);
-        await expect(page.locator('[data-testid="content-index-progress"]')).toBeVisible();
-        let h0 = (await dlg.boundingBox()).height;
+        let h0 = Math.round((await dlg.boundingBox()).height);
         await isOn(page, 'summary').click();
         await expect(isOn(page, 'summary')).toHaveAttribute('aria-checked', 'true');
         await expect(cfg).not.toHaveAttribute('aria-disabled', 'true');
-        expect((await dlg.boundingBox()).height, 'dialog height unchanged by turning Summary on').toBe(h0);
+        expect(Math.round((await dlg.boundingBox()).height), 'dialog height unchanged by turning Summary on').toBe(h0);
         await isOn(page, 'summary').click();
         await expect(cfg).toHaveAttribute('aria-disabled', 'true');
 
+        // Run hands the run to the page dock and closes the modal at once, so the page stays usable while it runs.
         await page.locator('[data-testid="content-index-run"]').click();
-        await expect(page.locator('[data-testid="content-index-row"]').first()).toBeVisible({ timeout: 10000 });
-        expect((await dlg.boundingBox()).height, 'dialog height unchanged by starting the run').toBe(h0);
+        await expect(page.locator('[data-testid="content-index-dialog"]')).toHaveCount(0);
+        let dock = page.locator('[data-testid="index-run-dock"]');
+        await expect(dock).toBeVisible();
+        await expect(dock.locator('[data-testid="content-index-row"]').first()).toBeVisible({ timeout: 10000 });
         await expect(stepCell(page, 'embeddings')).toHaveAttribute('data-status', 'done', { timeout: 60000 });
         await expect(page.locator('text=Indexing complete for')).toBeVisible({ timeout: 10000 });
+        await expect(dock.locator('[data-testid="index-run"]').first()).toHaveAttribute('data-phase', 'done');
         await expect(page.locator('[data-testid="content-index-row"] td[data-step="summary"]')).toHaveCount(0);
-        await page.locator('[data-testid="content-index-close"]').click();
-        await expect(page.locator('[data-testid="content-index-dialog"]')).toHaveCount(0);
+        // The run follows the user around (in-app navigation, no reload) and is listed in App > LLM Debug too.
+        await page.evaluate(() => { window.location.hash = '#!/app'; });
+        let dbg = page.locator('[data-testid="llm-debug-index-runs"]');
+        await expect(dbg).toBeVisible({ timeout: 10000 });
+        await expect(dbg.locator('td[data-step="embeddings"]').first()).toHaveAttribute('data-status', 'done');
+        await expect(dock).toBeVisible();
+        await dock.locator('[data-testid="index-run-dismiss"]').click();
+        await expect(dock).toHaveCount(0);
+        await expect(dbg).toHaveCount(0);
     });
 
     test('PageIndex tab Build Index opens the same dialog with only PageIndex checked', async ({ page }) => {
@@ -268,7 +278,7 @@ test.describe('Content index dialog — embeddings + summary (live LLM)', () => 
         let progress = await page.locator('[data-testid="content-index-progress"]').innerText();
         await expect(stepCell(page, 'summary'), progress).toHaveAttribute('data-status', 'done');
         await expect(page.locator('text=Indexing complete for').first()).toBeVisible({ timeout: 10000 });
-        await page.locator('[data-testid="content-index-close"]').click();
+        await page.locator('[data-testid="index-run-dismiss"]').click();
     }
 
     test('embeddings then summary; the summary note is created, and a second run replaces it', async ({ page }) => {

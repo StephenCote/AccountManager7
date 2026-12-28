@@ -25,7 +25,7 @@ const SETUP_SERVERS = [
 
 const SETUP_ORGANIZATIONS = ["/Public", "/Development"];
 
-/// The deployment service switches the setup page can turn on (scratch/service-switches/plan.md). Every
+/// The deployment service switches the setup page can turn on (aiDocs/ServiceSwitchesPlan.md). Every
 /// service is OFF until switched on, and the checkboxes start UNCHECKED; only checked names are sent, as
 /// `services: {name: true}` (an omitted name stays off, which is the server default anyway).
 const SETUP_SERVICES = SERVICE_SWITCH_NAMES.map(n => ({ key: n, label: serviceLabel(n) }));

@@ -30,7 +30,7 @@ import org.cote.accountmanager.schema.type.GroupEnumType;
 import org.cote.accountmanager.util.ServerConfigUtil;
 import org.junit.Test;
 
-/// Deployment service switches against the live am7db (scratch/service-switches/plan.md, Tests).
+/// Deployment service switches against the live am7db (aiDocs/ServiceSwitchesPlan.md, Tests).
 ///
 ///  1. A MISSING /System record reads OFF (fail-closed); setEnabled creates it, turns it on, then off.
 ///     Exercised on `face`, and only when its record is blank (no URL, no key) - otherwise Assume-skipped - so
