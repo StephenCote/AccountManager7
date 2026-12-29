@@ -5,6 +5,7 @@ import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 import { getFavoriteStyle } from '../components/decorator.js';
 import { renderIndexBadges } from '../components/contentIndexStatus.js';
+import { fieldHelpIcon } from '../components/fieldHelp.js';
 import { contentIndex, summarize, vectorize, pageIndex, reimage, reimageApparel, memberCloud, adoptCharacter, outfitBuilder, pictureBook, makeFact, startGameWithCharacter } from '../workflows/index.js';
 // Navigation is handled by router's pageLayout wrapper
 
@@ -1097,7 +1098,7 @@ function newObjectPage() {
         let show = am7view.showField(inst, fieldView);
         let lbl = fieldView.label || field.label || field.name;
         return m('div', { class: className }, [
-            m('label', { class: 'field-label' + (show ? '' : ' text-gray-300'), for: name }, lbl),
+            m('label', { class: 'field-label' + (show ? '' : ' text-gray-300'), for: name }, [lbl, fieldHelpIcon(fieldView, name)]),
             modelField(name, fieldView, field)
         ]);
     }
@@ -1390,6 +1391,15 @@ function newObjectPage() {
 
     // --- Keyboard shortcuts ---
 
+    /// Capture phase: runs before every bubble-phase document listener, so it sees whether a dialog was open
+    /// when Escape was pressed. Reads state only; never stops propagation.
+    let escapeHadDialog = false;
+    function onKeyDownCapture(e) {
+        if (e.key !== 'Escape') return;
+        let dlg = page.components && page.components.dialog;
+        escapeHadDialog = !!(dlg && typeof dlg.stackDepth === 'function' && dlg.stackDepth() > 0);
+    }
+
     function onKeyDown(e) {
         // Ctrl+S / Cmd+S => save
         if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -1399,6 +1409,11 @@ function newObjectPage() {
         }
         // Escape => cancel (only when not in an input/textarea to avoid interfering with dropdowns)
         if (e.key === 'Escape' && !e.target.closest('select')) {
+            /// An open dialog owns Escape. dialogCore and navigation.js both close it from their own document
+            /// listeners, in an order that depends on registration (navigation's can run before this one), so the
+            /// dialog may already be gone here; escapeHadDialog is captured before any of them run. Without
+            /// this, closing a dialog with Escape also cancelled the object view (history.back), losing edits.
+            if (escapeHadDialog) { escapeHadDialog = false; return; }
             doCancel();
             return;
         }
@@ -1467,9 +1482,11 @@ function newObjectPage() {
             }
         },
         oncreate: function () {
+            document.addEventListener('keydown', onKeyDownCapture, true);
             document.addEventListener('keydown', onKeyDown);
         },
         onremove: function () {
+            document.removeEventListener('keydown', onKeyDownCapture, true);
             document.removeEventListener('keydown', onKeyDown);
             entity = null; inst = null; tabIndex = 0; loadError = null; parentNew = false;
             fullMode = false; designMode = false;

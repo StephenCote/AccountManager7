@@ -600,6 +600,54 @@ public class TestPromptTemplate extends BaseTest {
 		}
 	}
 
+	/// Pins the condition behaviours the Ux752 prompt template help dialog documents
+	/// (AccountManagerUx752/src/components/promptTemplateHelp.js CONDITION_SYNTAX / CONDITION_GOTCHAS).
+	/// If one of these changes, update the dialog text with it.
+	@Test
+	public void TestConditionEvaluatorDocumentedBehaviour() {
+		OrganizationContext testOrgContext = getTestOrganization("/Development/PromptTemplate");
+		Factory mf = ioContext.getFactory();
+		BaseRecord testUser = mf.getCreateUser(testOrgContext.getAdminUser(), "ptTestUserCond", testOrgContext.getOrganizationId());
+		BaseRecord chatConfig = createBasicChatConfig(testUser, "PT Condition Doc " + UUID.randomUUID().toString());
+		assertNotNull("Chat config should not be null", chatConfig);
+		try {
+			chatConfig.set("memoryBudget", 800);
+			chatConfig.set("useNLP", true);
+			chatConfig.set("useJailBreak", false);
+			chatConfig.set("rating", ESRBEnumType.AO);
+			chatConfig.set("scene", null);
+		} catch (Exception e) {
+			fail("Could not set chatConfig fields: " + e.getMessage());
+		}
+
+		// Numeric comparison is not supported: "memoryBudget>0" is read as a field name, which does not exist.
+		assertFalse("memoryBudget>0 is unsupported and evaluates false", PromptConditionEvaluator.evaluate("memoryBudget>0", chatConfig));
+		assertTrue("memoryBudget truthy form works", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig));
+
+		// Unknown / misspelled field is false, not an error.
+		assertFalse("misspelled field evaluates false", PromptConditionEvaluator.evaluate("useNPL", chatConfig));
+
+		// Equality is case-insensitive; ==null matches an unset field.
+		assertTrue("rating==ao matches case-insensitively", PromptConditionEvaluator.evaluate("rating==ao", chatConfig));
+		assertTrue("scene==null matches an unset field", PromptConditionEvaluator.evaluate("scene==null", chatConfig));
+
+		// Negation covers the whole remaining piece: !rating==AO is not(rating==AO).
+		assertFalse("!rating==AO negates the comparison", PromptConditionEvaluator.evaluate("!rating==AO", chatConfig));
+
+		// OR splits before AND: useJailBreak&&useNLP||rating==AO is (useJailBreak&&useNLP)||rating==AO.
+		assertTrue("a&&b||c is (a&&b)||c", PromptConditionEvaluator.evaluate("useJailBreak&&useNLP||rating==AO", chatConfig));
+		// and useNLP||useJailBreak&&rating==E is useNLP||(useJailBreak&&rating==E).
+		assertTrue("a||b&&c is a||(b&&c)", PromptConditionEvaluator.evaluate("useNLP||useJailBreak&&rating==E", chatConfig));
+
+		// List size on an empty list.
+		assertFalse("episodes.size>0 false on an empty list", PromptConditionEvaluator.evaluate("episodes.size>0", chatConfig));
+		assertTrue("episodes.size<1 true on an empty list", PromptConditionEvaluator.evaluate("episodes.size<1", chatConfig));
+
+		// No chat config: every non-empty condition is false (the section is dropped); empty stays true.
+		assertFalse("any condition is false without a chat config", PromptConditionEvaluator.evaluate("!useJailBreak", null));
+		assertTrue("empty condition is true without a chat config", PromptConditionEvaluator.evaluate("", null));
+	}
+
 	@Test
 	public void TestTemplateModelSchema() {
 		logger.info("Test: Prompt Template model schema validation");

@@ -17,6 +17,7 @@ import m from 'mithril';
 import { am7model } from './model.js';
 import { PageIndexTree } from '../components/pageIndexTree.js';
 import * as modelDetect from './modelDetect.js';
+import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
 
     /// Forms are keyed by the model's SIMPLE name (model.js prepareInstance: am7model.forms[schema.split(".").pop()],
     /// views/object.js setInst, tableListEditor/tableEntry persist paths) — e.g. auth.group → forms.group — never
@@ -5091,8 +5092,14 @@ import * as modelDetect from './modelDetect.js';
                 }
             },
             priority: { layout: "third" },
-            condition: { layout: "full", label: "Condition (e.g. useNLP, memoryBudget, episodes.size>0)" },
-            lines: { layout: "full", format: "textlist" }
+            condition: {
+                layout: "full", label: "Condition (e.g. useNLP, memoryBudget, episodes.size>0)",
+                help: { title: "Condition syntax and fields", open: function() { openPromptTemplateHelp("conditions"); } }
+            },
+            lines: {
+                layout: "full", format: "textlist",
+                help: { title: "Supported tokens", open: function() { openPromptTemplateHelp("tokens"); } }
+            }
         }
     };
     forms.promptTemplate = {
@@ -5111,7 +5118,10 @@ import * as modelDetect from './modelDetect.js';
             extends: { layout: "third", label: "Extends (parent template name)" },
             templateVersion: { layout: "third", label: "Version" },
             sectionOrder: { layout: "full", format: "textlist", label: "Section Order" },
-            sections: { format: "table", layout: "full", form: forms.promptSection }
+            sections: {
+                format: "table", layout: "full", form: forms.promptSection,
+                help: { title: "Prompt template reference: conditions and tokens", open: function() { openPromptTemplateHelp("conditions"); } }
+            }
         },
         forms: ["groupinfo", "attributes"]
     };

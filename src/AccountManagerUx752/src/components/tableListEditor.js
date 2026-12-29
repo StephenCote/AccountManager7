@@ -8,6 +8,7 @@
 import m from 'mithril';
 import { am7model } from '../core/model.js';
 import { am7view } from '../core/view.js';
+import { fieldHelpIcon } from './fieldHelp.js';
 
 function getClient() { return am7model._client; }
 function getPage() { return am7model._page; }
@@ -629,7 +630,7 @@ function renderEditorPanel(fs, id, tableForm, tableType, ctx) {
         }
 
         formFields.push(m("div", { class: layoutClass }, [
-            m("label", { class: "block text-xs font-medium text-gray-500 dark:text-gray-400 mb-0.5", for: inputName }, fieldLabel),
+            m("label", { class: "block text-xs font-medium text-gray-500 dark:text-gray-400 mb-0.5", for: inputName }, [fieldLabel, fieldHelpIcon(tableFieldView, fk)]),
             fieldContent
         ]));
     });
