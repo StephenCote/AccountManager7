@@ -8,6 +8,7 @@ import { vectorizeObject, CHUNK_TYPES } from './vectorize.js';
 import { buildPageIndex, stopPageIndex, activeBuild } from './pageIndex.js';
 import { pollJob, cancelJob } from './sceneExtractor.js';
 import { STEP_ORDER, STEP_LABELS, addRun, itemLabel } from './indexRuns.js';
+import { contentOps, invalidateStatus } from '../components/contentIndexStatus.js';
 
 /**
  * Embeddings, Summary & PageIndex — one dialog for the three content-indexing operations (2026-12-28).
@@ -54,19 +55,9 @@ const PAGE_INDEX_PHASES = {
     persist: 'saving'
 };
 
-/**
- * Which of the three operations a model supports. Pure.
- * PageIndex: models that opt in with `pageIndex: true` (data.data, data.note).
- * Embeddings and summary: those documents plus any `vectorize: true` model — both need string content.
- */
-export function contentOps(type) {
-    let mdl = type ? am7model.getModel(type) : null;
-    let doc = !!(mdl && mdl.pageIndex === true);
-    let vec = !!(mdl && mdl.vectorize === true);
-    let ops = { embeddings: doc || vec, summary: doc || vec, pageIndex: doc };
-    ops.any = ops.embeddings || ops.summary || ops.pageIndex;
-    return ops;
-}
+// contentOps (which of the three operations a model supports) lives in components/contentIndexStatus.js, so the
+// list decorator can use it without importing this module's dialog dependencies; re-exported here.
+export { contentOps };
 
 /** The ordered steps to run, given what the model supports and what was checked. Pure. */
 export function planSteps(ops, selected) {
@@ -267,6 +258,9 @@ export function openContentIndexDialog(items, opts) {
                     (rec.errors[it.objectId] = rec.errors[it.objectId] || []).push(STEP_LABELS[step] + ': ' + (r.error || 'failed'));
                 }
                 rec.current = null;
+                // A finished, failed or stopped step can all change what exists (a stopped PageIndex keeps the old one,
+                // a failed summary may leave a placeholder) — refetch rather than guess.
+                invalidateStatus(it.type, it.objectId);
                 m.redraw();
             }
         }

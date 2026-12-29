@@ -1,6 +1,7 @@
 import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
+import { invalidateStatus } from '../components/contentIndexStatus.js';
 
 /**
  * Rebuild-embeddings (vectorize) REST helpers. The options dialog moved to contentIndex.js (2026-12-28).
@@ -20,11 +21,15 @@ import { page } from '../core/pageClient.js';
 const CHUNK_TYPES = ['WORD', 'SENTENCE', 'CHAPTER'];
 
 async function vectorizeObject(type, objectId, chunkType, chunkSize) {
-    return await m.request({
-        method: 'GET',
-        url: am7client.base() + '/vector/vectorize/' + type + '/' + objectId + '/' + (chunkType || 'WORD').toUpperCase() + '/' + (chunkSize || 500),
-        withCredentials: true
-    });
+    try {
+        return await m.request({
+            method: 'GET',
+            url: am7client.base() + '/vector/vectorize/' + type + '/' + objectId + '/' + (chunkType || 'WORD').toUpperCase() + '/' + (chunkSize || 500),
+            withCredentials: true
+        });
+    } finally {
+        invalidateStatus(type, objectId); // list/object index badges refetch
+    }
 }
 
 /** Rebuild with a progress toast and an outcome toast. Returns true on success. */

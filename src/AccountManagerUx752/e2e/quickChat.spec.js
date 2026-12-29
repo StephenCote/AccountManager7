@@ -3,7 +3,8 @@
  * executeQuickChat), against the live stack as the shared test user (NEVER admin).
  *
  * Verified on the SERVER, not just in the DOM: the created chatRequest uses the library "Open Chat" config and
- * the "openChat" template, and its contextRefs hold exactly the objects that were on screen.
+ * the "memoryChat" template (2026-12-28; was openChat), its contextRefs hold exactly the objects that were on
+ * screen, and the chat view arrives with the sessions sidebar collapsed.
  *
  * NOT exercised here: the LLM reply. The WebSocket is stubbed (Docker nginx drops the session cookie on the
  * WS upgrade — troubleshooting.md), so the first message is asserted as sent by the client (user row rendered,
@@ -35,11 +36,11 @@ async function findSessionByPrefix(prefix) {
 async function sessionFacts(objectId) {
     let full = await (await api.get(REST + '/model/olio.llm.chatRequest/' + objectId + '/full')).json();
     let ctx = await (await api.get(REST + '/chat/context/' + objectId)).json();
-    let tpl = await (await api.get(REST + '/chat/library/template/openChat')).json();
+    let tpl = await (await api.get(REST + '/chat/library/template/memoryChat')).json();
     return {
         chatConfigName: ctx && ctx.chatConfig ? ctx.chatConfig.name : null,
         promptTemplateId: full && full.promptTemplate ? full.promptTemplate.objectId : null,
-        openChatTemplateId: tpl ? tpl.objectId : null,
+        memoryChatTemplateId: tpl ? tpl.objectId : null,
         contextRefIds: (ctx && ctx.contextRefs ? ctx.contextRefs : []).map(function (r) { return r.objectId; }).sort()
     };
 }
@@ -118,11 +119,12 @@ test.describe('top-menu quick chat', () => {
         created.sessions.push(rows[0].objectId);
         let f = await sessionFacts(rows[0].objectId);
         expect(f.chatConfigName).toBe('Open Chat');
-        expect(f.openChatTemplateId, 'library has an openChat template').toBeTruthy();
-        expect(f.promptTemplateId).toBe(f.openChatTemplateId);
+        expect(f.memoryChatTemplateId, 'library has a memoryChat template').toBeTruthy();
+        expect(f.promptTemplateId).toBe(f.memoryChatTemplateId);
         expect(f.contextRefIds).toEqual([note.objectId]);
 
-        // The new session is selected in the sidebar, and the composer is waiting on the reply.
+        // The sessions sidebar is collapsed on arrival; the new session is selected and the composer is waiting on the reply.
+        await expect(page.locator('[data-testid="chat-sessions-sidebar"]')).toHaveCount(0);
         await expect(page.locator('h2').first()).toContainText('QC obj ' + stamp);
         await expect(page.locator('text=Thinking...')).toBeVisible();
     });
@@ -206,7 +208,7 @@ test.describe('top-menu quick chat', () => {
         created.sessions.push(rows[0].objectId);
         let f = await sessionFacts(rows[0].objectId);
         expect(f.chatConfigName).toBe('Open Chat');
-        expect(f.promptTemplateId).toBe(f.openChatTemplateId);
+        expect(f.promptTemplateId).toBe(f.memoryChatTemplateId);
         expect(f.contextRefIds).toEqual([a.objectId, b.objectId].sort());
     });
 

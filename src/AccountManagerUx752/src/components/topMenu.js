@@ -74,7 +74,7 @@ function quickChatIcon() {
     }, m('span', { class: 'material-symbols-outlined', style: 'font-size:18px', 'aria-hidden': 'true' }, 'chat'));
 }
 
-/// The quick chat box: type and press Enter to start an Open Chat session in /chat with this text as the
+/// The quick chat box: type and press Enter to start an Open Chat (memoryChat template) session in /chat with this text as the
 /// first message, attaching the object being viewed or the checked list rows when they are a supported type
 /// (chat/quickChat.js). Uncontrolled, and its attachment hint is written to the DOM on focus, so typing never
 /// needs a nav redraw (router.js NavGuard); only the icon pulse does, via menuVersion(). Hidden in the chat view itself and when the chat feature is off.

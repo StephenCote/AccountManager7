@@ -11,6 +11,7 @@ import { am7model } from '../core/model.js';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 import { applicationPath } from '../core/config.js';
+import { renderIndexBadges, statusRevision } from './contentIndexStatus.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -408,6 +409,11 @@ function getTabularRow(ctl, p, idx, map) {
             return m("td", { class: cw }, (parseInt(ctl.pagination.pages().startRecord) + 1) + idx);
         }
 
+        else if (h == "name") {
+            // Embeddings / summary / PageIndex present? (only for models that support them; '' otherwise)
+            return m("td", { class: cw }, [getFormattedValue(ctl, p, h), renderIndexBadges(p[am7model.jsonModelKey] || ctl.listType, p)]);
+        }
+
         return m("td", { class: cw }, getFormattedValue(ctl, p, h));
     }));
 }
@@ -451,13 +457,14 @@ const TabularMemo = {
         let pg = vnode.attrs.ctl.pagination.pages();
         let k = { data: vnode.attrs.rset, sort: pg.sort, order: pg.order,
             start: pg.startRecord, type: vnode.attrs.ctl.listType, checked: checkedKey(pg),
-            fav: page.favoritesRevision ? page.favoritesRevision() : 0 };
+            fav: page.favoritesRevision ? page.favoritesRevision() : 0, idx: statusRevision() };
         let prev = vnode.state.memo;
         // `fav` must be in the key: the row heart (_favorite) toggles page favorites state, which is not
         // part of rset — without it the memo skipped the redraw and the heart looked unclickable.
+        // `idx` likewise: the name cell's index badges fill in when the batched status request returns.
         if (prev && prev.data === k.data && prev.sort === k.sort &&
             prev.order === k.order && prev.start === k.start &&
-            prev.type === k.type && prev.checked === k.checked && prev.fav === k.fav) {
+            prev.type === k.type && prev.checked === k.checked && prev.fav === k.fav && prev.idx === k.idx) {
             return false;
         }
         vnode.state.memo = k;
@@ -489,7 +496,7 @@ function getGridListItem(ctl, p) {
     let title = "";
     let footer = "";
     if (showInfo) {
-        title = m("p", { class: "card-title" }, p.name);
+        title = m("p", { class: "card-title" }, [p.name, renderIndexBadges(p[am7model.jsonModelKey] || ctl.listType, p)]);
         if (ctl.showIconFooter) footer = m("p", { class: "card-footer" }, 'footer');
     }
 
@@ -594,9 +601,9 @@ const GridMemo = {
         let ctl = vnode.attrs.ctl;
         let pg = ctl.pagination.pages();
         let data = pg.pageResults[pg.currentPage];
-        let k = { data, gridMode: ctl.gridMode, info: ctl.info, checked: checkedKey(pg) };
+        let k = { data, gridMode: ctl.gridMode, info: ctl.info, checked: checkedKey(pg), idx: statusRevision() };
         if (_gridState && _gridState.data === k.data && _gridState.gridMode === k.gridMode &&
-            _gridState.info === k.info && _gridState.checked === k.checked) {
+            _gridState.info === k.info && _gridState.checked === k.checked && _gridState.idx === k.idx) {
             return false;
         }
         _gridState = k;

@@ -2,9 +2,10 @@
  * @vitest-environment jsdom
  *
  * Top-menu quick chat (chat/quickChat.js + features/chat.js executeQuickChat): what gets attached from the
- * current page, and that the chat view creates an Open Chat session with the openChat template, attaches to
- * THAT session, selects it and sends the text as the first message. Only the network (m.request,
- * am7client.getFull, ConversationManager.refresh, LLMConnector.streamChat) is stubbed.
+ * current page, and that the chat view creates an Open Chat session with the memoryChat template (openChat when the
+ * library has no memoryChat), collapses the sessions sidebar, attaches to THAT session, selects it and sends the
+ * text as the first message. Only the network (m.request, am7client.getFull, ConversationManager.refresh,
+ * LLMConnector.streamChat) is stubbed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import m from 'mithril';
@@ -14,9 +15,11 @@ import { quickChat } from '../chat/quickChat.js';
 import { ConversationManager } from '../chat/ConversationManager.js';
 import { LLMConnector } from '../chat/LLMConnector.js';
 import { ContextPanel } from '../chat/ContextPanel.js';
-import { executeQuickChat, quickChatName, renderInput, _setFirstMessagePollMs } from '../features/chat.js';
+import { executeQuickChat, quickChatName, renderInput, _setFirstMessagePollMs, _sessionsOpen } from '../features/chat.js';
 
 let requests = [];
+/// When true the library has no memoryChat template (GET returns null), to exercise the openChat fallback.
+let noMemoryChat = false;
 /// What GET /rest/chat/context/{id} reports; tests flip it to simulate a summary finishing.
 let contextReply = {};
 let spies = [];
@@ -99,6 +102,7 @@ describe('executeQuickChat', () => {
             requests.push(opts);
             let url = (opts && opts.url) || '';
             if (/\/rest\/chat\/library\/chat\/Open%20Chat$/.test(url)) return Promise.resolve({ schema: 'olio.llm.chatConfig', objectId: 'cc-open', name: 'Open Chat' });
+            if (/\/rest\/chat\/library\/template\/memoryChat$/.test(url)) return Promise.resolve(noMemoryChat ? null : { schema: 'olio.llm.promptTemplate', objectId: 'pt-memory', name: 'memoryChat' });
             if (/\/rest\/chat\/library\/template\/openChat$/.test(url)) return Promise.resolve({ schema: 'olio.llm.promptTemplate', objectId: 'pt-open', name: 'openChat' });
             if (/\/rest\/chat\/new$/.test(url)) return Promise.resolve({ schema: 'olio.llm.chatRequest', objectId: 'cr-new', name: opts.body.name, chatConfig: { objectId: 'cc-open' } });
             if (/\/rest\/chat\/context\/attach$/.test(url)) return Promise.resolve({ attached: true });
@@ -119,7 +123,21 @@ describe('executeQuickChat', () => {
         ContextPanel.clear();
     });
 
-    it('creates an Open Chat + openChat session, attaches to the new session id, and sends the text first', async () => {
+    it('uses the openChat template when the library has no memoryChat', async () => {
+        noMemoryChat = true;
+        try {
+            ConversationManager.onSelect(function (obj) { return import('../features/chat.js').then(function (mod) { mod.pickSession(obj); }); });
+            await executeQuickChat({ text: 'Fallback please', attachments: [] });
+            let create = requests.find(function (r) { return /\/rest\/chat\/new$/.test(r.url); });
+            expect(create.body.promptTemplate).toEqual({ objectId: 'pt-open' });
+        } finally {
+            noMemoryChat = false;
+        }
+    });
+
+    it('creates an Open Chat + memoryChat session, collapses the sessions sidebar, attaches to the new session id, and sends the text first', async () => {
+        _sessionsOpen(true);
+        expect(_sessionsOpen()).toBe(true);
         let picked = [];
         ConversationManager.onSelect(function (obj) { picked.push(obj); return import('../features/chat.js').then(function (mod) { mod.pickSession(obj); }); });
         let req = await executeQuickChat({ text: 'Summarize these for me', attachments: [
@@ -131,8 +149,9 @@ describe('executeQuickChat', () => {
         let create = requests.find(function (r) { return /\/rest\/chat\/new$/.test(r.url); });
         expect(create.method).toBe('POST');
         expect(create.body.chatConfig).toEqual({ objectId: 'cc-open' });
-        expect(create.body.promptTemplate).toEqual({ objectId: 'pt-open' });
+        expect(create.body.promptTemplate).toEqual({ objectId: 'pt-memory' });
         expect(create.body.promptConfig).toBeUndefined();
+        expect(_sessionsOpen()).toBe(false);
         expect(create.body.name.startsWith('Summarize these for me ')).toBe(true);
 
         let attaches = requests.filter(function (r) { return /\/rest\/chat\/context\/attach$/.test(r.url); }).map(function (r) { return r.body; });

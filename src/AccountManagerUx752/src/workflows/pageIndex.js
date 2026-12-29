@@ -2,6 +2,7 @@ import m from 'mithril';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 import { pollJob, cancelJob, listJobs } from './sceneExtractor.js';
+import { invalidateStatus } from '../components/contentIndexStatus.js';
 
 /**
  * PageIndex build/stop/reattach helpers. The build endpoint takes no chunk-type args (PageIndex
@@ -85,6 +86,7 @@ async function buildPageIndex(type, objectId, onProgress) {
         return { built: built, cancelled: cancelled, error: (job.status === 'failed' ? (job.error || 'Build failed') : null) };
     } finally {
         delete active[k];
+        invalidateStatus(type, objectId); // list/object index badges refetch
         m.redraw();
     }
 }
@@ -109,11 +111,15 @@ async function stopPageIndex(type, objectId) {
 
 /** Raw delete call (no dialog). */
 async function deletePageIndex(type, objectId) {
-    return await m.request({
-        method: 'DELETE',
-        url: am7client.base() + '/pageIndex/' + type + '/' + objectId,
-        withCredentials: true
-    });
+    try {
+        return await m.request({
+            method: 'DELETE',
+            url: am7client.base() + '/pageIndex/' + type + '/' + objectId,
+            withCredentials: true
+        });
+    } finally {
+        invalidateStatus(type, objectId);
+    }
 }
 
 /** Run a build with a progress toast carrying a Stop action, and report the outcome. */

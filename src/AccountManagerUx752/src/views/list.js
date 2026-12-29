@@ -16,6 +16,7 @@ import { ChatSetupWizard } from '../chat/ChatSetupWizard.js';
 import { exportGroup, checkGroupExport, downloadGroupExport } from '../workflows/groupExport.js';
 import { memberCloud } from '../workflows/memberCloud.js';
 import { contentOps, contentIndexList } from '../workflows/contentIndex.js';
+import { resetStatusCache } from '../components/contentIndexStatus.js';
 // Issue 1: PictureBook/ChapBook books (olio.pb.book) can be invalid/orphaned and are not
 // deletable through the generic delete path — route them through the dedicated reset endpoint,
 // which handles complete + incomplete books (including olio-principal-owned rows) and returns a
@@ -1473,6 +1474,9 @@ function newListControl() {
             // Issue 4: always bust the client+server cache on remount so newly-created records
             // are not hidden behind a stale am7client or server-side cached result set.
             pagination.pages().noCache = true;
+            // Index badges (embeddings / summary / PageIndex) refetch on remount too — an index built elsewhere
+            // (another tab, Console7) would otherwise stay hidden behind the session cache.
+            resetStatusCache();
             // Issue 4: when returning from a /new/ or /pnew/ create route, switch to id-descending
             // sort so the most recently-created record (highest numeric id) lands on page 1,
             // regardless of how many existing records sort before it alphabetically.

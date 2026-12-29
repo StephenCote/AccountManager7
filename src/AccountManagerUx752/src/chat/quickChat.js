@@ -2,7 +2,7 @@
  * quickChat — the top menu's "start a chat" box (components/topMenu.js).
  *
  * Same pattern as AnalysisManager: start() stores a pending request and routes to /chat; the chat view
- * (features/chat.js initChatView → executeQuickChat) creates an Open Chat session, attaches what was
+ * (features/chat.js initChatView → executeQuickChat) creates an Open Chat + memoryChat session, attaches what was
  * captured here and sends the text as the first message.
  *
  * Kept dependency-light on purpose: topMenu is in the eager core bundle, the chat feature is a lazy chunk,

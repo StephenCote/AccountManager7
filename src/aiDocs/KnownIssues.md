@@ -4406,3 +4406,14 @@ Mitigating, and why this is not simply closed as a leak (Stephen, 2026-12-23): a
 **Today, and in the in-progress Document AI work,** a document's summary is a `data.note` beside the document, named `"<schema> <objectId> - Summary"`, and its staleness metadata is a machine-readable **description prefix**: `am7-summary v1 sha256=<hash of name + content> src=<schema>:<objectId> | <name>`. Lookup is by that materialized name and the prefix is parsed back out — a fuzzy, string-keyed mechanism.
 
 **Intended.** A new summary model that **extends `data.note`** and carries every needed field explicitly (source content hash, source name, the chat/prompt config used, build time, etc.), and points at its source document through the **common reference model** (which carries the model type as well as the id), so the source is found by reference and no name-keyed lookup is needed. This is a refactor that hits **both server and Ux** (summary create / find / staleness check, chat citation summary injection, the Document AI front-load controls). **No migration** of existing name-keyed summaries is required (Stephen: ignore old ones). Until then, the description prefix is the interim mechanism.
+
+**Addendum 2026-12-28 — the content-index status badges depend on this.** `ContentIndexUtil.getStatus` (Objects7, behind
+`POST /rest/vector/status` and the Ux752 list/object badges) reports "has summary" by looking up the **current**
+`ChatUtil.getSummaryName(ref)` note — `"<schema> <name> - Summary"` in the requesting user's `~/Notes/Summaries` (the
+shipping code keys on the object's **name**, not its objectId). Consequences until this refactor lands: (1) renaming a
+document makes the badge read "no summary" while the old note still exists, and the next summary run creates a second
+note instead of replacing it; (2) the badge is **per user** — another user's summary of the same document is not shown;
+(3) a `[summary-pending]` placeholder counts as no summary. Stephen 2026-12-28: leave the rename case, note it here.
+Separately, `ChatUtil.getSummary` → `DocumentUtil.getRecord` → `PathUtil.makePath` **creates** `~/Notes/Summaries` as a
+side effect of a read (architecture.md "Read paths must not create"); `ContentIndexUtil` uses `findPath` instead and
+`TestContentIndexStatus.testStatusReadDoesNotCreateSummaryFolder` pins that. `getSummary` itself is unchanged.

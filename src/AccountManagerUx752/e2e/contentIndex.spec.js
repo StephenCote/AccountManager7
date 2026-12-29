@@ -299,3 +299,71 @@ test.describe('Content index dialog — embeddings + summary (live LLM)', () => 
         expect(second[0].objectId, 're-summarize replaces the note').not.toBe(first[0].objectId);
     });
 });
+
+/**
+ * Index status badges (components/contentIndexStatus.js + POST /rest/vector/status), 2026-12-28: list rows and the
+ * object toolbar show whether embeddings / a summary / a PageIndex already exist. No LLM — the embeddings step only.
+ */
+test.describe('Content index status badges (no LLM)', () => {
+    let shared, note, dir;
+
+    test.beforeAll(async () => {
+        shared = await ensureSharedTestUser(null);
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        // A fresh folder so the note is certainly on page 1 of the list.
+        let path = '~/Notes/IndexBadges-' + Date.now();
+        dir = await ensurePath(ctx, 'auth.group', 'data', path);
+        note = await createNote(ctx, path, 'indexBadges-' + Date.now(),
+            'Ilse Marr takes the Thursday ferry to Osk to read the harbor ledgers in the cold room under the customs house.');
+        await ctx.dispose();
+    });
+
+    test.beforeEach(async ({ page }) => { await attachSharedSession(page, shared); });
+
+    test('REST: batch status for an own fresh note, null for an unknown id, 400 for a bad body', async () => {
+        expect(note && note.objectId, 'note fixture').toBeTruthy();
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        let unknown = '00000000-0000-0000-0000-000000000000';
+        let r = await ctx.post(REST + '/vector/status', { data: [{ type: 'data.note', objectId: note.objectId }, { type: 'data.note', objectId: unknown }] });
+        expect(r.status()).toBe(200);
+        let body = await r.json();
+        expect(body[note.objectId]).toEqual({ embeddings: 0, summary: false, pageIndex: 0 });
+        expect(unknown in body).toBe(true);
+        expect(body[unknown]).toBeNull();
+        let bad = await ctx.post(REST + '/vector/status', { data: { type: 'data.note' } });
+        expect(bad.status()).toBe(400);
+        await ctx.dispose();
+    });
+
+    test('object toolbar badges flip to present after an embeddings run; the list row shows them too', async ({ page }) => {
+        await requireServices(test, ['embedding']);
+        expect(note && note.objectId, 'note fixture').toBeTruthy();
+        let badges = page.locator('[data-testid="index-badges-' + note.objectId + '"]');
+        let emb = badges.locator('[data-index-step="embeddings"]');
+
+        await page.goto('/#!/view/data.note/' + note.objectId);
+        await expect(badges).toBeVisible({ timeout: 15000 });
+        await expect(badges.locator('[data-index-step]')).toHaveCount(3);
+        await expect(emb).toHaveAttribute('data-present', 'false', { timeout: 10000 });
+        await expect(emb).toHaveAttribute('title', 'No embeddings');
+        await expect(badges.locator('[data-index-step="summary"]')).toHaveAttribute('data-present', 'false');
+        await expect(badges.locator('[data-index-step="pageIndex"]')).toHaveAttribute('data-present', 'false');
+
+        await hubButton(page).click();
+        await expect(page.locator('[data-testid="content-index-dialog"]')).toBeVisible({ timeout: 5000 });
+        await page.locator('[data-testid="content-index-run"]').click();
+        await expect(stepCell(page, 'embeddings')).toHaveAttribute('data-status', 'done', { timeout: 60000 });
+        // The run loop invalidates the object's status; the toolbar badge refetches without a reload.
+        await expect(emb).toHaveAttribute('data-present', 'true', { timeout: 10000 });
+        await expect(emb).toHaveAttribute('title', /^Embeddings: \d+ chunk\(s\)$/);
+        await page.locator('[data-testid="index-run-dismiss"]').first().click();
+
+        await page.goto('/#!/list/data.note/' + dir.objectId);
+        let rowBadges = page.locator('tr [data-testid="index-badges-' + note.objectId + '"]');
+        await expect(rowBadges).toBeVisible({ timeout: 15000 });
+        await expect(rowBadges.locator('[data-index-step="embeddings"]')).toHaveAttribute('data-present', 'true', { timeout: 10000 });
+        await expect(rowBadges.locator('[data-index-step="summary"]')).toHaveAttribute('data-present', 'false');
+    });
+});

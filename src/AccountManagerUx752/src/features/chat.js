@@ -2210,14 +2210,18 @@ function quickChatName(text) {
 }
 
 /**
- * Create an Open Chat session (library "Open Chat" config + "openChat" template), attach the captured
- * objects, select it and send the text as the first message. Exported for Vitest.
+ * Create a quick-chat session (library "Open Chat" config + "memoryChat" template, falling back to "openChat" —
+ * Stephen 2026-12-28: chatting into docs defaults to memoryChat, matching the New Chat dialog's pickDefaultTemplate),
+ * attach the captured objects, select it and send the text as the first message. The sessions sidebar is
+ * collapsed on arrival so the conversation has the width. Exported for Vitest.
  */
 async function executeQuickChat(qc) {
     if (!qc || !qc.text) return null;
+    sessionsOpen = false;
     let cc = await LLMConnector.resolveConfig("Open Chat");
     if (!cc) cc = await LLMConnector.resolveConfig("generalChat");
-    let pt = await LLMConnector.resolveTemplate("openChat");
+    let pt = await LLMConnector.resolveTemplate("memoryChat");
+    if (!pt) pt = await LLMConnector.resolveTemplate("openChat");
     if (!cc) {
         page.toast("error", "Quick chat: the \"Open Chat\" config was not found in the chat library.");
         ConversationManager.autoSelectFirst();
@@ -2256,7 +2260,10 @@ async function executeQuickChat(qc) {
 /// Exported for Vitest (src/test/chatToolbarOverflow.test.js): select a session and render the header /
 /// conversation panel / composer without mounting the whole route (whose oninit needs the chat library on
 /// the server).
-export { pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, confirmClearHistory, executeQuickChat, quickChatName, _setFirstMessagePollMs };
+export { pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, confirmClearHistory, executeQuickChat, quickChatName, _setFirstMessagePollMs, _sessionsOpen };
+
+/// Test hook: read (and optionally set) whether the sessions sidebar is open.
+function _sessionsOpen(v) { if (v !== undefined) sessionsOpen = !!v; return sessionsOpen; }
 
 // ── Route export ────────────────────────────────────────────────────
 

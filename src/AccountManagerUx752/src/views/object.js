@@ -4,6 +4,7 @@ import { am7view } from '../core/view.js';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 import { getFavoriteStyle } from '../components/decorator.js';
+import { renderIndexBadges } from '../components/contentIndexStatus.js';
 import { contentIndex, summarize, vectorize, pageIndex, reimage, reimageApparel, memberCloud, adoptCharacter, outfitBuilder, pictureBook, makeFact, startGameWithCharacter } from '../workflows/index.js';
 // Navigation is handled by router's pageLayout wrapper
 
@@ -1362,7 +1363,9 @@ function newObjectPage() {
             }, m('span', {
                 // Same heart + style as the list view's _favorite column (decorator.getFavoriteStyle).
                 class: 'material-symbols-outlined material-icons-24' + getFavoriteStyle(entity)
-            }, 'favorite')) : '')
+            }, 'favorite')) : ''),
+            // Embeddings / summary / PageIndex present? ('' for models that support none of them)
+            (!objectNew && entity ? m('span', { class: 'inline-flex items-center px-1' }, renderIndexBadges(objectType, entity, { size: 'md' })) : '')
         ];
 
         // Add form commands to toolbar

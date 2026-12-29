@@ -15,6 +15,7 @@ import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatUtil;
+import org.cote.accountmanager.olio.llm.ContentIndexUtil;
 import org.cote.accountmanager.olio.llm.SummarizeProgress;
 import org.cote.accountmanager.thread.AsyncJob;
 import org.cote.accountmanager.thread.AsyncJobLimitException;
@@ -189,6 +190,47 @@ public class VectorService {
 		catch(IllegalStateException e) {
 			return jsonError(422, e.getMessage());
 		}
+	}
+
+	public static final int STATUS_BATCH_MAX = 200;
+
+	/// Content-index status (embeddings / summary / PageIndex) for many objects in one call, so a list page asks once
+	/// rather than three times per row. Body: [{"type": "data.note", "objectId": "..."}, ...] (max STATUS_BATCH_MAX).
+	/// Response: {"<objectId>": {"embeddings": n, "summary": bool, "pageIndex": n}, ...}; an object the caller cannot
+	/// read (or that does not exist) maps to null — the two are deliberately indistinguishable. Read-only; see
+	/// ContentIndexUtil for what each value means (the summary is the CALLER's own summary note).
+	@RolesAllowed({"user"})
+	@POST
+	@Path("/status")
+	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
+	public Response contentIndexStatus(String json, @Context HttpServletRequest request){
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		JsonNode arr;
+		try {
+			arr = new ObjectMapper().readTree(json == null ? "" : json);
+		}
+		catch(Exception e) {
+			return jsonError(400, "Invalid request body: " + e.getMessage());
+		}
+		if(arr == null || !arr.isArray()) return jsonError(400, "Expected an array of {type, objectId}");
+		if(arr.size() > STATUS_BATCH_MAX) return jsonError(400, "At most " + STATUS_BATCH_MAX + " objects per request");
+		ObjectMapper om = new ObjectMapper();
+		com.fasterxml.jackson.databind.node.ObjectNode out = om.createObjectNode();
+		for(JsonNode it : arr) {
+			String type = it.hasNonNull("type") ? it.get("type").asText() : null;
+			String objectId = it.hasNonNull("objectId") ? it.get("objectId").asText() : null;
+			if(type == null || objectId == null || !type.matches("[A-Za-z\\.]+") || !objectId.matches("[0-9A-Za-z\\-]+")) {
+				return jsonError(400, "Each entry needs a valid type and objectId");
+			}
+			if(RecordFactory.getSchema(type) == null) {
+				out.putNull(objectId);
+				continue;
+			}
+			Map<String, Object> st = ContentIndexUtil.getStatus(user, type, objectId);
+			if(st == null) out.putNull(objectId);
+			else out.set(objectId, om.valueToTree(st));
+		}
+		return Response.status(200).entity(out.toString()).build();
 	}
 
 	/// Job/response body for a summary run. A cancelled run is a normal result; no summary (or the
