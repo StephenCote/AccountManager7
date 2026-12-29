@@ -121,6 +121,92 @@ async function readSession(page, sessionType, sessionId) {
     }, { sessionType, sessionId });
 }
 
+/// Seed `count` images tagged with the system character's name + a content tag, and a session whose assistant
+/// messages come from msgsFor(imageObjectIds, tagOnlyToken). Returns { sessionId, sessionType, imgs }.
+async function seedTaggedImagesAndSession(page, { name, ctag, count, msgsFor }) {
+    let tok = '${image.' + ctag + '}';
+    let imgB64 = fs.readFileSync(path.resolve(HERE, '..', 'public', 'media', 'maleModel.png')).toString('base64');
+    let seeded = await page.evaluate(async ({ cfgOid, promptOid, ctag, count, bobName, imgB64, name }) => {
+        let { am7client } = await import('/src/core/am7client.js');
+        let { am7model } = await import('/src/core/model.js');
+        let { am7chat } = await import('/src/chat/chatUtil.js');
+        let { page: pg } = await import('/src/core/pageClient.js');
+        let gal = await pg.makePath('auth.group', 'data', '~/Gallery/ImageNotesE2E');
+        let tagDir = await pg.makePath('auth.group', 'data', '~/Tags');
+        if (!gal || !tagDir) return { error: 'no gallery/tags dir' };
+        async function getTag(tagName) {
+            let q = am7client.newQuery('data.tag');
+            q.field('name', tagName); q.field('type', 'data.data'); q.cache(false);
+            let qr = await pg.search(q);
+            let t = qr && qr.results && qr.results.length ? qr.results[0] : null;
+            if (!t) {
+                let nt = am7model.newPrimitive('data.tag');
+                nt.name = tagName; nt.type = 'data.data'; nt.groupId = tagDir.id; nt.groupPath = tagDir.path;
+                t = await new Promise(r => am7client.create('data.tag', nt, r));
+            }
+            return t && t.objectId ? t : null;
+        }
+        let nameTag = await getTag(bobName);
+        let contentTag = await getTag(ctag);
+        if (!nameTag || !contentTag) return { error: 'tag create failed' };
+        let imgs = [];
+        for (let i = 0; i < count; i++) {
+            let d = am7model.newPrimitive('data.data');
+            d.name = ctag + '-' + i + '.png'; d.contentType = 'image/png'; d.groupId = gal.id; d.groupPath = gal.path;
+            d.dataBytesStore = imgB64;
+            let c = await new Promise(r => am7client.create('data.data', d, r));
+            if (!c || !c.objectId) return { error: 'image create failed ' + i };
+            for (let t of [nameTag, contentTag]) {
+                if (!await new Promise(r => am7client.member('data.tag', t.objectId, null, 'data.data', c.objectId, true, r))) return { error: 'tag member failed' };
+            }
+            imgs.push(c.objectId);
+        }
+        let req = await am7chat.getChatRequest(name, { objectId: cfgOid }, { objectId: promptOid });
+        if (!req) return { error: 'chat/new failed' };
+        return { imgs, reqOid: req.objectId };
+    }, { cfgOid: _cfg.objectId, promptOid: _prompt.objectId, ctag, count, bobName: 'Bob Notes' + RUN_TS, imgB64, name });
+    if (seeded.error) return seeded;
+    let contents = msgsFor(seeded.imgs, tok);
+    let out = await page.evaluate(async ({ reqOid, contents }) => {
+        let { am7client } = await import('/src/core/am7client.js');
+        let { am7model } = await import('/src/core/model.js');
+        let { am7view } = await import('/src/core/view.js');
+        let { page: pg } = await import('/src/core/pageClient.js');
+        let q0 = am7client.newQuery('olio.llm.chatRequest');
+        q0.field('objectId', reqOid); q0.cache(false);
+        q0.entity.request.push('id', 'objectId', 'session', 'sessionType');
+        let full = (await pg.search(q0)).results[0];
+        if (!full || !full.session) return { error: 'no session' };
+        let q = am7view.viewQuery(am7model.newInstance(full.sessionType));
+        q.field('id', full.session.id); q.cache(false); q.entity.request.push('messages');
+        let sess = (await pg.search(q)).results[0];
+        if (!sess.messages) sess.messages = [];
+        for (let c of contents) sess.messages.push({ schema: 'olio.llm.openai.openaiMessage', role: 'assistant', content: c });
+        if (!sess[am7model.jsonModelKey]) sess[am7model.jsonModelKey] = full.sessionType;
+        let patched = await pg.patchObject(sess);
+        am7client.clearCache(full.sessionType);
+        await Promise.resolve(am7client.clearCache('olio.llm.chatRequest', false));
+        return { sessionId: full.session.id, sessionType: full.sessionType, patched };
+    }, { reqOid: seeded.reqOid, contents });
+    if (out.error) return out;
+    return Object.assign(out, { imgs: seeded.imgs, tok });
+}
+
+/// Poll the stored session until the assistant message starting with `prefix` has its tag-only token rewritten to an
+/// objectId; returns that objectId.
+async function resolvedIdIn(page, setup, prefix, ctag, timeout) {
+    let id = null;
+    await expect.poll(async () => {
+        let msgs = await readSession(page, setup.sessionType, setup.sessionId);
+        let a = msgs ? msgs.find(mm => mm.role === 'assistant' && (mm.content || '').indexOf(prefix) === 0) : null;
+        if (!a) return null;
+        let mt = a.content.match(new RegExp('\\$\\{image\\.([0-9a-f-]{36})\\.' + ctag + '\\}'));
+        id = mt ? mt[1] : null;
+        return id;
+    }, { timeout, intervals: [2000] }).not.toBeNull();
+    return id;
+}
+
 test.describe('Chat image action notes (live backend)', () => {
 
     test.beforeEach(async ({ page }) => {
@@ -424,6 +510,51 @@ test.describe('Chat image action notes (live backend)', () => {
         expect(setup.imgs).toContain(ids[1]);
         await expect(page.locator('img[data-token-key^="' + ids[0] + '"]').first()).toBeVisible({ timeout: 20000 });
         await expect(page.locator('img[data-token-key^="' + ids[1] + '"]').first()).toBeVisible({ timeout: 20000 });
+    });
+
+    /// 2026-12-29 bug: the exclusion only covered images already in the SAME message, so a tag token in a later
+    /// message re-shared a picture the chat had already shown. Six images carry the tags and five are already
+    /// shown in earlier messages, so the later tag-only token must resolve to the sixth (no SD needed).
+    test('a tag token never re-shares an image already shown earlier in the conversation', async ({ page }) => {
+        test.setTimeout(240000);
+        let name = 'ImageConvDup-' + RUN_TS + '-' + Date.now().toString(36);
+        let ctag = 'e2econv' + RUN_TS + Date.now().toString(36);
+        // Six matching images, five already shown in earlier messages: only image 5 is new. (The old per-message
+        // exclusion picked at random among all six, so it passed this only by a 1-in-6 chance.)
+        let setup = await seedTaggedImagesAndSession(page, { name, ctag, count: 6, msgsFor: (imgs, tok) =>
+            imgs.slice(0, 5).map((oid, i) => 'Earlier ' + i + ' ${image.' + oid + '.' + ctag + '}').concat(['Later ' + tok]) });
+        expect(setup.error, JSON.stringify(setup)).toBeUndefined();
+        console.log('[image-conv] seeded ' + JSON.stringify(setup));
+        await selectSession(page, name);
+        let id = await resolvedIdIn(page, setup, 'Later ', ctag, 150000);
+        expect(setup.imgs.slice(0, 5), 'an image already shown earlier must not be reused').not.toContain(id);
+        expect(id, 'the one matching image not yet in the chat is picked').toBe(setup.imgs[5]);
+    });
+
+    /// The same, when the earlier image is the ONLY match: the later token must generate a new image (SD).
+    test('when the only matching image is already in the conversation, a new image is generated', async ({ page }) => {
+        await requireServices(test, ['sd']);
+        test.setTimeout(600000);
+        let name = 'ImageConvGen-' + RUN_TS + '-' + Date.now().toString(36);
+        let ctag = 'e2egen' + RUN_TS + Date.now().toString(36);
+        let setup = await seedTaggedImagesAndSession(page, { name, ctag, count: 1, msgsFor: (imgs, tok) => [
+            'Earlier ${image.' + imgs[0] + '.' + ctag + '}',
+            'Later ' + tok
+        ] });
+        expect(setup.error, JSON.stringify(setup)).toBeUndefined();
+        console.log('[image-gen] seeded ' + JSON.stringify(setup));
+        await selectSession(page, name);
+        let id = await resolvedIdIn(page, setup, 'Later ', ctag, 540000);
+        console.log('[image-gen] later token resolved to ' + id);
+        expect(id, 'the only matching image is already in the chat, so a NEW image is generated').not.toBe(setup.imgs[0]);
+        let gen = await page.evaluate(async (oid) => {
+            let { am7client } = await import('/src/core/am7client.js');
+            let d = await am7client.getFull('data.data', oid);
+            return d ? { objectId: d.objectId, contentType: d.contentType, groupPath: d.groupPath, name: d.name } : null;
+        }, id);
+        console.log('[image-gen] generated ' + JSON.stringify(gen));
+        expect(gen && gen.objectId, 'the generated image exists').toBe(id);
+        expect(String(gen.contentType || '')).toMatch(/^image\//);
     });
 
     /// 2026-12-28 regression: a tag token resolved for session A's character, the user switched to session B

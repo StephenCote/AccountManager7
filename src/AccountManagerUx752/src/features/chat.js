@@ -538,8 +538,14 @@ async function resolveChatImages(msgIndex) {
         if (!pending) break;
         attempted.set(pending.match, (attempted.get(pending.match) || 0) + 1);
 
+        /// Every image already in the conversation (any message), plus those resolved this pass, is excluded, so a tag
+        /// token never re-shares a picture the chat has already shown; when no other image matches the tags, resolve
+        /// falls through to generating a new one.
         let exclude = new Set(usedIds);
-        for (let token of tokens) if (token.id) exclude.add(token.id);
+        for (let cm of msgs) {
+            if (!cm || !cm.content || cm.content.indexOf("${image.") < 0) continue;
+            for (let token of am7imageTokens.parse(cm.content)) if (token.id) exclude.add(token.id);
+        }
 
         try {
             let resolved = await am7imageTokens.resolve(pending, character, { exclude: exclude });
