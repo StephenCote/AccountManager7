@@ -4,6 +4,7 @@
 	"description": "Phase 3 multi-aspect extraction. Extracts up to 4 typed memories per conversation segment (new_fact, decision, tension, relationship_change) in a single LLM call. Each aspect is independent — null is valid for any that don't apply. Net memory output is comparable to V2 (which extracts 1) when the segment is sparse, and richer (up to 4) when there's actual progression. The 'tension' / unresolved-question slot is the key addition — gives the LLM something concrete to build forward from on the next turn.",
 	"templateVersion": 1,
 	"role": "system",
+	"outputFormat": "multiAspect",
 	"sectionOrder": ["intro", "aspects", "format", "example", "context"],
 	"sections": [
 		{

@@ -494,6 +494,8 @@ public class ChatUtil {
 
 	/// --- Prompt Template Templates (new composable format) ---
 	private static final String PROMPT_TEMPLATE_TEMPLATE_PREFIX = "olio/llm/templates/promptTemplate.";
+	public static final String MEMORY_EXTRACTION_V2 = "memoryExtractionV2";
+	public static final String MEMORY_EXTRACTION_MULTI_ASPECT = "memoryExtractionMultiAspect";
 	private static final String[] PROMPT_TEMPLATE_TEMPLATE_NAMES = {
 		"contentAnalysis", "coding", "summary",
 		"pictureBook.extract-scenes", "pictureBook.extract-chunk", "pictureBook.extract-character",
@@ -513,11 +515,22 @@ public class ChatUtil {
 		/// templates/ as olio/llm/prompt.<name>.json and were never seeded, so no org had them in its
 		/// PromptTemplates library. prompt.magic8.json is deliberately NOT seeded: Magic8 loads its
 		/// director prompt dynamically when used, and the template is system-only by design.
-		"rpg", "openChat", "sms", "memoryChat"
+		"rpg", "openChat", "sms", "memoryChat",
+		/// Memory extraction (2026-12-29). Until then these were classpath-only (olio/llm/prompts/), so no org could
+		/// customize them. Chat.resolveExtractionTemplate reads the library copy first, then this resource.
+		MEMORY_EXTRACTION_V2, MEMORY_EXTRACTION_MULTI_ASPECT
 	};
+
 
 	public static String[] getPromptTemplateTemplateNames() {
 		return PROMPT_TEMPLATE_TEMPLATE_NAMES.clone();
+	}
+
+	/// The raw JSON of the shipped promptTemplate resource olio/llm/templates/promptTemplate.<name>.json, or null.
+	/// Unlike loadPromptTemplateTemplate this does not log a miss — callers with their own fallback chain use it.
+	public static String getPromptTemplateResource(String templateName) {
+		if (templateName == null || templateName.isBlank()) return null;
+		return ResourceUtil.getInstance().getResource(PROMPT_TEMPLATE_TEMPLATE_PREFIX + templateName + TEMPLATE_RESOURCE_SUFFIX);
 	}
 
 	public static BaseRecord loadPromptTemplateTemplate(String templateName) {

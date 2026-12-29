@@ -5683,7 +5683,7 @@ import * as modelDetect from './modelDetect.js';
             memoryExtractionPrompt: {
                 layout: "one",
                 label: "Memory Extraction Prompt",
-                hint: "Prompt resource name. New configs default to memoryExtractionMultiAspect; a blank value falls back to the legacy memoryExtractionV2."
+                hint: "Prompt template name, read from the shared PromptTemplates library first (customize it there), then the shipped template. New configs default to memoryExtractionMultiAspect; a blank value falls back to memoryExtractionV2."
             },
 
             // Compliance evaluation
@@ -6193,6 +6193,13 @@ import * as modelDetect from './modelDetect.js';
             sourceContext: {
                 layout: "one",
                 label: "Source Context"
+            },
+            referencedPersons: {
+                layout: "one",
+                label: "Referenced Characters",
+                format: "table",
+                form: forms.entitylist,
+                hint: "Third-party characters (@[Name](objectId)) referenced in the conversation this memory came from"
             },
             createdDate: {
                 layout: "half"

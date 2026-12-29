@@ -44,6 +44,15 @@
 			"type": "string"
 		},
 		{
+			"name": "referencedPersons",
+			"type": "list",
+			"baseType": "model",
+			"baseModel": "olio.charPerson",
+			"foreign": true,
+			"followReference": false,
+			"description": "Third-party olio.charPerson records referenced (@[Name](objectId)) in the conversation segment this memory was extracted from, and readable by its owner when recorded. Participation-backed. followReference:false so a referenced character the owner later cannot read does not make the memory unreadable."
+		},
+		{
 			"name": "conversationId",
 			"type": "string",
 			"maxLength": 128

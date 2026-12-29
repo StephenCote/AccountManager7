@@ -1,0 +1,115 @@
+package org.cote.accountmanager.olio.llm;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.cote.accountmanager.io.IOSystem;
+import org.cote.accountmanager.io.OrganizationContext;
+import org.cote.accountmanager.io.ParameterList;
+import org.cote.accountmanager.objects.tests.BaseTest;
+import org.cote.accountmanager.olio.schema.OlioModelNames;
+import org.cote.accountmanager.record.BaseRecord;
+import org.cote.accountmanager.record.RecordFactory;
+import org.cote.accountmanager.schema.FieldNames;
+import org.junit.Test;
+
+/// 2026-12-29 — memory extraction prompts are resolved library-first (MemoryExtractionPrompt), so an org can
+/// customize them like memoryChat. Before this change Chat.extractMemoriesFromText read only the classpath
+/// olio/llm/prompts/<name>.json, and chose the multi-aspect parser by the exact name
+/// "memoryExtractionMultiAspect" — a library copy was never read, and a renamed copy could not parse.
+///
+/// Runs as a plain (non-admin) org user against the live DB. The one org-admin write is the fixture that puts a
+/// customized template into the shared /Library/PromptTemplates (owned by the org admin, as the seeder does).
+public class TestMemoryExtractionPrompt extends BaseTest {
+
+	private static final String ORG = "/Development/MemExtractPrompt";
+
+	private BaseRecord seededUser(OrganizationContext ctx) {
+		BaseRecord u = IOSystem.getActiveContext().getFactory().getCreateUser(ctx.getAdminUser(), "memExtractPromptUser", ctx.getOrganizationId());
+		assertNotNull("test user", u);
+		ChatLibraryUtil.populateDefaults(u, "http://127.0.0.1:11435", "qwen3:8b", "ollama");
+		/// populateDefaults is create-if-missing per name, so an org seeded before the extraction templates were
+		/// added to the list gets them from this call (the same path existing orgs use).
+		ChatLibraryUtil.populatePromptDefaults(u);
+		return u;
+	}
+
+	@Test
+	public void shippedResourceIsUsedWithoutAUser() {
+		MemoryExtractionPrompt v2 = MemoryExtractionPrompt.resolve(null, ChatUtil.MEMORY_EXTRACTION_V2, null, null);
+		assertNotNull("V2 resolves", v2);
+		assertEquals(MemoryExtractionPrompt.SOURCE_RESOURCE, v2.getSource());
+		assertEquals(MemoryExtractionPrompt.FORMAT_ARRAY, v2.getOutputFormat());
+		assertTrue(v2.getSystemPrompt().contains("SINGLE MOST IMPORTANT"));
+
+		MemoryExtractionPrompt ma = MemoryExtractionPrompt.resolve(null, ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT, null, null);
+		assertNotNull("multi-aspect resolves", ma);
+		assertEquals(MemoryExtractionPrompt.SOURCE_RESOURCE, ma.getSource());
+		assertTrue("multi-aspect outputFormat comes from the template", ma.isMultiAspect());
+
+		MemoryExtractionPrompt blank = MemoryExtractionPrompt.resolve(null, null, null, null);
+		assertNotNull("a blank name defaults to V2", blank);
+		assertEquals(ChatUtil.MEMORY_EXTRACTION_V2, blank.getName());
+	}
+
+	@Test
+	public void legacyFlatPromptStillResolves() {
+		MemoryExtractionPrompt legacy = MemoryExtractionPrompt.resolve(null, "memoryExtraction", null, null);
+		assertNotNull("legacy prompts/memoryExtraction.json (flat format) resolves", legacy);
+		assertEquals(MemoryExtractionPrompt.SOURCE_LEGACY, legacy.getSource());
+		assertEquals(MemoryExtractionPrompt.FORMAT_ARRAY, legacy.getOutputFormat());
+		assertNull("an unknown name resolves to nothing", MemoryExtractionPrompt.resolve(null, "noSuchExtraction-" + UUID.randomUUID(), null, null));
+	}
+
+	@Test
+	public void seededLibraryCopyIsReadFirst() {
+		OrganizationContext ctx = getTestOrganization(ORG);
+		BaseRecord u = seededUser(ctx);
+		MemoryExtractionPrompt ma = MemoryExtractionPrompt.resolve(u, ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT, null, null);
+		assertNotNull(ma);
+		assertEquals("the seeded library copy is used, not the classpath", MemoryExtractionPrompt.SOURCE_LIBRARY, ma.getSource());
+		assertTrue("the seeded copy carries outputFormat=multiAspect", ma.isMultiAspect());
+
+		MemoryExtractionPrompt v2 = MemoryExtractionPrompt.resolve(u, ChatUtil.MEMORY_EXTRACTION_V2, null, null);
+		assertEquals(MemoryExtractionPrompt.SOURCE_LIBRARY, v2.getSource());
+		assertEquals(MemoryExtractionPrompt.FORMAT_ARRAY, v2.getOutputFormat());
+	}
+
+	@Test
+	public void renamedCustomizedLibraryCopyIsUsedAndParsesAsItsOutputFormat() throws Exception {
+		OrganizationContext ctx = getTestOrganization(ORG);
+		BaseRecord u = seededUser(ctx);
+		BaseRecord admin = ctx.getAdminUser();
+		BaseRecord libDir = ChatLibraryUtil.findLibraryDir(u, ChatLibraryUtil.LIBRARY_PROMPT_TEMPLATES);
+		assertNotNull("prompt template library", libDir);
+
+		String name = "customExtract-" + UUID.randomUUID().toString().substring(0, 8);
+		String marker = "CUSTOM-EXTRACTION-MARKER-" + UUID.randomUUID();
+		BaseRecord template = RecordFactory.importRecord(ChatUtil.getPromptTemplateResource(ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT));
+		template.set(FieldNames.FIELD_NAME, name);
+		List<BaseRecord> sections = template.get("sections");
+		List<String> lines = sections.get(0).get("lines");
+		lines.add(0, marker);
+
+		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, libDir.get("path"));
+		plist.parameter(FieldNames.FIELD_NAME, name);
+		BaseRecord rec = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_PROMPT_TEMPLATE, admin, template, plist);
+		BaseRecord created = IOSystem.getActiveContext().getAccessPoint().create(admin, rec);
+		assertNotNull("fixture: custom library template created", created);
+		try {
+			MemoryExtractionPrompt p = MemoryExtractionPrompt.resolve(u, name, null, null);
+			assertNotNull("a custom name resolves from the library", p);
+			assertEquals(MemoryExtractionPrompt.SOURCE_LIBRARY, p.getSource());
+			assertTrue("the customized text is used", p.getSystemPrompt().contains(marker));
+			assertTrue("a renamed copy keeps the multi-aspect parser via outputFormat", p.isMultiAspect());
+		}
+		finally {
+			IOSystem.getActiveContext().getAccessPoint().delete(admin, created);
+		}
+	}
+}

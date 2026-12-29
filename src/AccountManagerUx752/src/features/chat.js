@@ -289,7 +289,9 @@ function syncSessionConfig(ctxData) {
     chatCfg.system = null;
     chatCfg.user = null;
     doPeek().then(function() {
-        if (configMoved && MemoryPanel && chatCfg.chat) {
+        /// Characters alone can change (the second pick lands on the already-forked config), and memories are keyed
+        /// by the pair, so reload on either.
+        if (MemoryPanel && chatCfg.chat) {
             MemoryPanel.loadForSession(chatCfg.chat, inst ? inst.api.objectId() : null);
         }
     }).catch(function(e) { console.warn("Failed to reload session config", e); });
@@ -881,8 +883,14 @@ function getFormattedContent(content, msg, idx) {
         return resolveChatImagesSerial(msgIdx);
     });
     processed = ChatTokenRenderer.processAudioTokens(processed, msg.role, idx, characters, sessionId);
+    processed = ChatTokenRenderer.processCharacterRefs(processed);
     // Stash rendered HTML tokens as placeholders so marked doesn't escape them
     let phIdx = 0;
+    processed = processed.replace(/<a\s[^>]*data-charref[^>]*>[\s\S]*?<\/a>/g, function(match) {
+        let key = "\x00PH" + (phIdx++) + "\x00";
+        placeholders.push({ key: key, html: match });
+        return key;
+    });
     processed = processed.replace(/<(?:img|button|span)\s[^>]*(?:data-token-key|data-audio-id)[^>]*>[\s\S]*?(?:<\/(?:button|span)>)?/g, function(match) {
         let key = "\x00PH" + (phIdx++) + "\x00";
         placeholders.push({ key: key, html: match });
@@ -1502,6 +1510,189 @@ function renderSidePanel(info) {
 
 // ── Composer ────────────────────────────────────────────────────────
 
+/// Third-party character references (@[Name](objectId), chat/ChatTokenRenderer.js). Typing "@" opens a typeahead
+/// over the user's Favorites and ~/Characters; the toolbar button opens the generic ObjectPicker. Either inserts the
+/// token at the caret; the server adds the character's details per call.
+///
+/// The two sources are SEPARATE queries, merged here (Favorites first): Favorites is a bucket group whose members are
+/// participations (page.favorites / am7client.members), ~/Characters is a groupId + name search, and a single query
+/// conjoining a group_or with the participation join is not something to rely on. Favorites are listed (up to 100)
+/// and filtered by name client-side; ~/Characters is filtered server-side with LIKE.
+let charRef = { open: false, query: "", start: -1, items: [], sel: 0, loading: false, seq: 0, dead: null };
+let charRefTimer = null;
+let charRefCaret = null;
+let charRefUserGroupId = undefined;
+let charRefFavorites = null;    // favorite olio.charPerson members, re-read on each new "@"
+
+function closeCharRef() {
+    if (!charRef.open) return;
+    charRef.open = false;
+    charRef.items = [];
+    charRef.sel = 0;
+    m.redraw();
+}
+
+function charRefName(r) {
+    return (r && (r.name || r.firstName)) || "";
+}
+
+async function charRefFavoriteCharacters() {
+    if (charRefFavorites) return charRefFavorites;
+    let fav = await page.favorites();
+    if (!fav) return [];
+    let list = await new Promise(function(resolve) {
+        am7client.members(fav[am7model.jsonModelKey] || "auth.group", fav.objectId, "olio.charPerson", 0, 100, function(v) { resolve(v || []); });
+    });
+    charRefFavorites = Array.isArray(list) ? list : [];
+    return charRefFavorites;
+}
+
+async function charRefCharactersGroupMatches(text) {
+    if (charRefUserGroupId === undefined) {
+        try {
+            let g = await page.findObject("auth.group", "DATA", "~/Characters");
+            charRefUserGroupId = g && g.id ? g.id : null;
+        } catch (e) {
+            charRefUserGroupId = null;
+        }
+    }
+    if (!charRefUserGroupId) return [];
+    let q = am7client.newQuery("olio.charPerson");
+    q.field("groupId", charRefUserGroupId);
+    if (text) {
+        let f = q.field("name", "%" + text + "%");
+        f.comparator = "like";
+    }
+    q.entity.request = ["id", "objectId", "name", "firstName", "groupId"];
+    q.range(0, 8);
+    let qr = await page.search(q);
+    return qr && qr.results ? qr.results : [];
+}
+
+async function searchCharRefs(text) {
+    let seq = ++charRef.seq;
+    charRef.loading = true;
+    let found = [];
+    let seen = {};
+    let add = function(r) {
+        if (r && r.objectId && !seen[r.objectId]) { seen[r.objectId] = true; found.push(r); }
+    };
+    let needle = (text || "").toLowerCase();
+    try {
+        let favs = await charRefFavoriteCharacters();
+        favs.filter(function(r) { return !needle || charRefName(r).toLowerCase().indexOf(needle) >= 0; }).forEach(add);
+    } catch (e) {
+        console.warn("[charRef] favorites lookup failed", e);
+    }
+    try {
+        (await charRefCharactersGroupMatches(text)).forEach(add);
+    } catch (e) {
+        console.warn("[charRef] ~/Characters search failed", e);
+    }
+    if (seq !== charRef.seq) return;
+    charRef.loading = false;
+    if (!found.length && /\s/.test(text || "")) { charRef.dead = { start: charRef.start, query: text }; closeCharRef(); return; }
+    charRef.items = found.slice(0, 8);
+    if (charRef.sel >= charRef.items.length) charRef.sel = 0;
+    m.redraw();
+}
+
+/// Called on input/click/keyup in the composer: open, update or close the typeahead from the text before the caret.
+function updateCharRefTrigger(el) {
+    if (!el) return;
+    charRefCaret = el.selectionStart;
+    let before = el.value.substring(0, el.selectionStart);
+    /// Names have spaces ("000 Ivy Chr"), so the query may too; a spaced query that finds nothing closes the popup
+    /// (searchCharRefs) so ordinary prose after an "@" does not keep it open.
+    let mt = /(^|\s)@([^\r\n@\[\]()]{0,30})$/.exec(before);
+    if (!mt) { closeCharRef(); return; }
+    let query = mt[2];
+    let start = before.length - query.length - 1;
+    /// A spaced query at this "@" already found nothing; typing on (more prose) must not reopen it.
+    if (charRef.dead && charRef.dead.start === start && query.indexOf(charRef.dead.query) === 0) return;
+    charRef.dead = null;
+    /// A new "@": re-read Favorites (they may have been toggled since the last lookup).
+    if (!charRef.open) charRefFavorites = null;
+    let changed = !charRef.open || charRef.query !== query;
+    charRef.open = true;
+    charRef.start = start;
+    charRef.query = query;
+    if (changed) {
+        clearTimeout(charRefTimer);
+        charRefTimer = setTimeout(function() { searchCharRefs(query); }, 200);
+    }
+    m.redraw();
+}
+
+function insertCharRef(el, item, replaceFrom) {
+    if (!el || !item || !item.objectId) return;
+    let token = ChatTokenRenderer.characterRefToken(item.name || item.firstName, item.objectId) + " ";
+    let caret = (typeof charRefCaret === "number") ? charRefCaret : el.value.length;
+    let from = (typeof replaceFrom === "number" && replaceFrom >= 0) ? replaceFrom : caret;
+    el.value = el.value.substring(0, from) + token + el.value.substring(caret);
+    let pos = from + token.length;
+    charRefCaret = pos;
+    autoGrow(el);
+    el.focus();
+    el.setSelectionRange(pos, pos);
+    closeCharRef();
+}
+
+/// Typeahead keys. Returns true when the key was consumed (so Enter does not send the message).
+function charRefKeydown(e) {
+    if (!charRef.open) return false;
+    if (e.key === "Escape") { e.preventDefault(); charRef.dead = { start: charRef.start, query: charRef.query }; closeCharRef(); return true; }
+    if (!charRef.items.length) return false;
+    if (e.key === "ArrowDown") { e.preventDefault(); charRef.sel = (charRef.sel + 1) % charRef.items.length; return true; }
+    if (e.key === "ArrowUp") { e.preventDefault(); charRef.sel = (charRef.sel - 1 + charRef.items.length) % charRef.items.length; return true; }
+    if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        insertCharRef(e.target, charRef.items[charRef.sel], charRef.start);
+        return true;
+    }
+    return false;
+}
+
+function pickCharRef() {
+    ObjectPicker.open({
+        type: "olio.charPerson",
+        title: "Reference a character",
+        onSelect: function(item) {
+            let el = document.querySelector("[name='chatmessage']");
+            if (el && item) insertCharRef(el, item);
+        }
+    }).catch(function(err) {
+        console.error("[charRef] Picker open failed:", err);
+        page.toast("error", "Failed to open picker: " + (err.message || err));
+    });
+}
+
+function renderCharRefPopup() {
+    if (!charRef.open) return null;
+    let body;
+    if (charRef.loading && !charRef.items.length) body = m("div", { class: "px-3 py-2 text-xs text-gray-400" }, "Searching characters…");
+    else if (!charRef.items.length) body = m("div", { class: "px-3 py-2 text-xs text-gray-400" }, "No matching characters");
+    else body = charRef.items.map(function(it, i) {
+        return m("button", {
+            type: "button",
+            class: "w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm " + (i === charRef.sel ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-gray-100 dark:hover:bg-gray-800"),
+            "data-testid": "chat-charref-item",
+            // mousedown, not click: keep the textarea's caret/focus before it blurs.
+            onmousedown: function(e) {
+                e.preventDefault();
+                insertCharRef(document.querySelector("[name='chatmessage']"), it, charRef.start);
+            }
+        }, [
+            m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size:16px" }, "person"),
+            m("span", { class: "truncate" }, it.name || it.firstName)
+        ]);
+    });
+    return m("div", {
+        class: "absolute bottom-full left-3 mb-1 w-72 max-h-64 overflow-y-auto bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 py-1",
+        "data-testid": "chat-charref-popup"
+    }, [m("div", { class: "px-3 pb-1 text-[11px] uppercase tracking-wide text-gray-400" }, "Reference a character"), body]);
+}
+
 function autoGrow(el) {
     if (!el) return;
     el.style.height = "auto";
@@ -1577,6 +1768,9 @@ function renderComposerTools() {
         }, { size: 18 }),
         m(SceneGenerator.PanelView)
     ]));
+    // Reference a third-party character (inserts @[Name](objectId); typing @ in the message does the same).
+    tools.push(iconButton("alternate_email", "Reference a character (or type @)", pickCharRef,
+        { size: 18, attrs: { "data-testid": "chat-charref" } }));
     // Emoji picker (copies the clicked emoji). Ships with the `media` feature.
     if (isEnabled('media')) {
         tools.push(m("div", { class: "relative" }, [
@@ -1602,7 +1796,7 @@ function renderInput() {
             renderEditBar(),
             renderFirstMessageBar(),
             m("form", {
-                class: "rounded-2xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm px-3 pt-2 pb-1.5 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500" + (disabled ? " opacity-70" : ""),
+                class: "relative rounded-2xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm px-3 pt-2 pb-1.5 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500" + (disabled ? " opacity-70" : ""),
                 onsubmit: function(e) {
                     e.preventDefault();
                     let input = e.target.querySelector("[name='chatmessage']");
@@ -1613,6 +1807,7 @@ function renderInput() {
                     }
                 }
             }, [
+                renderCharRefPopup(),
                 m("div", { class: "flex items-end gap-2" }, [
                     m("textarea", {
                         name: "chatmessage",
@@ -1621,9 +1816,17 @@ function renderInput() {
                         style: "max-height:40vh",
                         placeholder: waiting ? "Waiting for attachments to finish…" : (disabled ? "Select or create a session..." : "Type a message..."),
                         disabled: disabled,
-                        oninput: function(e) { autoGrow(e.target); },
+                        oninput: function(e) { autoGrow(e.target); updateCharRefTrigger(e.target); },
+                        onclick: function(e) { updateCharRefTrigger(e.target); },
+                        onkeyup: function(e) {
+                            if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") updateCharRefTrigger(e.target);
+                            else charRefCaret = e.target.selectionStart;
+                        },
+                        onblur: function(e) { charRefCaret = e.target.selectionStart; setTimeout(closeCharRef, 150); },
                         onkeydown: function(e) {
-                            if (e.key !== "Enter" || e.isComposing) return;
+                            if (e.isComposing) return;
+                            if (charRefKeydown(e)) return;
+                            if (e.key !== "Enter") return;
                             /// Enter-sends mode: Enter sends, Shift+Enter is a new line. New-line mode: Enter is a
                             /// new line (textarea default), Ctrl/Cmd+Enter sends.
                             let send = enterSends ? !e.shiftKey : (e.ctrlKey || e.metaKey);

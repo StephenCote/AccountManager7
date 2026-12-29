@@ -4,6 +4,7 @@
 	"description": "Phase 2 focused single-memory extraction prompt. Extracts the single most important memory per conversation segment.",
 	"templateVersion": 1,
 	"role": "system",
+	"outputFormat": "array",
 	"sectionOrder": ["intro", "types", "format", "example", "context"],
 	"sections": [
 		{

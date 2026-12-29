@@ -3145,21 +3145,11 @@ public class Chat {
 			if (val != null && !val.isEmpty()) extractionTypes = val;
 		} catch (Exception e) { /* use default */ }
 
-		/// Phase 2: Try loading as a promptTemplate record first, fall back to old format
-		String systemPrompt = null;
-		String promptJson = ResourceUtil.getInstance().getResource(PromptResourceUtil.getPrefix() + promptName + ".json");
-		BaseRecord templateRec = null;
-		try {
-			if (promptJson != null) templateRec = RecordFactory.importRecord(promptJson);
-		} catch (Exception e) {
-			logger.debug("Prompt " + promptName + " is not a record format, trying flat format");
-		}
-		if (templateRec != null && "olio.llm.promptTemplate".equals(templateRec.getSchema())) {
-			systemPrompt = PromptTemplateComposer.composeSystem(templateRec, promptConfig, chatConfig);
-		}
-		if (systemPrompt == null) {
-			/// Fall back to old flat format (system array)
-			systemPrompt = PromptResourceUtil.getLines(promptName, "system");
+		/// Library template first (customizable per org), then the shipped resource, then the legacy prompts/ file.
+		MemoryExtractionPrompt extraction = MemoryExtractionPrompt.resolve(user, promptName, promptConfig, chatConfig);
+		String systemPrompt = (extraction != null ? extraction.getSystemPrompt() : null);
+		if (extraction != null) {
+			logger.info("Memory extraction prompt '" + promptName + "' from " + extraction.getSource() + " (outputFormat=" + extraction.getOutputFormat() + ")");
 		}
 		if (systemPrompt == null) {
 			logger.warn("Memory extraction prompt not found: " + promptName);
@@ -3270,19 +3260,28 @@ public class Chat {
 		/// Phase 3 (ConversationQualityPlan): the multi-aspect prompt
 		/// returns a JSON OBJECT with up to 4 typed slots rather than
 		/// the V2 JSON ARRAY of one memory. Parse + create independently.
-		if ("memoryExtractionMultiAspect".equals(promptName)) {
-			return parseMultiAspectAndCreateMemories(
+		List<BaseRecord> created;
+		if (extraction.isMultiAspect()) {
+			created = parseMultiAspectAndCreateMemories(
 				resp.getMessage().getContent(),
 				sourceUri, conversationId, systemChar, userChar);
 		}
-
-		/// Phase 2 (MemoryRefactor2): Use 7-arg overload with maxPerSegment limit,
-		/// then filter to only allowed memory types.
-		List<BaseRecord> extracted = MemoryUtil.extractMemoriesFromResponse(
-			user, resp.getMessage().getContent(), sourceUri, conversationId,
-			systemChar, userChar, maxPerSegment
-		);
-		return MemoryUtil.filterByTypes(extracted, extractionTypes);
+		else {
+			/// Phase 2 (MemoryRefactor2): Use 7-arg overload with maxPerSegment limit,
+			/// then filter to only allowed memory types.
+			List<BaseRecord> extracted = MemoryUtil.extractMemoriesFromResponse(
+				user, resp.getMessage().getContent(), sourceUri, conversationId,
+				systemChar, userChar, maxPerSegment
+			);
+			created = MemoryUtil.filterByTypes(extracted, extractionTypes);
+		}
+		/// Third-party characters referenced in this segment (@[Name](objectId)) and readable by the user are
+		/// recorded on each memory, so a memory carries which real characters it involved.
+		int tagged = ChatCharacterRefUtil.tagMemories(user, created, segment);
+		if (tagged > 0) {
+			logger.info("[CHAR-REF] referencedPersons recorded on " + tagged + " memory record(s)");
+		}
+		return created;
 	}
 
 	/// Phase 3 (ConversationQualityPlan): parse a multi-aspect extraction
@@ -4822,6 +4821,13 @@ public class Chat {
 		if (req == recallNoteRequest) {
 			recallNoteRequest = null;
 			pendingRecallNote = null;
+		}
+		/// Third-party character references (@[Name](objectId)): names in place of tokens and a "Referenced
+		/// characters" block on the system message. Wire copy only — stored history keeps the tokens. Covers chat
+		/// turns and every utility call (memory extraction, keyframes, summaries) that goes through here.
+		int charRefs = ChatCharacterRefUtil.applyToWire(user, wireReq, systemRole);
+		if (charRefs > 0) {
+			logger.info("[CHAR-REF] " + charRefs + " referenced character(s) described on the wire (stored session unchanged)");
 		}
 		/// Floating wardrobe results: "this is happening to you now" for the assistant; none of the user's.
 		/// Wire copy only — the stored session keeps the pending blocks until takeWardrobePending moves them.

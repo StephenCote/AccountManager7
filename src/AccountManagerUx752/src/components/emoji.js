@@ -160,6 +160,7 @@ async function exportEmojis(delim) {
 function emojiMenuButton(o) {
     let page = getPage();
     return m("button", {
+        type: "button",
         class: "flex items-center gap-2 w-full px-2 py-1 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded",
         onclick: function() {
             emojiOpen = false;
@@ -183,10 +184,10 @@ function emojiCategories() {
     if (!emojiDict) return ret;
 
     if (emojiCat) {
-        ret.push(m("button", { class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiCat = undefined; emojiSubCat = undefined; redraw(); } },
+        ret.push(m("button", { type: "button", class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiCat = undefined; emojiSubCat = undefined; redraw(); } },
             m("span", { class: "material-symbols-outlined text-sm" }, "arrow_back"), emojiCat));
         if (emojiSubCat) {
-            ret.push(m("button", { class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiSubCat = undefined; redraw(); } },
+            ret.push(m("button", { type: "button", class: "flex items-center gap-1 px-2 py-1 text-xs text-blue-500 hover:underline", onclick: () => { emojiSubCat = undefined; redraw(); } },
                 m("span", { class: "material-symbols-outlined text-sm" }, "arrow_back"), emojiSubCat));
         }
     }
@@ -199,6 +200,7 @@ function emojiCategories() {
             ret.push(emojiMenuButton(ejs[e]));
         } else {
             ret.push(m("button", {
+                type: "button",
                 class: "w-full px-2 py-1 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded",
                 onclick: () => {
                     if (emojiCat) emojiSubCat = e;
@@ -220,6 +222,7 @@ function renderEmojiButton(opts) {
     let place = opts.below ? "top-full mt-1" : "bottom-full mb-1";
     return m("div", { class: "relative inline-block" }, [
         m("button", {
+            type: "button",
             class: opts.buttonClass || "p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700",
             title: "Emoji picker (click an emoji to copy it)",
             'aria-label': "Emoji picker",

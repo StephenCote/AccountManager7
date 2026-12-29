@@ -47,7 +47,47 @@ function escapeHtmlAttr(str) {
               .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+/// Third-party character reference: @[Display Name](charPersonObjectId) — same grammar as the server's
+/// ChatCharacterRefUtil.REF. Stored history keeps the token; the server swaps in the name and the character's
+/// public description per LLM call.
+const CHAR_REF = /@\[([^\]\r\n]{1,80})\]\(([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\)/g;
+
 const ChatTokenRenderer = {
+
+    CHAR_REF: CHAR_REF,
+
+    /// Build the token text for a character (name falls back to firstName / "Character"). "]" and newlines would
+    /// end the token early, so they are removed from the display name.
+    characterRefToken: function(name, objectId) {
+        let n = String(name || "Character").replace(/[\]\r\n]/g, " ").trim().substring(0, 80) || "Character";
+        return "@[" + n + "](" + objectId + ")";
+    },
+
+    /// Distinct references in a text: [{name, objectId}], first-seen order.
+    parseCharacterRefs: function(content) {
+        let out = [];
+        if (!content || typeof content !== "string" || content.indexOf("@[") < 0) return out;
+        let seen = {};
+        content.replace(CHAR_REF, function(_, name, oid) {
+            let k = oid.toLowerCase();
+            if (!seen[k]) { seen[k] = true; out.push({ name: name.trim(), objectId: oid }); }
+            return _;
+        });
+        return out;
+    },
+
+    /// Render each reference as a link chip to the character (opens its object view in a new tab). Runs before
+    /// markdown: marked would otherwise turn "[Name](objectId)" into a relative link that the hash router follows.
+    processCharacterRefs: function(content) {
+        if (!content || typeof content !== "string" || content.indexOf("@[") < 0) return content;
+        let base = (typeof window !== "undefined" && window.location) ? window.location.pathname : "";
+        return content.replace(CHAR_REF, function(_, name, oid) {
+            let n = escapeHtmlAttr(name.trim());
+            return '<a class="am7-charref inline-flex items-center px-1.5 rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 no-underline hover:underline"'
+                + ' data-charref="' + oid + '" href="' + base + '#!/view/olio.charPerson/' + oid + '" target="_blank" rel="noopener"'
+                + ' title="Character reference: ' + n + '">@' + n + '</a>';
+        });
+    },
 
     /**
      * Parse image tokens from content string (Ux7 ChatTokenRenderer.js:25 — part of the OI-20 token

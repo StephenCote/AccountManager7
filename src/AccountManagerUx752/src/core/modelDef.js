@@ -9587,6 +9587,12 @@
           "type": "string",
           "maxLength": 16,
           "default": "system"
+        },
+        {
+          "name": "outputFormat",
+          "type": "string",
+          "maxLength": 32,
+          "description": "Shape of the LLM response the template asks for, when a caller parses it. Memory extraction: 'array' (JSON array of memories) or 'multiAspect' (one JSON object with typed aspect slots). Blank = the caller's default for the template name."
         }
       ]
     },
@@ -11599,6 +11605,14 @@
         {
           "name": "annotations",
           "type": "string"
+        },
+        {
+          "name": "referencedPersons",
+          "type": "list",
+          "baseType": "model",
+          "baseModel": "olio.charPerson",
+          "foreign": true,
+          "followReference": false
         },
         {
           "name": "conversationId",

@@ -485,6 +485,10 @@ function statusBadge() {
 
 // ── Views ────────────────────────────────────────────────────────────
 
+function memoryViewHref(objectId) {
+    return window.location.pathname + "#!/view/tool.memory/" + objectId;
+}
+
 function memoryItemView(mem) {
     let content = mem.content || "(empty)";
     let summary = mem.summary || "";
@@ -500,6 +504,17 @@ function memoryItemView(mem) {
         }, [
             m("span", { class: "material-symbols-outlined flex-shrink-0 text-gray-400", style: "font-size: 14px;" }, memoryTypeIcon(type)),
             m("span", { class: "flex-1 truncate text-gray-700 dark:text-gray-300" }, summary || content.substring(0, 80)),
+            // Open the memory record in its own tab (generic object view, formDef `memory`) to read or edit it.
+            mem.objectId ? m("a", {
+                class: "flex-shrink-0 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-600 inline-flex",
+                href: memoryViewHref(mem.objectId),
+                target: "_blank",
+                rel: "noopener",
+                title: "Open memory in a new tab",
+                "aria-label": "Open memory in a new tab",
+                "data-testid": "memory-open",
+                onclick: e => e.stopPropagation()
+            }, m("span", { class: "material-symbols-outlined text-gray-400", style: "font-size: 14px;" }, "open_in_new")) : "",
             isCharView ? m("button", {
                 class: "flex-shrink-0 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-600",
                 title: "Share to current pair",

@@ -164,11 +164,11 @@ public class TestMemExtract extends BaseTest {
 		}
 	}
 
-	/// Verify memoryExtractionV2.json loads as a promptTemplate record.
+	/// Verify the shipped memoryExtractionV2 template (templates/promptTemplate.memoryExtractionV2.json since
+	/// 2026-12-29; it was prompts/memoryExtractionV2.json) loads as a promptTemplate record.
 	@Test
 	public void testV2PromptLoads() {
-		String json = org.cote.accountmanager.util.ResourceUtil.getInstance().getResource(
-			PromptResourceUtil.getPrefix() + "memoryExtractionV2.json");
+		String json = org.cote.accountmanager.olio.llm.ChatUtil.getPromptTemplateResource("memoryExtractionV2");
 		assertNotNull("V2 prompt JSON should load from resources", json);
 		BaseRecord templateRec = null;
 		try {
