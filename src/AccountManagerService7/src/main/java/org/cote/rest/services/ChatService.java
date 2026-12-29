@@ -382,7 +382,7 @@ public class ChatService {
 	@POST
 	@Path("/library/prompt/init")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response initializePromptLibrary(@Context HttpServletRequest request){
+	public Response initializePromptLibrary(@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations, @Context HttpServletRequest request){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
 		/// 2026-12-25: administrators only (the Ux control lives in Admin > System). The seed creates
 		/// /Library/PromptConfigs and /Library/PromptTemplates and writes the shipped entries AS THE ORG ADMIN,
@@ -398,16 +398,16 @@ public class ChatService {
 			}
 			return libraryInitRefusal(e, "Prompt library initialization failed");
 		}
-		/// Reports what the seed did: {status, created[], exists[], failed[]}. status is "error" when the
-		/// seed could not run (no org context / library dir) or any entry failed, otherwise "ok".
-		java.util.Map<String, java.util.List<String>> seed = ChatLibraryUtil.populatePromptDefaults(user);
-		java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
-		boolean ran = !seed.isEmpty();
-		boolean anyFailed = ran && !seed.get(ChatLibraryUtil.SEED_FAILED).isEmpty();
-		out.put("status", (!ran || anyFailed) ? "error" : "ok");
-		out.put(ChatLibraryUtil.SEED_CREATED, ran ? seed.get(ChatLibraryUtil.SEED_CREATED) : java.util.List.of());
-		out.put(ChatLibraryUtil.SEED_EXISTS, ran ? seed.get(ChatLibraryUtil.SEED_EXISTS) : java.util.List.of());
-		out.put(ChatLibraryUtil.SEED_FAILED, ran ? seed.get(ChatLibraryUtil.SEED_FAILED) : java.util.List.of());
+		/// Reports what the seed did: {status, scope, created[], exists[], failed[], organizations[]}; status is "error"
+		/// when an organization could not be seeded or any entry failed. allOrganizations=true seeds every organization
+		/// and is limited to /System administrators (AdminMaintenanceUtil.resolveScope: 403 otherwise).
+		java.util.Map<String, Object> out;
+		try {
+			out = AdminMaintenanceUtil.seedPromptLibrary(user, allOrganizations);
+		}
+		catch (AdminMaintenanceException e) {
+			return libraryInitRefusal(e, "Prompt library initialization failed");
+		}
 		try {
 			return Response.status(200).entity(new ObjectMapper().writeValueAsString(out)).build();
 		} catch (Exception e) {

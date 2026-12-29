@@ -130,13 +130,15 @@ describe('am7client generic request errors', () => {
 });
 
 describe('Admin > System — prompt library seed', () => {
-    it('the client POSTs /rest/chat/library/prompt/init with no body and no scope', async () => {
+    it('the client POSTs /rest/chat/library/prompt/init with no body, scoped by allOrganizations', async () => {
         await withMockedRequest(() => Promise.resolve({ status: 'ok', created: [], exists: [], failed: [] }), async (seen) => {
             let { systemAdminClient } = await import('../features/systemAdmin/systemAdminClient.js');
-            await systemAdminClient.seedPromptLibrary();
-            expect(seen).toHaveLength(1);
+            await systemAdminClient.seedPromptLibrary(false);
+            await systemAdminClient.seedPromptLibrary(true);
+            expect(seen).toHaveLength(2);
             expect(seen[0].method).toBe('POST');
-            expect(seen[0].url).toMatch(/\/rest\/chat\/library\/prompt\/init$/);
+            expect(seen[0].url).toMatch(/\/rest\/chat\/library\/prompt\/init\?allOrganizations=false$/);
+            expect(seen[1].url).toMatch(/\/rest\/chat\/library\/prompt\/init\?allOrganizations=true$/);
             expect(seen[0].body).toBeUndefined();
         });
     });
@@ -150,6 +152,21 @@ describe('Admin > System — prompt library seed', () => {
         expect(bad.ok).toBe(false);
         expect(bad.text).toMatch(/could not run/);
         expect(v.promptSeedSummary(null)).toBe(null);
+    });
+
+    it('summarizes an all-organizations seed per organization instead of listing every name', async () => {
+        let v = await import('../features/systemAdmin/systemAdminView.js');
+        let s = v.promptSeedSummary({ status: 'error', scope: 'all',
+            created: ['promptTemplate:a', 'promptTemplate:a'], exists: ['promptConfig:x'], failed: [],
+            organizations: [
+                { id: 1, path: '/System', status: 'ok', created: ['promptTemplate:a'], exists: ['promptConfig:x'], failed: [] },
+                { id: 2, path: '/Development', status: 'ok', created: ['promptTemplate:a'], exists: [], failed: [] },
+                { id: 3, path: '/Public', status: 'error', created: [], exists: [], failed: [] }
+            ] });
+        expect(s.ok).toBe(false);
+        expect(s.text).toBe('Prompt library (3 organizations): 2 added, 1 already present.');
+        expect(s.created).toEqual([]);
+        expect(s.organizations).toEqual(['/System: 1 added, 1 present', '/Development: 1 added, 0 present', '/Public: 0 added, 0 present (could not run)']);
     });
 
     it('LLMConnector.initPromptLibrary turns a 403 into {status:"forbidden", error: server sentence}', async () => {

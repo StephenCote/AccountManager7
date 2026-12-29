@@ -107,6 +107,7 @@ function errorText(e, fallback) {
 export function resetScopedState() {
     thumbs = { count: null, loading: false, result: null, error: null };
     chatLib = { check: null, loading: false, result: null, error: null };
+    if (!promptSeed.running) promptSeed = { running: false, result: null, error: null };
     storage = { data: null, loading: false, result: null, error: null, selected: {} };
     audit.count = null;
     audit.results = null;
@@ -353,7 +354,7 @@ async function seedPromptLibrary() {
     promptSeed = { running: true, result: null, error: null };
     m.redraw();
     try {
-        let r = await systemAdminClient.seedPromptLibrary();
+        let r = await systemAdminClient.seedPromptLibrary(allOrganizations);
         promptSeed.result = r || null;
         if (!r) promptSeed.error = 'The prompt library seed returned no result.';
     } catch (e) {
@@ -363,18 +364,28 @@ async function seedPromptLibrary() {
     m.redraw();
 }
 
-/** One-line summary of a prompt seed result {status, created[], exists[], failed[]}. Exported for tests. */
+/** One-line summary of a prompt seed result {status, created[], exists[], failed[], organizations[]}. Exported for tests.
+ *  With more than one organization the per-organization rows are summarized instead of listing every name. */
 export function promptSeedSummary(r) {
     if (!r) return null;
     let created = r.created || [], exists = r.exists || [], failed = r.failed || [];
     let ran = created.length || exists.length || failed.length;
+    let orgs = Array.isArray(r.organizations) ? r.organizations : [];
+    let multi = orgs.length > 1;
+    let perOrg = multi ? orgs.map(function (o) {
+        let c = (o.created || []).length, e = (o.exists || []).length, f = (o.failed || []).length;
+        return (o.path || ('#' + o.id)) + ': ' + c + ' added, ' + e + ' present' + (f ? ', ' + f + ' failed' : '')
+            + (o.status !== 'ok' && !(c || e || f) ? ' (could not run)' : '');
+    }) : [];
     return {
         ok: r.status === 'ok',
-        text: 'Prompt library: ' + created.length + ' added, ' + exists.length + ' already present'
+        text: 'Prompt library' + (multi ? ' (' + orgs.length + ' organizations)' : '') + ': ' + created.length + ' added, '
+            + exists.length + ' already present'
             + (failed.length ? ', ' + failed.length + ' failed' : '')
             + (r.status !== 'ok' && !ran ? ' (the seed could not run)' : '') + '.',
-        created: created,
-        failed: failed
+        created: multi ? [] : created,
+        failed: multi ? [] : failed,
+        organizations: perOrg
     };
 }
 
@@ -695,11 +706,10 @@ function chatLibrarySection() {
 
 function promptLibrarySection() {
     let sum = promptSeedSummary(promptSeed.result);
-    let orgLabel = (scope && scope.organizationPath) ? scope.organizationPath : 'this organization';
     return card('Prompt library', 'library_add', [
         m('p', { class: 'text-sm text-gray-500 dark:text-gray-400' },
-            'Adds any shipped prompt config or prompt template missing from the shared /Library of ' + orgLabel
-            + '. Entries that already exist are left as they are. Always applies to your own organization.'),
+            'Adds any shipped prompt config or prompt template missing from the shared /Library of ' + scopeLabel()
+            + '. Entries that already exist are left as they are.'),
         m('div', { class: 'flex flex-wrap items-center gap-3' }, [
             button('Load default prompts', 'library_add', seedPromptLibrary, { id: 'systemAdminPromptSeed', busy: promptSeed.running })
         ]),
@@ -707,7 +717,9 @@ function promptLibrarySection() {
         sum ? m('div', { id: 'systemAdminPromptSeedResult', 'data-seed-status': promptSeed.result.status || 'unknown' }, [
             sum.ok ? successBox(sum.text) : errorBox(sum.text),
             sum.created.length ? m('div', { class: 'text-xs text-gray-600 dark:text-gray-300 mt-1', 'data-seed-created': '1' }, 'Added: ' + sum.created.join(', ')) : null,
-            sum.failed.length ? m('div', { class: 'text-xs text-red-600 dark:text-red-400 mt-1', 'data-seed-failed': '1' }, 'Failed: ' + sum.failed.join(', ')) : null
+            sum.failed.length ? m('div', { class: 'text-xs text-red-600 dark:text-red-400 mt-1', 'data-seed-failed': '1' }, 'Failed: ' + sum.failed.join(', ')) : null,
+            sum.organizations.length ? m('ul', { class: 'text-xs text-gray-600 dark:text-gray-300 mt-1 list-disc pl-5', 'data-seed-orgs': '1' },
+                sum.organizations.map(function (t) { return m('li', t); })) : null
         ]) : null
     ]);
 }

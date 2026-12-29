@@ -427,6 +427,61 @@ public class AdminMaintenanceUtil {
 		return out;
 	}
 
+	// ───────────────────────────────── prompt library seed ─────────────────────────────────
+
+	/// "Load default prompts" (POST /rest/chat/library/prompt/init): create any shipped prompt config / prompt template
+	/// missing from each organization's /Library (ChatLibraryUtil.populatePromptDefaults), as that organization's admin
+	/// (the owner of its /Library). Create-only and idempotent: an existing entry is never touched. allOrganizations is
+	/// limited to /System administrators (resolveScope). Returns {status, scope, created[], exists[], failed[],
+	/// organizations:[{id, path, status, created[], exists[], failed[]}]}; the top-level lists concatenate every
+	/// organization's, and status is "error" when any organization could not be seeded or any entry failed.
+	public static Map<String, Object> seedPromptLibrary(BaseRecord user, boolean allOrganizations) {
+		List<BaseRecord> orgs = resolveScope(user, allOrganizations);
+		IOContext ctx = IOSystem.getActiveContext();
+		List<String> created = new ArrayList<>();
+		List<String> exists = new ArrayList<>();
+		List<String> failed = new ArrayList<>();
+		List<Map<String, Object>> rows = new ArrayList<>();
+		boolean anyError = false;
+		for(BaseRecord org : orgs) {
+			Map<String, Object> row = orgSummary(org);
+			String path = (org.hasField(FieldNames.FIELD_PATH) ? org.get(FieldNames.FIELD_PATH) : null);
+			OrganizationContext octx = (path != null ? ctx.getOrganizationContext(path, null) : null);
+			BaseRecord admin = (octx != null ? octx.getAdminUser() : null);
+			Map<String, List<String>> seed = (admin != null ? ChatLibraryUtil.populatePromptDefaults(admin) : new LinkedHashMap<>());
+			boolean ran = !seed.isEmpty();
+			List<String> c = ran ? seed.get(ChatLibraryUtil.SEED_CREATED) : new ArrayList<>();
+			List<String> e = ran ? seed.get(ChatLibraryUtil.SEED_EXISTS) : new ArrayList<>();
+			List<String> f = ran ? seed.get(ChatLibraryUtil.SEED_FAILED) : new ArrayList<>();
+			boolean bad = !ran || !f.isEmpty();
+			if(!ran) {
+				logger.warn("Prompt library seed could not run for organization " + path + (admin == null ? " (no organization admin)" : ""));
+			}
+			row.put("status", bad ? "error" : "ok");
+			row.put(ChatLibraryUtil.SEED_CREATED, c);
+			row.put(ChatLibraryUtil.SEED_EXISTS, e);
+			row.put(ChatLibraryUtil.SEED_FAILED, f);
+			rows.add(row);
+			created.addAll(c);
+			exists.addAll(e);
+			failed.addAll(f);
+			anyError |= bad;
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("status", anyError ? "error" : "ok");
+		out.put("scope", (allOrganizations ? SCOPE_ALL : SCOPE_ORGANIZATION));
+		out.put(ChatLibraryUtil.SEED_CREATED, created);
+		out.put(ChatLibraryUtil.SEED_EXISTS, exists);
+		out.put(ChatLibraryUtil.SEED_FAILED, failed);
+		out.put("organizations", rows);
+		if(!created.isEmpty()) {
+			CacheUtil.clearCacheByModel(OlioModelNames.MODEL_PROMPT_TEMPLATE);
+			CacheUtil.clearCacheByModel(OlioModelNames.MODEL_PROMPT_CONFIG);
+		}
+		recordMaintenance(user, ActionEnumType.MODIFY, "Loaded default prompts: " + created.size() + " created, " + exists.size() + " present" + (failed.isEmpty() ? "" : ", " + failed.size() + " failed"), allOrganizations, orgs);
+		return out;
+	}
+
 	// ───────────────────────────────── audit console ─────────────────────────────────
 
 	/// Whether "AUDIT ..." lines are logged (AuditUtil.print). Readable by any administrator; the setting
