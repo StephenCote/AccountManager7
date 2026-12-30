@@ -29,7 +29,7 @@ WAR. The frontend is a Vite + Mithril single-page app.
 |---|---|---|
 | `AccountManagerObjects7` | jar | Core: the `BaseRecord` object model, PBAC (`AccessPoint`), the query system, IO/persistence (PostgreSQL + pgvector, H2), vault/crypto, organizations/groups, Olio, and all runtime LLM prompt templates |
 | `AccountManagerISO42001` | jar | ISO 42001 bias-testing engine, scoring, reporting, and certification, exposed through `ISO42001ServiceFacade` |
-| `AccountManagerAgent7` | jar | Agent runtime (chain execution) over the LLM services |
+| `deprecated/AccountManagerAgent7` | jar | The former agent runtime. Deprecated 2026-12-30: no longer built or depended on; kept only as a reference |
 | `AccountManagerConsole7` | jar | Command-line database/organization setup and repair, user admin, export, and Olio tools |
 | `AccountManagerService7` | war | REST (`/rest/...`), MCP, and WebSocket transport over Objects7 and ISO42001 |
 | `AccountManagerUx752` | web | The current frontend (Vite 6, Mithril 2, Tailwind; Vitest + Playwright). Not a Maven module |

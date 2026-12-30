@@ -34,7 +34,7 @@ import org.junit.Test;
  * KI-72: locks down {@code ChatUtil.resolveUpstream(connection)} and
  * {@code ChatUtil.inferUpstream(LLMServiceEnumType)} - the resolution of the UPSTREAM
  * MODEL-SERVER FAMILY, the axis that keys the Ollama extension parameters
- * ({@code num_ctx, top_k, repeat_penalty, typical_p, min_p, repeat_last_n, num_gpu, think})
+ * ({@code num_ctx, top_k, repeat_penalty, min_p, repeat_last_n, num_gpu, think})
  * and the memory-extraction token floor.
  *
  * <p><b>THE ONE CASE THIS CLASS EXISTS FOR</b> is

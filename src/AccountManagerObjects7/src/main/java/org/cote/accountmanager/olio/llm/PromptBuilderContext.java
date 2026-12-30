@@ -31,8 +31,14 @@ public class PromptBuilderContext {
 		this.template = template;
 		this.firstPerson = firstPerson;
 
-		this.userChar = ChatParticipants.of(chatConfig).userCharacter();
-		this.systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		/// Characters are used only as a pair (the chat UI says so: "Characters are only used when both are set").
+		/// With either one missing, both stay null and every character token resolves to the neutral fallbacks in
+		/// PromptUtil.replaceMissingCharacter, so no ${system.*} / ${user.*} token reaches the wire.
+		ChatParticipants parts = ChatParticipants.of(chatConfig);
+		if(parts.hasBoth()) {
+			this.userChar = parts.userCharacter();
+			this.systemChar = parts.systemCharacter();
+		}
 		if(systemChar != null) {
 			IOSystem.getActiveContext().getReader().populate(this.systemChar);
 			this.sysProf = ProfileUtil.getProfile(null, this.systemChar);

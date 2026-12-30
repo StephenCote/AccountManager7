@@ -323,7 +323,7 @@ const LLMConnector = {
                     let co = { schema: "olio.llm.chatOptions" };
                     let optKeys = ["max_tokens", "min_p", "num_ctx", "num_gpu",
                         "repeat_last_n", "repeat_penalty", "temperature", "top_k",
-                        "top_p", "typical_p", "frequency_penalty", "presence_penalty", "seed"];
+                        "top_p", "frequency_penalty", "presence_penalty", "seed"];
                     for (let k of optKeys) {
                         if (template.chatOptions[k] !== undefined) co[k] = template.chatOptions[k];
                     }

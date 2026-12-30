@@ -549,7 +549,7 @@ public class ChatService {
 		else {
 			logger.error("Failed to create chat request: " + name);
 		}
-		return Response.status((req != null ? 200 : 404)).entity(req.toFullString()).build();
+		return Response.status((req != null ? 200 : 404)).entity(req != null ? req.toFullString() : null).build();
 
 	}
 	
@@ -568,13 +568,11 @@ public class ChatService {
 			case INVALID:
 			case NOT_FOUND:
 				return Response.status(404).entity(null).build();
-			case STOPPED: {
-				ChatResponse sres = result.getResponse();
-				return Response.status((sres != null ? 200 : 404)).entity(sres != null ? sres.toFullString() : null).build();
-			}
 			default: {
-				ChatResponse creq = result.getResponse();
-				return Response.status((creq != null ? 200 : 404)).entity(creq.toFullString()).build();
+				/// STOPPED and RAN alike: the response, or 404 when the turn produced none (until 2026-12-30 a null response
+				/// on a RAN turn threw a NullPointerException here and surfaced as a 500).
+				ChatResponse cres = result.getResponse();
+				return Response.status((cres != null ? 200 : 404)).entity(cres != null ? cres.toFullString() : null).build();
 			}
 		}
 	}

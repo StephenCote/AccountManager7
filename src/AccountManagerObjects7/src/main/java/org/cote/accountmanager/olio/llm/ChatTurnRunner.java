@@ -66,6 +66,8 @@ public final class ChatTurnRunner {
 			REFUSED,
 			/// a [stop] control message was handled; no LLM turn ran.
 			STOPPED,
+			/// ChatUtil.getChat returned no Chat (STREAM: reported via StreamTransport.onRefused); no LLM turn ran.
+			NO_CHAT,
 			/// the turn ran (BUFFER: completed; STREAM: started).
 			RAN
 		}
@@ -175,19 +177,26 @@ public final class ChatTurnRunner {
 		String citRef = getCitationReference(user, req, vChatReq);
 
 		Chat chat = ChatUtil.getChat(user, vChatReq, deferRemote);
+		if(chat == null) {
+			/// Until 2026-12-30 a null Chat threw a NullPointerException further down (STREAM at attach, BUFFER at
+			/// wrapCitations). Now the turn ends: STREAM reports it to the handlers, REST answers 404.
+			logger.error("No chat for " + vChatReq.get(FieldNames.FIELD_OBJECT_ID));
+			if(mode == Mode.STREAM) {
+				transport.onRefused(user, req, "Chat could not be created for this session");
+			}
+			return new TurnResult(TurnResult.Status.NO_CHAT, req, null);
+		}
 		if(mode == Mode.STREAM) {
 			transport.attach(chat);
 		}
 		/// chatRequest objectId: lets auto-title persist to the chatRequest and routes title/icon events
 		/// (different from the session/OpenAIRequest objectId).
-		if (chat != null) {
-			String chatReqOid = vChatReq.get(FieldNames.FIELD_OBJECT_ID);
-			if (mode == Mode.STREAM || chatReqOid != null) {
-				chat.setChatRequestObjectId(chatReqOid);
-			}
-			/// The browser's zone rides on the incoming (not the stored) request; display only.
-			chat.setClientZone(ChatClock.zoneFor(chatReq));
+		String chatReqOid = vChatReq.get(FieldNames.FIELD_OBJECT_ID);
+		if (mode == Mode.STREAM || chatReqOid != null) {
+			chat.setChatRequestObjectId(chatReqOid);
 		}
+		/// The browser's zone rides on the incoming (not the stored) request; display only.
+		chat.setClientZone(ChatClock.zoneFor(chatReq));
 		if(mode == Mode.STREAM) {
 			transport.onChatReady(oid, req, chat);
 		}

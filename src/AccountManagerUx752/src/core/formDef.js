@@ -5127,8 +5127,7 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
     };
 
     /// Options presets for the chatOptions balancer — mirrored 1:1 by the Objects7 templates in
-    /// olio/llm/templates/chatConfig.*.json; change both together. typical_p is deliberately absent:
-    /// ChatUtil.applyChatOptions never emits it (Ollama removed the parameter and 400s on it).
+    /// olio/llm/templates/chatConfig.*.json; change both together.
     let chatOptionsPresets = {
         "General Chat": {
             desc: "Conversational — moderate creativity with memory support",
@@ -5428,11 +5427,6 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
             },
             top_k: {
                 label: "Top K (Ollama)",
-                layout: 'third',
-                format: "range"
-            },
-            typical_p: {
-                label: "Typical P (Ollama)",
                 layout: 'third',
                 format: "range"
             },

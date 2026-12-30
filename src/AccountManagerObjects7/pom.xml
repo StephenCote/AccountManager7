@@ -40,7 +40,7 @@
 					<encoding>UTF-8</encoding>
 				</configuration>
 			</plugin>
-			<!-- Publish a test-jar so dependent modules (e.g. AccountManagerAgent7) can reuse
+			<!-- Publish a test-jar so dependent modules can reuse
 			     shared test utilities such as OlioTestUtil and the test BaseTest. -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

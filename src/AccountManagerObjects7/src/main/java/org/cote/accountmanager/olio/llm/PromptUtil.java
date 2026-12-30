@@ -349,7 +349,12 @@ public class PromptUtil {
 	
 	private static void buildProfileReplacements(PromptBuilderContext ctx) {
 		if(ctx.profComp == null) {
-			logger.warn("Profile comparison is null");
+			/// No character pair, so nothing to compare: the comparison tokens go empty rather than reach the wire.
+			ctx.replace(TemplatePatternEnumType.PROFILE_AGE_COMPATIBILITY, "");
+			ctx.replace(TemplatePatternEnumType.PROFILE_RACE_COMPATIBILITY, "");
+			ctx.replace(TemplatePatternEnumType.PROFILE_ROMANCE_COMPATIBILITY, "");
+			ctx.replace(TemplatePatternEnumType.PROFILE_LEADER, "");
+			ctx.replace(TemplatePatternEnumType.PROFILE_COMPARISON, "");
 			return;
 		}
 		
@@ -691,10 +696,22 @@ public class PromptUtil {
 	
 	private static void buildPronounAgeTradeReplacements(PromptBuilderContext ctx) {
 		if(ctx.userChar == null || ctx.systemChar == null) {
-			logger.warn("User or system character is null");
+			/// No character pair: the point-of-view tokens do not depend on a character, the rest go neutral.
+			String who = "I'll start" + (ctx.episode ? " the episode" : "") + ":";
+			if(!"system".equals(ctx.chatConfig.get("startMode"))) {
+				who = "You start" + (ctx.episode ? " the episode" : "") + ".";
+			}
+			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_POSSESSIVE, ctx.firstPerson ? "my" : "your");
+			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_WHO, who);
+			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_TO_BE, ctx.firstPerson ? "I am" : "You are");
+			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_NAME, ctx.firstPerson ? NO_SYSTEM_NAME : NO_USER_NAME);
+			ctx.replace(TemplatePatternEnumType.PERSPECTIVE, "");
+			ctx.replace(TemplatePatternEnumType.AGE_GUIDANCE, "");
+			replaceMissingCharacter(ctx, true);
+			replaceMissingCharacter(ctx, false);
 			return;
 		}
-		
+
 		String ugen = NarrativeUtil.promptGender(ctx.userChar);
 		String sgen = NarrativeUtil.promptGender(ctx.systemChar);
 		String ucppro = "His";
@@ -832,7 +849,53 @@ public class PromptUtil {
 			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_PUBLIC, NarrativeUtil.describeForPrompt(null, ctx.systemChar, true, false, false));
 			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_LIGHT, NarrativeUtil.describeForPrompt(null, ctx.systemChar, false, true, false));
 		}
+		else {
+			replaceMissingCharacter(ctx, true);
+		}
+		if(ctx.userChar == null) {
+			replaceMissingCharacter(ctx, false);
+		}
 	}
-	
+
+	/// Names used for a missing character pair, so a template sentence such as "You are ${system.firstName}" still
+	/// reads as English instead of shipping the raw token.
+	static final String NO_SYSTEM_NAME = "the assistant";
+	static final String NO_USER_NAME = "the user";
+
+	/// Neutral values for every token of one character side when the session has no character pair (see
+	/// PromptBuilderContext): names become the role, pronouns become they/their, descriptive tokens become empty.
+	static void replaceMissingCharacter(PromptBuilderContext ctx, boolean system) {
+		if(system) {
+			ctx.replace(TemplatePatternEnumType.SYSTEM_FIRST_NAME, NO_SYSTEM_NAME);
+			ctx.replace(TemplatePatternEnumType.SYSTEM_FULL_NAME, NO_SYSTEM_NAME);
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_PUBLIC, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_LIGHT, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_GENDER, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_ASG, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_RACE, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_TRADE, "");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_PRONOUN, "They");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_PRONOUN, "they");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_POSSESSIVE_PRONOUN, "their");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_POSSESSIVE_PRONOUN, "Their");
+		}
+		else {
+			ctx.replace(TemplatePatternEnumType.USER_FIRST_NAME, NO_USER_NAME);
+			ctx.replace(TemplatePatternEnumType.USER_FULL_NAME, NO_USER_NAME);
+			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION, "");
+			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_PUBLIC, "");
+			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_LIGHT, "");
+			ctx.replace(TemplatePatternEnumType.USER_GENDER, "");
+			ctx.replace(TemplatePatternEnumType.USER_ASG, "");
+			ctx.replace(TemplatePatternEnumType.USER_RACE, "");
+			ctx.replace(TemplatePatternEnumType.USER_TRADE, "");
+			ctx.replace(TemplatePatternEnumType.USER_CAPITAL_PRONOUN, "They");
+			ctx.replace(TemplatePatternEnumType.USER_PRONOUN, "they");
+			ctx.replace(TemplatePatternEnumType.USER_POSSESSIVE_PRONOUN, "their");
+			ctx.replace(TemplatePatternEnumType.USER_CAPITAL_POSSESSIVE_PRONOUN, "Their");
+		}
+	}
+
 	
 }

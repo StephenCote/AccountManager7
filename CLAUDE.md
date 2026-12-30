@@ -62,7 +62,7 @@ Quick reminders (full text in `llm-conduct.md`):
 | `AccountManagerObjects7` | jar | Core: schema-driven object model (`BaseRecord`), PBAC (`AccessPoint`), query system, groups/orgs, Olio (universe/world), vault/crypto | `src/AccountManagerObjects7/CLAUDE.md` |
 | `AccountManagerISO42001` | jar | ISO 42001 bias-testing + certification subsystem (engine, scoring, reporting, certification factories, `ISO42001ServiceFacade`). Registers its models via `ISO42001ModelNames.use()`; **no ISO knowledge is allowed in Objects7** | `src/AccountManagerISO42001/CLAUDE.md` |
 | `AccountManagerService7` | war | Jersey REST + MCP + WebSocket transport over Objects7/ISO42001. Deployed to Tomcat at **`https://localhost:8443`** | `src/AccountManagerService7/CLAUDE.md` |
-| `AccountManagerAgent7` | jar | Agent runtime | `src/AccountManagerAgent7/CLAUDE.md` |
+| `AccountManagerAgent7` | jar (**deprecated**, not built) | Former agent runtime; moved to `src/deprecated/AccountManagerAgent7/` 2026-12-30 and removed from the aggregator and the Service7 POM | `src/deprecated/AccountManagerAgent7/CLAUDE.md` |
 | `AccountManagerConsole7` | jar | CLI/console entry points | `src/AccountManagerConsole7/CLAUDE.md` |
 | `AccountManagerUx752` | web (Vite+Mithril, not a Maven module) | Active frontend refactor — **primary/canonical UI reference; read before writing UI** (`src/AccountManagerUx752/`) | `src/AccountManagerUx752/CLAUDE.md` |
 | `AccountManagerUx7` | web (not a Maven module) | **Deprecated** legacy Mithril monolith — legacy reference only, at `src/deprecated/AccountManagerUx7/client/` (Ux752 supersedes it) | `src/deprecated/AccountManagerUx7/CLAUDE.md` |

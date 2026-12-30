@@ -113,10 +113,9 @@ describe('applying a preset through the form button', () => {
         }
     });
 
-    it('leaves typical_p at the model default rather than overwriting it', () => {
-        const { inst, before } = applyPreset('RPG / Creative');
-        expect(inst.entity.typical_p).toBe(before.typical_p);
-        expect(inst.changes).not.toContain('typical_p');
+    it('chatOptions no longer declares typical_p (removed 2026-12-30)', () => {
+        const { inst } = applyPreset('RPG / Creative');
+        expect(inst.entity).not.toHaveProperty('typical_p');
     });
 
     it('RPG / Creative num_ctx lands inside the slider range instead of past it', () => {

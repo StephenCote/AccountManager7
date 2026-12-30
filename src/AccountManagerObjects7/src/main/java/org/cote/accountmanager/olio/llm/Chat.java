@@ -763,7 +763,7 @@ public class Chat {
 					&& upstream == ConnectionUpstreamEnumType.UNKNOWN) {
 				logger.warn("chatConfig '" + chatConfig.get(FieldNames.FIELD_NAME) + "' uses an OPENAI_COMPAT connection with"
 					+ " system.connection.upstream unset (UNKNOWN): the Ollama extension parameters (num_ctx, top_k,"
-					+ " repeat_penalty, typical_p, min_p, repeat_last_n, num_gpu) and `think` are SUPPRESSED, and the"
+					+ " repeat_penalty, min_p, repeat_last_n, num_gpu) and `think` are SUPPRESSED, and the"
 					+ " memory-extraction token floor is halved. If this endpoint proxies Ollama, set"
 					+ " system.connection.upstream = OLLAMA on it; if it fronts Azure/OpenAI, this is correct and"
 					+ " setting upstream = OPENAI silences this warning.");
@@ -1620,24 +1620,26 @@ public class Chat {
 		String userTemp = null;
 
 		if (effectivePromptTemplate != null) {
-			BaseRecord effectiveChatConfig = (systemChar != null && userChar != null) ? chatConfig : null;
+			/// The chatConfig always goes to the composer: without a character pair it resolves the character tokens
+			/// to neutral values (PromptBuilderContext). Passing null instead skipped every replacement stage, so
+			/// rating, episode, memory and rule tokens reached the wire raw.
 			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, effectiveChatConfig);
+			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig);
 			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
-				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, effectiveChatConfig);
+				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig);
 				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, effectiveChatConfig);
+				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig);
 			}
 		} else if (promptConfig != null) {
-			BaseRecord cfgArg = (systemChar != null && userChar != null) ? chatConfig : null;
+			boolean hasPair = (systemChar != null && userChar != null);
 			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, cfgArg);
-			if (useAssist || cfgArg == null) {
+			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
+			if (useAssist || !hasPair) {
 				injectMemoryThreadLocals(memoryCtx);
-				assistTemp = PromptUtil.getAssistChatPromptTemplate(promptConfig, cfgArg);
+				assistTemp = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
 				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, cfgArg);
+				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig);
 			}
 		}
 
@@ -2034,7 +2036,7 @@ public class Chat {
 	///    which Chat.chatInternal keeps on the wire and nestNativeOllamaOptions turns into
 	///    options.num_predict — so an analyze call is bounded on every path instead of only the
 	///    OpenAI-shaped ones.
-	///  - think / frequency_penalty / presence_penalty / typical_p / options are handled at
+	///  - think / frequency_penalty / presence_penalty / options are handled at
 	///    chatInternal's prune, which every analyze request passes through (chat(areq)).
 	/// TestUpstreamWireEmission caseD / caseM1 / caseM2.
 	private void applyAnalyzeOptions(OpenAIRequest req, OpenAIRequest areq) {
@@ -4473,30 +4475,8 @@ public class Chat {
 			ignoreFields.add("think");
 		}
 
-		/// `typical_p` is pruned UNCONDITIONALLY — there is no longer any upstream that accepts it.
-		/// Ollama REMOVED the parameter and Azure/OpenAI never accepted it, so unlike `think` above
-		/// there is no upstream-family split to make here: no gate, no exceptions.
-		///
-		/// Measured 2026-09-23, and stated precisely because the effect is NOT uniform: the parameter
-		/// is FATAL on the PROXIED path (AM7 -> LiteLLM -> ollama_chat), where LiteLLM maps it into
-		/// Ollama's native `options` object and 0.34.2 answers HTTP 400
-		/// {"error":"typical_p is no longer supported"}. On the NATIVE path AM7 writes it as a
-		/// TOP-LEVEL key on /api/chat, where Ollama silently ignores it — replaying AM7's real
-		/// captured wire body against a live 0.34.2 returned 200 with and without it. So this prune
-		/// fixes the proxied path and is merely correct-and-harmless on the native one.
-		///
-		/// THIS IS THE SECOND HALF OF THE FIX AND IT IS NOT REDUNDANT WITH THE FIRST.
-		/// ChatUtil.applyOllamaUpstreamOptions no longer SETS typical_p, but that only governs
-		/// requests this process builds from chatOptions. A session PERSISTED BEFORE that change
-		/// carries typical_p on its own record; the resumed-session path loads it and
-		/// getPrunedRequest -> toFullString serializes whatever is on the record, so every
-		/// pre-existing session would keep sending it and keep 400ing. That is exactly the
-		/// "resumed session carries the field" case the `think` correction note above records.
-		///
-		/// Pruned from the WIRE COPY ONLY. The persisted request and the user's chatOptions keep their
-		/// value, matching the convention set by the gpt-5 sampling-param strip above — nothing here
-		/// rewrites stored user data.
-		ignoreFields.add("typical_p");
+		/// `typical_p` is no longer a field of olio.llm.chatOptions or olio.llm.openai.openaiRequest (removed
+		/// 2026-12-30: Ollama removed the parameter and no other upstream accepts it), so no request can carry it.
 
 		/// `options` (olio.llm.request, a nested olio.llm.chatOptions) is the NATIVE Ollama /api/chat
 		/// sub-object and nothing else on any wire. It is keyed on the DIALECT, not the upstream: an
@@ -6202,36 +6182,27 @@ public class Chat {
 
 		if (effectivePromptTemplate != null) {
 			/// Use structured template format via PromptTemplateComposer
-			BaseRecord effectiveChatConfig = (systemChar != null && userChar != null) ? chatConfig : null;
+			/// The chatConfig always goes to the composer (see refreshSystemPrompt): without a character pair it
+			/// resolves the character tokens to neutral values instead of skipping every replacement stage.
 			/// System template first — inject memory thread-locals before each call
 			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, effectiveChatConfig);
+			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig);
 			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
-				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, effectiveChatConfig);
+				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig);
 				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, effectiveChatConfig);
+				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig);
 			}
 		} else if (promptConfig != null) {
-			if (systemChar != null && userChar != null) {
-				/// System template FIRST so ${memory.context} resolves before thread-local is consumed
+			boolean hasPair = (systemChar != null && userChar != null);
+			/// System template FIRST so ${memory.context} resolves before thread-local is consumed
+			injectMemoryThreadLocals(memoryCtx);
+			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
+			if (useAssist || !hasPair) {
 				injectMemoryThreadLocals(memoryCtx);
-				sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
-				if (useAssist) {
-					injectMemoryThreadLocals(memoryCtx);
-					assist = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
-					injectMemoryThreadLocals(memoryCtx);
-					userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig);
-				}
-
-			} else {
+				assist = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
 				injectMemoryThreadLocals(memoryCtx);
-				sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, null);
-				injectMemoryThreadLocals(memoryCtx);
-				assist = PromptUtil.getAssistChatPromptTemplate(promptConfig, null);
-				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, null);
-
+				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig);
 			}
 		}
 

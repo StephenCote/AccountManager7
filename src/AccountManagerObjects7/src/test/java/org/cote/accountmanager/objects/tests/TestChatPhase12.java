@@ -164,7 +164,7 @@ public class TestChatPhase12 extends BaseTest {
 	/// CORRECTED 2026-09-15. This test used to assert the extensions landed on a
 	/// `request.options` SUB-OBJECT and failed with "Request options sub-object should not be null
 	/// for Ollama". PRODUCTION DELIBERATELY CHANGED: ChatUtil.applyOllamaUpstreamOptions now does
-	/// `req.set("options", null)` and promotes top_k/repeat_penalty/typical_p/min_p/repeat_last_n/
+	/// `req.set("options", null)` and promotes top_k/repeat_penalty/min_p/repeat_last_n/
 	/// num_gpu/num_ctx/max_tokens/think to the TOP LEVEL of the request. The comment above that code
 	/// gives the reason: the sub-object was built with RecordFactory.newInstance(MODEL_CHAT_OPTIONS),
 	/// which auto-populated with the MODEL'S DEFAULTS and then had only a few fields copied over from
@@ -196,7 +196,6 @@ public class TestChatPhase12 extends BaseTest {
 			}
 			opts.set("top_k", 40);
 			opts.set("repeat_penalty", 1.1);
-			opts.set("typical_p", 0.9);
 			opts.set("min_p", 0.05);
 			opts.set("repeat_last_n", 64);
 			opts.set("temperature", 0.7);
@@ -229,10 +228,6 @@ public class TestChatPhase12 extends BaseTest {
 			double repeatPenalty = req.get("repeat_penalty");
 			assertTrue("repeat_penalty should be 1.1 at the top level, got " + repeatPenalty,
 				Math.abs(repeatPenalty - 1.1) < 0.01);
-
-			double typicalP = req.get("typical_p");
-			assertTrue("typical_p should be 0.9 at the top level, got " + typicalP,
-				Math.abs(typicalP - 0.9) < 0.01);
 
 			double minP = req.get("min_p");
 			assertTrue("min_p should be 0.05 at the top level, got " + minP, Math.abs(minP - 0.05) < 0.01);

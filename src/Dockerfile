@@ -23,7 +23,6 @@ ARG PREBUILT
 WORKDIR /build
 COPY pom.xml ./
 COPY AccountManagerObjects7 AccountManagerObjects7
-COPY AccountManagerAgent7 AccountManagerAgent7
 COPY AccountManagerISO42001 AccountManagerISO42001
 COPY AccountManagerConsole7 AccountManagerConsole7
 COPY AccountManagerService7 AccountManagerService7
@@ -40,7 +39,7 @@ COPY docker/bcprov-jdk18on-1.80.jar /build/docker/bcprov-jdk18on-1.80.jar
 # the same classloader would trip JCE signature verification at runtime.
 RUN mkdir -p /build/bclib && \
     if [ "$PREBUILT" = "0" ]; then \
-      mvn -q -pl AccountManagerObjects7,AccountManagerAgent7,AccountManagerISO42001,AccountManagerService7 \
+      mvn -q -pl AccountManagerObjects7,AccountManagerISO42001,AccountManagerService7 \
           -am package -DskipTests && \
       mvn -q -pl AccountManagerObjects7 dependency:copy-dependencies \
           -DincludeArtifactIds=bcprov-jdk18on \

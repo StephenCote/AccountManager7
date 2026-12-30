@@ -460,8 +460,7 @@ public class ChatUtil {
 		}
 	}
 
-	/// Copy a template's chatOptions knobs onto an options record. typical_p is not a template field:
-	/// applyChatOptions never emits it (Ollama removed it).
+	/// Copy a template's chatOptions knobs onto an options record.
 	static void applyTemplateOptions(BaseRecord templateOpts, BaseRecord opts) throws FieldException, ValueException, ModelNotFoundException {
 		String[] doubleOptFields = {"temperature", "top_p", "min_p", "repeat_penalty", "frequency_penalty", "presence_penalty"};
 		String[] intOptFields = {"top_k", "repeat_last_n", "max_tokens", "num_ctx", "num_gpu", "seed"};
@@ -1809,7 +1808,7 @@ public class ChatUtil {
 		}
 		if(tags.size() > 0 && frecs.size() == 0) {
 			logger.info("Find by tags only");
-			vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 20, 0.6, false));
+			vects.addAll(authorizeChatHistoryHits(user, vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 20 * CHAT_HISTORY_OVERFETCH, 0.6, false), null, 20));
 			vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, msg, 5, 0.6, false));
 		}
 		else {
@@ -1845,7 +1844,7 @@ public class ChatUtil {
 							logger.info("Adding character description for " + frec.get(FieldNames.FIELD_NAME));
 							dataCit.add(charCit);
 						}
-						vects.addAll(vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 3, 0.6, false));
+						vects.addAll(authorizeChatHistoryHits(user, vu.find(callerOrgId, null, null, tags.toArray(new BaseRecord[0]), new String[] {OlioModelNames.MODEL_VECTOR_CHAT_HISTORY}, msg, 3 * CHAT_HISTORY_OVERFETCH, 0.6, false), frec, 3));
 					}
 					/// This document's citations are assembled together (2026-12-28): its summary, then — when it has
 					/// a PageIndex — the reading map (outline), then the retrieved passages in story order, each
@@ -1887,6 +1886,80 @@ public class ChatUtil {
 			}
 		}
 		return dataCit;
+	}
+
+	/// Candidates fetched per chat-history citation slot before authorizeChatHistoryHits filters them.
+	static final int CHAT_HISTORY_OVERFETCH = 10;
+
+	/// KI-112 (2026-12-30): chat-history hits come from an organization-scoped similarity search with no owner or
+	/// reference condition. Keep, in rank order and up to `limit`, only the hits whose source conversation (the
+	/// vector reference: the session's request record) the requesting user may read, checked through AccessPoint as
+	/// that user; and, when `character` is given (an attached olio.charPerson), only hits whose history row names
+	/// that character as its system or user character. A character's history across the user's own conversations
+	/// (and any shared with them) still comes through; another user's private conversation does not.
+	static List<BaseRecord> authorizeChatHistoryHits(BaseRecord user, List<BaseRecord> hits, BaseRecord character, int limit) {
+		List<BaseRecord> out = new ArrayList<>();
+		Map<String, Boolean> readable = new HashMap<>();
+		long orgId = user.get(FieldNames.FIELD_ORGANIZATION_ID);
+		Long charId = (character != null ? character.get(FieldNames.FIELD_ID) : null);
+		for(BaseRecord hit : hits) {
+			if(out.size() >= limit) {
+				break;
+			}
+			BaseRecord src = hit.get(FieldNames.FIELD_VECTOR_REFERENCE);
+			if(src == null || !src.hasField(FieldNames.FIELD_ID) || src.get(FieldNames.FIELD_ID) == null) {
+				continue;
+			}
+			/// The character check first: it is a plain read of the history row, and it rejects most candidates of an
+			/// attached-character search before any authorization lookup (and its audit line) is spent on them.
+			if(charId != null && !historyNamesCharacter(hit, orgId, charId)) {
+				continue;
+			}
+			long srcId = src.get(FieldNames.FIELD_ID);
+			String key = src.getSchema() + ":" + srcId;
+			Boolean ok = readable.get(key);
+			if(ok == null) {
+				Query sq = QueryUtil.createQuery(src.getSchema(), FieldNames.FIELD_ID, srcId);
+				sq.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+				ok = (IOSystem.getActiveContext().getAccessPoint().find(user, sq) != null);
+				readable.put(key, ok);
+			}
+			if(!ok) {
+				continue;
+			}
+			out.add(hit);
+		}
+		if(out.size() < hits.size()) {
+			logger.info("Chat-history citations: kept " + out.size() + " of " + hits.size() + " candidate(s)" + (charId != null ? " for character " + charId : ""));
+		}
+		return out;
+	}
+
+	/// Whether the history row behind a chat-history hit names the character (system or user side). The row is read
+	/// directly, before the caller's read check on the source conversation: this read can only REMOVE a candidate,
+	/// and inclusion still requires the AccessPoint.find as the caller in authorizeChatHistoryHits.
+	private static boolean historyNamesCharacter(BaseRecord hit, long orgId, long charId) {
+		Query hq = QueryUtil.createQuery(OlioModelNames.MODEL_VECTOR_CHAT_HISTORY, FieldNames.FIELD_ID, hit.get(FieldNames.FIELD_ID));
+		hq.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+		hq.setRequest(new String[] {FieldNames.FIELD_ID, ChatParticipants.FIELD_SYSTEM_CHARACTER, ChatParticipants.FIELD_USER_CHARACTER});
+		hq.setCache(false);
+		BaseRecord row = IOSystem.getActiveContext().getSearch().findRecord(hq);
+		if(row == null) {
+			return false;
+		}
+		return charId == refId(row, ChatParticipants.FIELD_SYSTEM_CHARACTER) || charId == refId(row, ChatParticipants.FIELD_USER_CHARACTER);
+	}
+
+	private static long refId(BaseRecord row, String field) {
+		if(!row.hasField(field)) {
+			return 0L;
+		}
+		BaseRecord ref = row.get(field);
+		if(ref == null || !ref.hasField(FieldNames.FIELD_ID)) {
+			return 0L;
+		}
+		Long id = ref.get(FieldNames.FIELD_ID);
+		return id != null ? id : 0L;
 	}
 
 	/// Context objects whose content is described live on each turn (getCharacterCitation) rather than
@@ -3140,7 +3213,7 @@ public class ChatUtil {
 			/// Ollama is consumed via its OpenAI-compatible endpoint — the request
 			/// body shape is OpenAI's, just to a different URL. There is no
 			/// `options` sub-object; Ollama-specific extensions (top_k, min_p,
-			/// repeat_penalty, typical_p, repeat_last_n, num_gpu, think) ride at
+			/// repeat_penalty, repeat_last_n, num_gpu, think) ride at
 			/// the top level alongside temperature/top_p/num_ctx.
 			///
 			/// Previous version constructed an `options` sub-object via
@@ -3225,33 +3298,9 @@ public class ChatUtil {
 		/// wire deterministic. TestUpstreamWireEmission caseH1 / caseL1.
 		double repeat_penalty = opts.get("repeat_penalty");
 		req.set("repeat_penalty", (repeat_penalty > 0.0) ? repeat_penalty : OLLAMA_DEFAULT_REPEAT_PENALTY);
-		/// `typical_p` IS DELIBERATELY NOT EMITTED. Ollama REMOVED the parameter; it is dead on every
-		/// upstream (Azure never accepted it either), so there is nothing left to send it to.
-		///
-		/// WHERE IT IS FATAL, MEASURED 2026-09-23 — and the distinction matters, because an earlier
-		/// revision of this comment got it wrong:
-		///     PROXIED  (OPENAI_COMPAT -> LiteLLM -> ollama_chat), typical_p top-level
-		///         -> HTTP 400 litellm.BadRequestError: Ollama_chatException -
-		///            {"error":"typical_p is no longer supported"}
-		///         LiteLLM translates recognised sampling params into Ollama's native `options`
-		///         object, and inside `options` the removed parameter is REJECTED.
-		///     NATIVE   (AM7 -> ollama /api/chat), typical_p top-level  -> HTTP 200, IGNORED.
-		///         This block writes the extensions at the TOP LEVEL, and Ollama silently drops
-		///         unknown top-level keys. Replaying AM7's real captured wire body against a live
-		///         0.34.2 returned 200 both with and without typical_p.
-		///     DIRECT, inside options: {"options":{"typical_p":..}} -> HTTP 400 on 0.34.2, 200 on 0.17.0.
-		/// So the observed breakage is the PROXIED path. The native path was never at risk from this
-		/// parameter, and upgrading an older Ollama does not change that.
-		///
-		/// Version spread that hid it: 0.17.0 accepted typical_p anywhere; 0.34.2 rejects it inside
-		/// `options`. Every OTHER extension below (num_ctx, top_k, repeat_penalty, min_p,
-		/// repeat_last_n, num_gpu, num_predict, think) was probed individually on 0.34.2 and accepted,
-		/// so typical_p is the only casualty and the rest stay.
-		///
-		/// Removing the emission is necessary but NOT sufficient on its own: a session persisted
-		/// before this change still carries typical_p on its own record, and getPrunedRequest ->
-		/// toFullString would serialize it (13 such sessions on am7db carry 0.8). Chat.chatInternal
-		/// therefore also prunes it from the wire copy unconditionally. Both halves are required.
+		/// `typical_p` is not emitted and no longer exists on chatOptions / openaiRequest (removed 2026-12-30): Ollama
+		/// removed it (0.34.x answers HTTP 400 "typical_p is no longer supported" inside `options`, which is where
+		/// LiteLLM puts it) and no other upstream accepts it.
 		double min_p = opts.get("min_p");
 		if(min_p > 0.0) req.set("min_p", min_p);
 		int repeat_last_n = opts.get("repeat_last_n");
@@ -3277,9 +3326,7 @@ public class ChatUtil {
 
 	/// Sampling/context keys that native Ollama /api/chat reads ONLY from its `options` sub-object.
 	/// Top-level copies are silently ignored (measured against Ollama 0.34.3, 2026-09-28). `think` is
-	/// NOT in this list — it is honored at the top level and stays there. `typical_p` is NOT in this
-	/// list either: it is pruned off the wire copy before this runs, and inside `options` Ollama 0.34.x
-	/// rejects it with HTTP 400 (see applyOllamaUpstreamOptions). `max_tokens` is not an Ollama key
+	/// NOT in this list — it is honored at the top level and stays there. `max_tokens` is not an Ollama key
 	/// (Ollama's is `num_predict`) and is not listed here: nestNativeOllamaOptions RENAMES it to
 	/// `options.num_predict` (2026-10-07, KI-72 follow-up) rather than moving it under its own name.
 	///

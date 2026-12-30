@@ -601,11 +601,11 @@ public class TestChatGoldenWire extends BaseTest {
 	/// Context attachment of a prior conversation (chat-history citation) plus an @[Name](objectId) third-party
 	/// character reference, characters + promptConfig, WS.
 	///
-	/// NOT covered: attaching a CHARACTER as context. ChatUtil.getDataCitations' charPerson branch runs
-	/// VectorUtil.find(org, null, null, [], [vectorChatHistory], msg, 3, 0.6) with no reference or owner scope
-	/// (KI-112), so its hits are whatever other users' chat-history chunks in the organization resemble the message.
-	/// Measured 2026-12-30 in this harness: the f06 wire request carried chunks of f02's (a different user's)
-	/// conversation. The result depends on the DB contents, so it cannot be golden.
+	/// NOT covered: attaching a CHARACTER as context. When W0 captured this, ChatUtil.getDataCitations' charPerson
+	/// branch had no reference or owner scope (KI-112), and the f06 wire request carried chunks of f02's (a different
+	/// user's) conversation. KI-112 is fixed (hits must name the character and be readable by the caller;
+	/// TestChatHistoryCitationAuthz), but the hits still depend on whatever readable history with that character the
+	/// DB holds from earlier runs, so the case still cannot be golden.
 	@Test
 	public void f06_contextCharacterHistoryRefWs() throws Exception {
 		Fx fx = new Fx("f06_contextCharacterHistoryRefWs", Path2.WS);

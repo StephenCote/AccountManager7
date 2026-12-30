@@ -2592,7 +2592,7 @@ async function testPhase13Coverage(cats) {
             let hasNumCtx = fieldNames.indexOf("num_ctx") !== -1;
             log("coverage", "151: chatOptions schema has num_ctx: " + hasNumCtx, hasNumCtx ? "pass" : "fail");
             let hasTypicalP = fieldNames.indexOf("typical_p") !== -1;
-            log("coverage", "151b: chatOptions schema has typical_p: " + hasTypicalP, hasTypicalP ? "pass" : "fail");
+            log("coverage", "151b: chatOptions schema no longer has typical_p: " + !hasTypicalP, hasTypicalP ? "fail" : "pass");
             let hasMinP = fieldNames.indexOf("min_p") !== -1;
             log("coverage", "151c: chatOptions schema has min_p: " + hasMinP, hasMinP ? "pass" : "fail");
             let hasRepeatPenalty = fieldNames.indexOf("repeat_penalty") !== -1;
@@ -2796,7 +2796,7 @@ async function testPhase13Coverage(cats) {
         let optModel = am7model.getModel("olio.llm.chatOptions");
         if (optModel && optModel.fields) {
             let fieldNames = optModel.fields.map(function(f) { return f.name; });
-            let ollamaFields = ["top_k", "typical_p", "repeat_penalty", "min_p", "repeat_last_n", "num_gpu"];
+            let ollamaFields = ["top_k", "repeat_penalty", "min_p", "repeat_last_n", "num_gpu"];
             let allPresent = true;
             for (let i = 0; i < ollamaFields.length; i++) {
                 if (fieldNames.indexOf(ollamaFields[i]) === -1) {

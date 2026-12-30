@@ -12,7 +12,7 @@ CLAUDE.md; this file is the source of truth for design review.
 - `AccountManagerISO42001` (jar) — ISO 42001 bias/certification subsystem. Depends on Objects7.
 - `AccountManagerService7` (war) — Jersey REST + MCP + WebSocket **transport only** over
   Objects7/ISO42001. Depends on Objects7 + ISO42001.
-- `AccountManagerAgent7` (jar) — agent runtime over the LLM services. Depends on Objects7 (LLM services, models); its chain/plan/memory-extraction prompts are its own resources (`AccountManagerAgent7/src/main/resources/`, loaded via `ResourceUtil`).
+- `AccountManagerAgent7` — **deprecated 2026-12-30**: moved to `deprecated/AccountManagerAgent7/`, removed from the aggregator and from the Service7 POM (Service7 imported nothing from it). Not built; reference only. Do not add a dependency on it.
 - `AccountManagerConsole7` (jar) — CLI entry points.
 - `AccountManagerUx752` (web, Vite+Mithril, not a Maven module) — active frontend refactor and the
   **primary/canonical UI reference implementation**. Read before writing UI.
@@ -184,9 +184,9 @@ LiteLLM when routed, the direct URL otherwise) and `test.llm.model.{analysis,pb}
 put on a chatConfig for that connection — LiteLLM aliases when routed). Tests not yet migrated to the
 `test.llm.connection.*` / `test.llm.model.*` keys (`TestPromptTemplate`, `TestPromptLibrary`,
 `TestPageIndex`, `TestKeyframeMemory`, `TestMemoryPhase2`, `TestAutoTitleEndToEnd`,
-`TestPictureBookService`, Agent7 `TestAgent`) still read the direct keys and therefore talk to Ollama
+`TestPictureBookService`) still read the direct keys and therefore talk to Ollama
 directly, not through LiteLLM — coherent within one run, but do not assume every LLM test shares one
-route. Reason: `resource.properties` keys are read by Objects7, Agent7, Console7 and the Playwright
+route. Reason: `resource.properties` keys are read by Objects7, Console7 and the Playwright
 helpers independently; renaming one silently leaves the other readers on the old value with no compile
 error, and a "resolved" key that only some tests consult means two tests in one JVM talk to two
 different servers. Additive keys plus write-back keep one source of truth per run.

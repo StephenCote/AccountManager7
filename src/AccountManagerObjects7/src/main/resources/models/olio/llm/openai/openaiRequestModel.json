@@ -89,14 +89,6 @@
 			"description": "Ollama OpenAI extension"
 		},
 		{
-			"name": "typical_p",
-			"type": "double",
-			"default": 0.0,
-			"minValue": 0.0,
-			"maxValue": 1.0,
-			"description": "Ollama OpenAI extension"
-		},
-		{
 			"name": "repeat_penalty",
 			"type": "double",
 			"default": 0.0,

@@ -3,7 +3,6 @@ paths:
   - "src/AccountManagerObjects7/**"
   - "src/AccountManagerISO42001/**"
   - "src/AccountManagerService7/**"
-  - "src/AccountManagerAgent7/**"
   - "src/AccountManagerConsole7/**"
 ---
 

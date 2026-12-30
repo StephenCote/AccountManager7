@@ -147,7 +147,7 @@ public class TestChatOptions extends BaseTest {
 		logger.info("Test 41 passed: OpenAI mapping verified");
 	}
 
-	/// Test 42: repeat_penalty and typical_p no longer incorrectly mapped for Ollama
+	/// Test 42: repeat_penalty no longer incorrectly mapped for Ollama
 	@Test
 	public void TestApplyChatOptionsOllama() {
 		logger.info("Test 42: applyChatOptions maps correctly for Ollama");
@@ -161,7 +161,6 @@ public class TestChatOptions extends BaseTest {
 
 		/// Set Ollama-native fields that WERE previously mis-mapped
 		opts.setValue("repeat_penalty", 1.5);
-		opts.setValue("typical_p", 0.9);
 		/// Set OpenAI-compatible fields
 		opts.setValue("frequency_penalty", 0.0);
 		opts.setValue("presence_penalty", 0.0);
@@ -177,10 +176,9 @@ public class TestChatOptions extends BaseTest {
 		double freqPen = req.get("frequency_penalty");
 		assertEquals("frequency_penalty should be 0.0 (NOT the old repeat_penalty value of 1.5)", 0.0, freqPen, 0.001);
 
-		/// presence_penalty should now be 0.0 (from chatOptions.presence_penalty)
-		/// NOT 0.9 (which was the old bug mapping typical_p -> presence_penalty)
+		/// presence_penalty comes from chatOptions.presence_penalty and nothing else
 		double presPen = req.get("presence_penalty");
-		assertEquals("presence_penalty should be 0.0 (NOT the old typical_p value of 0.9)", 0.0, presPen, 0.001);
+		assertEquals("presence_penalty should be 0.0", 0.0, presPen, 0.001);
 
 		/// For Ollama, num_ctx should be used as the token field
 		String tokField = ChatUtil.getMaxTokenField(cfg, cfg.getEnum("serviceType"));
@@ -188,7 +186,7 @@ public class TestChatOptions extends BaseTest {
 		int numCtx = req.get("num_ctx");
 		assertEquals("num_ctx should be 16384", 16384, numCtx);
 
-		logger.info("Test 42 passed: Ollama mapping verified - no cross-contamination from repeat_penalty/typical_p");
+		logger.info("Test 42 passed: Ollama mapping verified - no cross-contamination from repeat_penalty");
 	}
 
 	/// Test 43: All 6 chatConfig templates deserialize correctly
@@ -446,7 +444,6 @@ public class TestChatOptions extends BaseTest {
 		opts.setValue("top_k", 60);
 		opts.setValue("min_p", 0.05);
 		opts.setValue("repeat_penalty", 1.1);
-		opts.setValue("typical_p", 0.95);
 		opts.setValue("repeat_last_n", 100);
 		opts.setValue("presence_penalty", 0.3);
 		IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
@@ -476,18 +473,9 @@ public class TestChatOptions extends BaseTest {
 		assertEquals("repeat_penalty reflects user value", 1.1, (double) req.get("repeat_penalty"), 0.001);
 		assertEquals("repeat_last_n reflects user value", 100, (int) req.get("repeat_last_n"));
 
-		/// typical_p is the ONE chatOptions value that must NOT reach the request, and this assertion
-		/// is deliberately inverted from the ones above. Ollama REMOVED the parameter and Azure never
-		/// accepted it, so ChatUtil.applyOllamaUpstreamOptions no longer emits it. Measured
-		/// 2026-09-23: it is FATAL on the PROXIED path (LiteLLM maps it into Ollama's `options` and
-		/// 0.34.2 answers HTTP 400 "typical_p is no longer supported") and merely IGNORED as a
-		/// top-level key on native /api/chat. chatOptions above still SETS 0.95,
-		/// so this cannot pass vacuously - the value exists and must simply not be copied across.
-		/// Chat.chatInternal additionally prunes it from the wire, which covers sessions persisted
-		/// before the removal; see TestUpstreamWireEmission REMOVED_EXTENSIONS for both halves.
-		assertEquals("typical_p must NOT be applied - Ollama removed the parameter and 400s the"
-			+ " request; the field stays at the openaiRequest default",
-			0.0, (double) req.get("typical_p"), 0.001);
+		/// typical_p was removed from chatOptions and openaiRequest (2026-12-30): Ollama removed the parameter and no
+		/// other upstream accepts it, so the request model must not offer it at all.
+		assertFalse("openaiRequest must not declare typical_p", req.hasField("typical_p"));
 
 		logger.info("Test passed: user chatOptions reach the request, no defaults-in-options override");
 	}

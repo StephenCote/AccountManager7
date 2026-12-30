@@ -8,7 +8,7 @@ import javax.xml.bind.annotation.XmlType;
 /// wire, read back via getEnum() in Java (UPPERCASE).
 ///
 /// WHY THIS EXISTS (KI-72): AM7 previously decided whether to emit Ollama's extension parameters
-/// (num_ctx, top_k, repeat_penalty, typical_p, min_p, repeat_last_n, num_gpu, think) from the wire
+/// (num_ctx, top_k, repeat_penalty, min_p, repeat_last_n, num_gpu, think) from the wire
 /// dialect. Put a LiteLLM proxy in front of the LAN Ollama and the connection's dialect becomes
 /// OPENAI_COMPAT, so every one of those parameters was silently dropped and the memory-extraction
 /// token floor halved - the same physical model behaving differently depending on which door AM7
