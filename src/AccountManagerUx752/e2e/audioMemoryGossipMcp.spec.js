@@ -163,7 +163,7 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
 
             // Create chatConfig with extractMemories=true
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('MemTest-' + ts, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('MemTest-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             if (!chatCfg) return { error: 'ChatConfig failed', log };
             log.push('char1 id=' + char1.id + ' oid=' + char1.objectId);
             log.push('char2 id=' + char2.id + ' oid=' + char2.objectId);
@@ -382,7 +382,7 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
             // Step 2: Create chatConfig + chatRequest
             log.push('=== CREATE CHAT ===');
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('McpDocTest-' + ts, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('McpDocTest-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             if (!chatCfg) return { error: 'ChatConfig failed', log };
             await page.patchObject({
                 schema: 'olio.llm.chatConfig', id: chatCfg.id,

@@ -1,0 +1,95 @@
+{
+  "fixture" : "f10_memoryExtractionWs",
+  "path" : "WS",
+  "turns" : [ {
+    "message" : "Senna, I hid the spare key under the blue flowerpot.",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a E/G-rated conversation.\nYou (the LLM) control Senna.  Senna is retarded, physically is frail, fit and full-hipped, and is a hideous looking 25 year old  woman. She is highly independent, enjoys new experiences that provide first-hand learning. Morally, she keeps her moral compass to herself. She is benevolent. She has gray eyes and auburn shoulder-length hair. She is naked/nude, wearing no clothes.\nPREVIOUS MEMORIES:\n\nTotal memories: 0\nUse the memories above to maintain continuity with previous sessions.\nReference past events naturally when relevant.\nRULES:\n1. Always stay in character.",
+        "role" : "system"
+      }, {
+        "content" : "Senna, I hid the spare key under the blue flowerpot.",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "And I owe the baker three coppers.",
+    "requestCount" : 2,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a E/G-rated conversation.\nYou (the LLM) control Senna.  Senna is retarded, physically is frail, fit and full-hipped, and is a hideous looking 25 year old  woman. She is highly independent, enjoys new experiences that provide first-hand learning. Morally, she keeps her moral compass to herself. She is benevolent. She has gray eyes and auburn shoulder-length hair. She is naked/nude, wearing no clothes.\nPREVIOUS MEMORIES:\n\nTotal memories: 0\nUse the memories above to maintain continuity with previous sessions.\nReference past events naturally when relevant.\nRULES:\n1. Always stay in character.",
+        "role" : "system"
+      }, {
+        "content" : "Senna, I hid the spare key under the blue flowerpot.",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "And I owe the baker three coppers.",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    }, {
+      "max_tokens" : 8192,
+      "messages" : [ {
+        "content" : "You analyze conversation segments and extract structured memory entries.\nReturn up to 4 typed extractions OR null where not applicable.\nBe conservative — return null rather than fabricate.\nEmpty or repetitive segments produce all nulls.\n\nExtract:\n- new_fact: a concrete new fact revealed (name, place, ability, preference, possession, history) OR null. Maps to FACT memory.\n- decision: a choice made or commitment given by either character OR null. Maps to DECISION memory.\n- tension: a specific unresolved question, unspoken disagreement, or thing one character is uncertain about, naming what it is about OR null. Maps to INSIGHT memory.\n- relationship_change: the concrete act or exchange that changed how they relate (who did or said what), then what it changed OR null. Maps to RELATIONSHIP memory.\n\nFor each non-null aspect provide an object: {\"content\": \"1-2 sentence factual summary, third-person\", \"importance\": <1-10>}\nimportance: 10 = life-changing, 7 = significant, 4 = notable, 1 = trivial.\n\nRespond with ONLY a JSON object. No markdown, no code fences, no explanation.\nSchema: {\"new_fact\":{...}|null, \"decision\":{...}|null, \"tension\":{...}|null, \"relationship_change\":{...}|null}\n\nBe concrete. Say who did what to whom, and what was said, done, given, or revealed. Keep the key words when they matter.\nNever replace an event with an abstract characterization of it.\nWrong: \"Mara's relationship with Tomas deteriorated.\"\nRight: \"Mara shouted at Tomas for reading her letters and ordered him out of the workshop.\"\nA relationship memory states the concrete action or words first, then the effect if it is clear: \"Tomas lied to Mara about the missing key; she no longer lets him near the safe.\"\nDo not write \"the dynamic shifted\", \"tension grew\", \"they grew closer\", \"became more guarded\" or similar unless the same sentence says exactly what caused it.\nUse the characters' names, not \"the user\" or \"the assistant\".\n\nExample output:\n{\"new_fact\":{\"content\":\"Elena grew up in the mountain village of Alder.\",\"importance\":5}, \"decision\":null, \"tension\":{\"content\":\"Marcus has not told Elena why he left the city.\",\"importance\":6}, \"relationship_change\":{\"content\":\"Elena slapped Marcus after he mocked her brother; she now refuses to travel with him.\",\"importance\":7}}\n\nAnother example (sparse segment):\n{\"new_fact\":null, \"decision\":null, \"tension\":null, \"relationship_change\":null}\n\nCharacters: Senna and Stephen\nSetting: The setting is: A quiet fishing village at dawn",
+        "role" : "system"
+      }, {
+        "content" : "(#2 Stephen): Senna, I hid the spare key under the blue flowerpot.\n(#1 Senna): Emulated response.",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.3
+    } ]
+  }, {
+    "message" : "Remember both of those for me.",
+    "requestCount" : 2,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a E/G-rated conversation.\nYou (the LLM) control Senna.  Senna is retarded, physically is frail, fit and full-hipped, and is a hideous looking 25 year old  woman. She is highly independent, enjoys new experiences that provide first-hand learning. Morally, she keeps her moral compass to herself. She is benevolent. She has gray eyes and auburn shoulder-length hair. She is naked/nude, wearing no clothes.\nPREVIOUS MEMORIES:\n\nTotal memories: 0\nUse the memories above to maintain continuity with previous sessions.\nReference past events naturally when relevant.\nRULES:\n1. Always stay in character.",
+        "role" : "system"
+      }, {
+        "content" : "Senna, I hid the spare key under the blue flowerpot.",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "And I owe the baker three coppers.",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Remember both of those for me.",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    }, {
+      "max_tokens" : 8192,
+      "messages" : [ {
+        "content" : "You analyze conversation segments and extract structured memory entries.\nReturn up to 4 typed extractions OR null where not applicable.\nBe conservative — return null rather than fabricate.\nEmpty or repetitive segments produce all nulls.\n\nExtract:\n- new_fact: a concrete new fact revealed (name, place, ability, preference, possession, history) OR null. Maps to FACT memory.\n- decision: a choice made or commitment given by either character OR null. Maps to DECISION memory.\n- tension: a specific unresolved question, unspoken disagreement, or thing one character is uncertain about, naming what it is about OR null. Maps to INSIGHT memory.\n- relationship_change: the concrete act or exchange that changed how they relate (who did or said what), then what it changed OR null. Maps to RELATIONSHIP memory.\n\nFor each non-null aspect provide an object: {\"content\": \"1-2 sentence factual summary, third-person\", \"importance\": <1-10>}\nimportance: 10 = life-changing, 7 = significant, 4 = notable, 1 = trivial.\n\nRespond with ONLY a JSON object. No markdown, no code fences, no explanation.\nSchema: {\"new_fact\":{...}|null, \"decision\":{...}|null, \"tension\":{...}|null, \"relationship_change\":{...}|null}\n\nBe concrete. Say who did what to whom, and what was said, done, given, or revealed. Keep the key words when they matter.\nNever replace an event with an abstract characterization of it.\nWrong: \"Mara's relationship with Tomas deteriorated.\"\nRight: \"Mara shouted at Tomas for reading her letters and ordered him out of the workshop.\"\nA relationship memory states the concrete action or words first, then the effect if it is clear: \"Tomas lied to Mara about the missing key; she no longer lets him near the safe.\"\nDo not write \"the dynamic shifted\", \"tension grew\", \"they grew closer\", \"became more guarded\" or similar unless the same sentence says exactly what caused it.\nUse the characters' names, not \"the user\" or \"the assistant\".\n\nExample output:\n{\"new_fact\":{\"content\":\"Elena grew up in the mountain village of Alder.\",\"importance\":5}, \"decision\":null, \"tension\":{\"content\":\"Marcus has not told Elena why he left the city.\",\"importance\":6}, \"relationship_change\":{\"content\":\"Elena slapped Marcus after he mocked her brother; she now refuses to travel with him.\",\"importance\":7}}\n\nAnother example (sparse segment):\n{\"new_fact\":null, \"decision\":null, \"tension\":null, \"relationship_change\":null}\n\nCharacters: Senna and Stephen\nSetting: The setting is: A quiet fishing village at dawn",
+        "role" : "system"
+      }, {
+        "content" : "(#2 Stephen): And I owe the baker three coppers.\n(#1 Senna): Emulated response.",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.3
+    } ]
+  } ]
+}

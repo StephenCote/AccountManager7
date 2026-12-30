@@ -1,0 +1,27 @@
+{
+  "fixture" : "f04_ragDocumentRest",
+  "path" : "REST",
+  "turns" : [ {
+    "message" : "How often is the signal strength logged, and where is the ledger kept?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "--- CITATION INSTRUCTIONS ---\nUse any previous and the following citations to generate a response to the user request: How often is the signal strength logged, and where is the ledger kept?\n--- BEGIN CITATIONS ---\n\n<mcp:context type=\"resource\" uri=\"am7://default/vector/citations/chunk/<CHUNK-1>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 1,\n    \"content\" : \"Beacon Relay Station. The relay station boosts long-range radio signals between the coastal towns and the inland farming cooperative. A technician inspects the antenna mast every Tuesday and logs the signal strength in a paper ledger kept in the equipment shed. \",\n    \"referenceId\" : <REF-1>,\n    \"referenceType\" : \"data.data\",\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n<mcp:context type=\"resource\" uri=\"am7://default/vector/citations/chunk/<CHUNK-2>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 2,\n    \"content\" : \"The shed key hangs on a nail behind the water tank. In winter the mast ices over and the technician climbs it with a rubber mallet to knock the ice loose before the storms. The cooperative pays for diesel for \",\n    \"referenceId\" : <REF-1>,\n    \"referenceType\" : \"data.data\",\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n<mcp:context type=\"resource\" uri=\"am7://default/vector/citations/chunk/<CHUNK-3>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 3,\n    \"content\" : \"the backup generator, which runs the station when the grid line fails.\",\n    \"referenceId\" : <REF-1>,\n    \"referenceType\" : \"data.data\",\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n--- END CITATIONS ---How often is the signal strength logged, and where is the ledger kept?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  } ]
+}

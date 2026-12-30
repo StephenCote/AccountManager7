@@ -1,5 +1,5 @@
 {
-	"name": "olio.llm.chatResponseModel",
+	"name": "olio.llm.chatResponse",
 	"ioConstraints": [
 		"unknown"
 	],

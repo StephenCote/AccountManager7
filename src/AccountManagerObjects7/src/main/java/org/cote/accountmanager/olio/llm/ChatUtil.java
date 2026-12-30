@@ -108,8 +108,8 @@ public class ChatUtil {
 	}
 
 	public static void generateAutoScene(OlioContext octx, BaseRecord cfg, BaseRecord pcfg, BaseRecord interaction, String setting, boolean json) {
-		BaseRecord character1 = cfg.get("systemCharacter");
-		BaseRecord character2 = cfg.get("userCharacter");
+		BaseRecord character1 = ChatParticipants.of(cfg).systemCharacter();
+		BaseRecord character2 = ChatParticipants.of(cfg).userCharacter();
 		String model = cfg.get("analyzeModel");
 		if(model == null) {
 			model = cfg.get("model");
@@ -684,14 +684,6 @@ public class ChatUtil {
 	
 		OpenAIRequest req = new OpenAIRequest();
 
-		/*
-		OllamaOptions opts = Chat.getChatOptions();
-		opts.setTemperature(0.4);
-		opts.setTopK(25);
-		opts.setTopP(0.9);
-		opts.setRepeatPenalty(1.18);
-		*/
-		// req.setOptions(opts);
 		req.setModel(model);
 		req.setStream(false);
 		
@@ -729,8 +721,8 @@ public class ChatUtil {
 	}
 	
 	public static void applyTags(BaseRecord user, BaseRecord chatConfig, BaseRecord session) {
-		BaseRecord userChar = chatConfig.get("userCharacter");
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
 		
 		if(userChar != null) {
 			DocumentUtil.applyTag(user, userChar.get(FieldNames.FIELD_NAME), userChar.getSchema(), userChar, true);
@@ -1354,10 +1346,8 @@ public class ChatUtil {
 			/// Read summaryWorkers from chatConfig (0 or unset = use default)
 			int summaryWorkers = DEFAULT_SUMMARY_WORKERS;
 			if (chatConfig != null) {
-				try {
-					int cfgWorkers = chatConfig.get("summaryWorkers");
-					if (cfgWorkers > 0) summaryWorkers = cfgWorkers;
-				} catch (Exception e) { /* field may not exist on legacy configs */ }
+				int cfgWorkers = chatConfig.get("summaryWorkers");
+				if (cfgWorkers > 0) summaryWorkers = cfgWorkers;
 			}
 			progress.setPhase("map");
 			progress.setTotal(chunks.size());
@@ -2759,37 +2749,6 @@ public class ChatUtil {
 		return chat;
 	}
 
-	public static String getCreateUserPrompt(BaseRecord user, String name) {
-		BaseRecord dat = getCreatePromptData(user, name);
-		IOSystem.getActiveContext().getReader().populate(dat, new String[] {FieldNames.FIELD_BYTE_STORE});
-		return new String((byte[])dat.get(FieldNames.FIELD_BYTE_STORE));
-	}
-	
-	public static BaseRecord getCreatePromptData(BaseRecord user, String name) {
-		BaseRecord dir = IOSystem.getActiveContext().getPathUtil().makePath(user, ModelNames.MODEL_GROUP, "~/Chat", "DATA", user.get(FieldNames.FIELD_ORGANIZATION_ID));
-		BaseRecord dat = IOSystem.getActiveContext().getRecordUtil().getRecord(user, ModelNames.MODEL_DATA, name, 0L, (long)dir.get(FieldNames.FIELD_ID), user.get(FieldNames.FIELD_ORGANIZATION_ID));
-		if(dat == null) {
-			dat = newPromptData(user, name, ResourceUtil.getInstance().getResource("olio/llm/chat.config.json"));
-			IOSystem.getActiveContext().getRecordUtil().createRecord(dat);
-		}
-		return dat;
-	}
-	public static BaseRecord newPromptData(BaseRecord user, String name, String data) {
-		BaseRecord rec = null;
-		boolean error = false;
-		try {
-			rec = RecordFactory.model(ModelNames.MODEL_DATA).newInstance();
-			IOSystem.getActiveContext().getRecordUtil().applyNameGroupOwnership(user, rec, name, "~/chat", user.get(FieldNames.FIELD_ORGANIZATION_ID));
-			rec.set(FieldNames.FIELD_CONTENT_TYPE, "application/json");
-			rec.set(FieldNames.FIELD_BYTE_STORE, data.getBytes(StandardCharsets.UTF_8));
-		} catch (Exception e) {
-			logger.error(e);
-			
-			error = true;
-		}
-		return rec;
-	}
-	
 	/// P3-1 (LiteLLM/Langfuse convergence): resolve the effective LLM transport protocol from the
 	/// SINGLE authoritative source — system.connection.dialect — falling back to the deprecated
 	/// olio.llm.chatConfig.serviceType only when dialect is UNKNOWN or the connection is absent.
@@ -2970,17 +2929,9 @@ public class ChatUtil {
 		}
 	}
 
-	/// TEMPORARY - this should be a chat configuration option to indicate API nuances like this
-	///
-	/// Single-arg form: uses the deprecated chatConfig.serviceType directly (the P3-1 derived
-	/// fallback), because at a bare chatConfig the connection sub-record is FK-only and its dialect
-	/// is not readable here. Callers that hold a resolved dialect — a Chat instance's
-	/// getServiceType() — MUST use the two-arg overload so system.connection.dialect stays the
-	/// single authority.
-	public static String getMaxTokenField(BaseRecord cfg) {
-		return getMaxTokenField(cfg, cfg != null ? cfg.getEnum("serviceType") : null);
-	}
-
+	/// TEMPORARY - this should be a chat configuration option to indicate API nuances like this.
+	/// Takes the resolved wire dialect (a Chat instance's getServiceType()) so system.connection.dialect
+	/// stays the single authority.
 	public static String getMaxTokenField(BaseRecord cfg, LLMServiceEnumType service) {
 		String maxTokenField = "max_tokens";
 		if(cfg == null) {
@@ -3047,12 +2998,6 @@ public class ChatUtil {
 	/// not support 0.9 with this model. Only the default (1) value is supported.").
 	/// Ollama and other OpenAI-compatible models accept them. Mirrors the model
 	/// nuance handling in getMaxTokenField / getPresencePenaltyField.
-	///
-	/// Single-arg form: uses the deprecated chatConfig.serviceType directly, for callers holding a
-	/// bare chatConfig and no resolved dialect (same shape as getMaxTokenField's single-arg form).
-	public static boolean supportsSamplingParams(BaseRecord cfg) {
-		return supportsSamplingParams(cfg, cfg != null ? cfg.getEnum("serviceType") : null);
-	}
 
 	/// Two-arg form: takes the resolved WIRE DIALECT. Kept so no existing caller changes behaviour -
 	/// it delegates with the upstream family INFERRED from that dialect, which is exactly what this
@@ -3134,26 +3079,10 @@ public class ChatUtil {
 		return prefix + ": " + trimmed;
 	}
 
-	public static void applyChatOptions(OpenAIRequest req, BaseRecord cfg) {
-		applyChatOptions(req, cfg, cfg != null ? cfg.getEnum("serviceType") : null);
-	}
-
-	/// Two-arg form (P3-1): the effective transport protocol is passed in, resolved from
-	/// system.connection.dialect at the single convergence point (Chat.configureChat) and threaded
-	/// here via the Chat instance's getServiceType(). Prefer this over the single-arg form wherever a
-	/// resolved dialect is available, so dialect stays the single authority instead of the deprecated
-	/// chatConfig.serviceType.
-	///
-	/// KI-72: delegates with the upstream family INFERRED from the resolved dialect, which is exactly
-	/// what this method did implicitly before the upstream axis existed - so no existing caller
-	/// changes behaviour. A caller that holds a real system.connection.upstream (Chat.getUpstream(),
-	/// or the resumed-session branch of getOpenAIRequest) must use the four-arg form below, or an
-	/// Ollama behind a LiteLLM proxy silently loses its extension parameters again.
-	public static void applyChatOptions(OpenAIRequest req, BaseRecord cfg, LLMServiceEnumType resolvedService) {
-		applyChatOptions(req, cfg, resolvedService, inferUpstream(resolvedService));
-	}
-
-	/// Four-arg form (KI-72): takes BOTH axes.
+	/// Takes BOTH axes (KI-72); the two- and three-argument overloads were removed in W0 (§11.1).
+	/// The dialect is resolved from system.connection.dialect at the single convergence point
+	/// (Chat.configureChat); the upstream is Chat.getUpstream() (or the resumed-session branch of
+	/// getOpenAIRequest), so an Ollama behind a LiteLLM proxy keeps its extension parameters.
 	///  - resolvedService is the WIRE DIALECT and keeps owning transport-shaped decisions (which
 	///    token field to use, whether sampling params are supported).
 	///  - resolvedUpstream is the MODEL-SERVER FAMILY and owns the Ollama extension parameters, so
@@ -3527,10 +3456,7 @@ public class ChatUtil {
 			String name = null;
 			boolean isUser = msg.getRole().equals(Chat.userRole);
 			if (chatConfig != null) {
-				String parm = "systemCharacter";
-				if (isUser)
-					parm = "userCharacter";
-				name = chatConfig.get(parm + ".firstName");
+				name = ChatParticipants.of(chatConfig).firstName(!isUser);
 			}
 			String charPos = "#1";
 			if (msg.getRole().equals(Chat.userRole)) {

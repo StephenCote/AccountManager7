@@ -166,10 +166,7 @@ public class TestChatPhase11 extends BaseTest {
 			chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
 			assertNotNull("Updated chatConfig should not be null", chatConfig);
 
-			// The Chat constructor calls configureChat() which should enforce the floor
-			// We verify by checking the constant
-			assertEquals("Minimum keyframeEvery with extract should be 5",
-				5, Chat.MIN_KEYFRAME_EVERY_WITH_EXTRACT);
+			// (MIN_KEYFRAME_EVERY_WITH_EXTRACT was never enforced and was removed in W0, ChatWorkflowDesign §11.1.)
 
 			// Verify that keyframeEvery=10 (above floor) is NOT altered
 			BaseRecord chatConfig2 = ChatUtil.getCreateChatConfig(testUser, "P11-3-NoFloor-" + UUID.randomUUID().toString().substring(0, 6));

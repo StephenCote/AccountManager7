@@ -31,8 +31,8 @@ public class PromptBuilderContext {
 		this.template = template;
 		this.firstPerson = firstPerson;
 
-		this.userChar = chatConfig.get("userCharacter");
-		this.systemChar = chatConfig.get("systemCharacter");
+		this.userChar = ChatParticipants.of(chatConfig).userCharacter();
+		this.systemChar = ChatParticipants.of(chatConfig).systemCharacter();
 		if(systemChar != null) {
 			IOSystem.getActiveContext().getReader().populate(this.systemChar);
 			this.sysProf = ProfileUtil.getProfile(null, this.systemChar);

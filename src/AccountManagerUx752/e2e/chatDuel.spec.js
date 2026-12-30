@@ -150,7 +150,7 @@ test.describe('Chat duel + memories + gossip', () => {
             let chatCfg1, chatCfg2;
             try {
                 // Config 1: char1=system, char2=user, startMode=system
-                chatCfg1 = await am7chat.makeChat('DuelTest1-' + ts, args.model, null, args.dialect, duelConn);
+                chatCfg1 = await am7chat.makeChat('DuelTest1-' + ts, args.model, args.dialect, duelConn);
                 if (chatCfg1) {
                     await page.patchObject({
                         schema: 'olio.llm.chatConfig', id: chatCfg1.id,
@@ -164,7 +164,7 @@ test.describe('Chat duel + memories + gossip', () => {
                 }
 
                 // Config 2: char2=system, char1=user, startMode=user
-                chatCfg2 = await am7chat.makeChat('DuelTest2-' + ts, args.model, null, args.dialect, duelConn);
+                chatCfg2 = await am7chat.makeChat('DuelTest2-' + ts, args.model, args.dialect, duelConn);
                 if (chatCfg2) {
                     await page.patchObject({
                         schema: 'olio.llm.chatConfig', id: chatCfg2.id,

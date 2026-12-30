@@ -96,7 +96,7 @@ public class TestChatPhase12 extends BaseTest {
 			// Build a request and narrate prompt (which calls applyAnalyzeOptions internally)
 			OpenAIRequest req = new OpenAIRequest();
 			req.setModel(cfg.get("model"));
-			ChatUtil.applyChatOptions(req, cfg);
+			ChatUtil.applyChatOptions(req, cfg, cfg.getEnum("serviceType"), ChatUtil.inferUpstream(cfg.getEnum("serviceType")));
 
 			// After applyChatOptions, temperature should be the chat default (not analyze)
 			double chatTemp = req.get("temperature");
@@ -208,7 +208,7 @@ public class TestChatPhase12 extends BaseTest {
 			// Apply chat options to a request
 			OpenAIRequest req = new OpenAIRequest();
 			req.setModel("test-model");
-			ChatUtil.applyChatOptions(req, cfg);
+			ChatUtil.applyChatOptions(req, cfg, cfg.getEnum("serviceType"), ChatUtil.inferUpstream(cfg.getEnum("serviceType")));
 
 			// Precondition: the chatOptions sub-record must have survived the persist/update
 			// round-trip. applyChatOptions' Ollama-extension block is gated on `opts != null`, so a
@@ -253,20 +253,6 @@ public class TestChatPhase12 extends BaseTest {
 		} catch (Exception e) {
 			logger.error("P12-4 failed", e);
 			fail("P12-4 Exception: " + e.getMessage());
-		}
-	}
-
-	/// P12-5: OI-28 — Verify MIN_KEYFRAME_EVERY_WITH_EXTRACT constant (try-finally pattern verified in TestChatStream)
-	@Test
-	public void testKeyframeFloorConstant() {
-		try {
-			assertEquals("MIN_KEYFRAME_EVERY_WITH_EXTRACT should be 5",
-				5, Chat.MIN_KEYFRAME_EVERY_WITH_EXTRACT);
-
-			logger.info("P12-5 passed: keyframeEvery floor constant verified");
-		} catch (Exception e) {
-			logger.error("P12-5 failed", e);
-			fail("P12-5 Exception: " + e.getMessage());
 		}
 	}
 

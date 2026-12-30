@@ -19,6 +19,7 @@ import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.llm.OpenAIResponse;
 import org.cote.accountmanager.olio.llm.PromptResourceUtil;
 import org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator.PolicyViolation;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.util.JSONUtil;
@@ -50,8 +51,8 @@ public class ResponseComplianceEvaluator {
 			return violations;
 		}
 
-		BaseRecord sysChar = chatConfig.get("systemCharacter");
-		BaseRecord usrChar = chatConfig.get("userCharacter");
+		BaseRecord sysChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord usrChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (sysChar == null || usrChar == null) {
 			logger.info("ResponseComplianceEvaluator: Both characters required for compliance check");
 			return violations;

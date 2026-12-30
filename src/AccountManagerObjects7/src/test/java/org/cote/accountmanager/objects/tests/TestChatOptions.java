@@ -117,7 +117,7 @@ public class TestChatOptions extends BaseTest {
 		IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
 
 		OpenAIRequest req = new OpenAIRequest();
-		ChatUtil.applyChatOptions(req, cfg);
+		ChatUtil.applyChatOptions(req, cfg, cfg.getEnum("serviceType"), ChatUtil.inferUpstream(cfg.getEnum("serviceType")));
 
 		/// Verify correct mapping: frequency_penalty comes from chatOptions.frequency_penalty (NOT repeat_penalty)
 		double freqPen = req.get("frequency_penalty");
@@ -140,7 +140,7 @@ public class TestChatOptions extends BaseTest {
 
 		/// For OpenAI, max_tokens field should be used (not num_ctx)
 		/// The exact field depends on getMaxTokenField() for the model
-		String tokField = ChatUtil.getMaxTokenField(cfg);
+		String tokField = ChatUtil.getMaxTokenField(cfg, cfg.getEnum("serviceType"));
 		int tokVal = req.get(tokField);
 		assertEquals("max_tokens should be 2048 for OpenAI", 2048, tokVal);
 
@@ -170,7 +170,7 @@ public class TestChatOptions extends BaseTest {
 		IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
 
 		OpenAIRequest req = new OpenAIRequest();
-		ChatUtil.applyChatOptions(req, cfg);
+		ChatUtil.applyChatOptions(req, cfg, cfg.getEnum("serviceType"), ChatUtil.inferUpstream(cfg.getEnum("serviceType")));
 
 		/// The key fix: frequency_penalty should now be 0.0 (from chatOptions.frequency_penalty)
 		/// NOT 1.5 (which was the old bug mapping repeat_penalty -> frequency_penalty)
@@ -183,7 +183,7 @@ public class TestChatOptions extends BaseTest {
 		assertEquals("presence_penalty should be 0.0 (NOT the old typical_p value of 0.9)", 0.0, presPen, 0.001);
 
 		/// For Ollama, num_ctx should be used as the token field
-		String tokField = ChatUtil.getMaxTokenField(cfg);
+		String tokField = ChatUtil.getMaxTokenField(cfg, cfg.getEnum("serviceType"));
 		assertEquals("Ollama should use num_ctx field", "num_ctx", tokField);
 		int numCtx = req.get("num_ctx");
 		assertEquals("num_ctx should be 16384", 16384, numCtx);
@@ -403,7 +403,7 @@ public class TestChatOptions extends BaseTest {
 		IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
 
 		OpenAIRequest req = new OpenAIRequest();
-		ChatUtil.applyChatOptions(req, cfg);
+		ChatUtil.applyChatOptions(req, cfg, cfg.getEnum("serviceType"), ChatUtil.inferUpstream(cfg.getEnum("serviceType")));
 
 		// Verify think=false is at the request top level (Ollama OpenAI body shape).
 		boolean thinkVal = req.get("think");
@@ -452,7 +452,7 @@ public class TestChatOptions extends BaseTest {
 		IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
 
 		OpenAIRequest req = new OpenAIRequest();
-		ChatUtil.applyChatOptions(req, cfg);
+		ChatUtil.applyChatOptions(req, cfg, cfg.getEnum("serviceType"), ChatUtil.inferUpstream(cfg.getEnum("serviceType")));
 
 		// (1) User values at the request top level.
 		assertEquals("temperature reflects user value", 0.8, (double) req.get("temperature"), 0.001);
@@ -461,7 +461,7 @@ public class TestChatOptions extends BaseTest {
 
 		// num_ctx (context window) is the token field for Ollama, and
 		// max_tokens (response length cap) must additionally appear at top level.
-		String tokField = ChatUtil.getMaxTokenField(cfg);
+		String tokField = ChatUtil.getMaxTokenField(cfg, cfg.getEnum("serviceType"));
 		assertEquals("Ollama token field should be num_ctx", "num_ctx", tokField);
 		assertEquals("num_ctx reflects user value", 131072, (int) req.get("num_ctx"));
 		assertEquals("max_tokens (response cap) reflects user value for Ollama", 16384, (int) req.get("max_tokens"));

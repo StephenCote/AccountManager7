@@ -1,0 +1,55 @@
+{
+  "fixture" : "f01_basicPromptConfigRest",
+  "path" : "REST",
+  "turns" : [ {
+    "message" : "Hello there. What is a good name for a grey cat?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "Hello there. What is a good name for a grey cat?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "And one for a black dog?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "Hello there. What is a good name for a grey cat?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "And one for a black dog?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  } ]
+}

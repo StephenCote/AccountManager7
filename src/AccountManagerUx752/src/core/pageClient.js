@@ -491,13 +491,6 @@ function routeMessage(msg) {
                 _scheduleWsRedraw();
             }).catch(() => {});
             return;
-        } else if (c1 === "chainEvent") {
-            let eventType = msg.chirps[1];
-            let eventData = null;
-            try { eventData = JSON.parse(msg.chirps[2]); } catch(e) { eventData = msg.chirps[2]; }
-            if (page.chainStream && page.chainStream["on" + eventType]) {
-                page.chainStream["on" + eventType](eventData);
-            }
         } else if (c1.match(/^game\./)) {
             if (page.gameStream) {
                 page.gameStream.routePushMessage(c1, ...msg.chirps.slice(1));
@@ -964,7 +957,6 @@ const page = {
     luid: function () { return uid(luidStub); },
     views: {},
     chatStream: undefined,
-    chainStream: undefined,
     audioStream: undefined,
     gameStream: undefined,
     accessRequestListeners: [],

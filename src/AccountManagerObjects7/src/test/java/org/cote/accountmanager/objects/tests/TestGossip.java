@@ -24,7 +24,7 @@ import org.junit.Test;
 /**
  * Phase 5 gossip and cross-character memory tests (MemoryRefactor2.md).
  *
- * Verifies gossip chatConfig fields, getMemoryPartners, searchCrossCharacterMemories,
+ * Verifies gossip chatConfig fields, searchCrossCharacterMemories,
  * exclusion filtering, gating by config, and empty-when-no-partners behavior.
  */
 public class TestGossip extends BaseTest {
@@ -72,40 +72,6 @@ public class TestGossip extends BaseTest {
 			logger.info("testGossipFieldsOnChatConfig passed");
 		} catch (Exception e) {
 			logger.error("testGossipFieldsOnChatConfig failed", e);
-			fail("Exception: " + e.getMessage());
-		}
-	}
-
-	/// Verify that getMemoryPartners returns the correct partner list.
-	@Test
-	public void testMemoryPartners() {
-		try {
-			String convId = "partners-" + UUID.randomUUID().toString().substring(0, 8);
-
-			// Create 3 proper person records
-			BaseRecord don = createTestPerson("don");
-			BaseRecord rex = createTestPerson("rex");
-			BaseRecord mike = createTestPerson("mike");
-			long donId = don.get(FieldNames.FIELD_ID);
-			long rexId = rex.get(FieldNames.FIELD_ID);
-			long mikeId = mike.get(FieldNames.FIELD_ID);
-
-			// Create memories: Don+Rex and Don+Mike
-			MemoryUtil.createMemory(testUser, "Don and Rex talked", "don-rex conv",
-				MemoryTypeEnumType.FACT, 5, "am7://test/gossip", convId, don, rex);
-			MemoryUtil.createMemory(testUser, "Don and Mike discussed plans", "don-mike conv",
-				MemoryTypeEnumType.FACT, 5, "am7://test/gossip", convId, don, mike);
-
-			// Get partners for Don
-			List<Long> partners = MemoryUtil.getMemoryPartners(testUser, donId);
-			assertNotNull("Partners list should not be null", partners);
-			assertTrue("Don should have at least 2 partners", partners.size() >= 2);
-			assertTrue("Partners should include Rex", partners.contains(rexId));
-			assertTrue("Partners should include Mike", partners.contains(mikeId));
-
-			logger.info("testMemoryPartners passed — partners=" + partners);
-		} catch (Exception e) {
-			logger.error("testMemoryPartners failed", e);
 			fail("Exception: " + e.getMessage());
 		}
 	}
@@ -189,12 +155,7 @@ public class TestGossip extends BaseTest {
 	@Test
 	public void testEmptyWhenNoPartners() {
 		try {
-			// Search for a person with no memories at all (id=999)
-			List<Long> partners = MemoryUtil.getMemoryPartners(testUser, 999L);
-			assertNotNull("Partners should not be null", partners);
-			assertTrue("Should have no partners", partners.isEmpty());
-
-			// Cross-character search should also return empty
+			// Cross-character search for a person with no memories at all (id=999) returns empty
 			List<BaseRecord> results = MemoryUtil.searchCrossCharacterMemories(
 				testUser, 999L, 0L, "anything", 5, 0.5);
 			assertNotNull("Results should not be null", results);

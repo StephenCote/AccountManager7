@@ -110,7 +110,7 @@ async function seedSession(page, prefix, messages) {
         let name = prefix + '-' + ts;
         await LLMConnector.ensureLibrary().catch(() => {});
         await pg.makePath('auth.group', 'data', '~/Chat');
-        let chatCfg = await am7chat.makeChat(name, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+        let chatCfg = await am7chat.makeChat(name, 'qwen3-vl:8b-instruct', 'OLLAMA');
         let promptCfg = await am7chat.makePrompt('default');
         let req = await am7chat.getChatRequest(name, chatCfg, promptCfg);
         if (!req) return { error: 'ChatRequest failed' };
@@ -469,7 +469,7 @@ test.describe('Scene generation (live backend)', () => {
         // The POST renders on the SD server (SceneGenerator.js:253-258). Intercept it and answer 204 so the
         // client resolves null -> "Scene generation failed: no result" toast (no console.error, which the
         // fixtures would fail on). Only the client-side body contract is asserted here; the server side of
-        // generateScene is covered by chatChainSceneReimageRoutes.spec.js under E2E_SD_LIVE.
+        // generateScene is covered by chatSceneReimageRoutes.spec.js under E2E_SD_LIVE.
         let captured = null;
         await page.route(/\/rest\/chat\/[^/]+\/generateScene$/, route => {
             captured = { url: route.request().url(), body: route.request().postDataJSON() };

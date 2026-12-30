@@ -34,7 +34,7 @@ import jakarta.ws.rs.core.Response;
  * Not covered here, stated plainly: the v1 response body's {@code render} node is attached by
  * {@code ChatService.withRender}, a private static helper, and the route itself needs a chat session,
  * two characters and a live LLM + SD; both are exercised by the Playwright item-14-live block
- * ({@code e2e/chatChainSceneReimageRoutes.spec.js}) against the Docker stack.
+ * ({@code e2e/chatSceneReimageRoutes.spec.js}) against the Docker stack.
  */
 public class TestChatSceneRenderPath extends BaseTest {
 

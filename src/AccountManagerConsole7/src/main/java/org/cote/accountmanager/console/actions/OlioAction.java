@@ -24,10 +24,12 @@ import org.cote.accountmanager.olio.ItemUtil;
 import org.cote.accountmanager.olio.NarrativeUtil;
 import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.OlioContextUtil;
+import org.cote.accountmanager.olio.OlioException;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.ProfileUtil;
 import org.cote.accountmanager.olio.WorldUtil;
 import org.cote.accountmanager.olio.llm.Chat;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.ESRBEnumType;
@@ -361,7 +363,7 @@ public class OlioAction extends CommonAction implements IAction{
 				String set = cmd.getOptionValue("setting");
 				List<BaseRecord> ainters = cfg.get(OlioFieldNames.FIELD_INTERACTIONS);
 	
-				if(cfg.get("systemCharacter") != null && cfg.get("userCharacter") != null) {
+				if(ChatParticipants.of(cfg).hasBoth()) {
 			
 					if(ainters.size() > 0) {
 						if(set == null || set.equals("random")) {
@@ -391,8 +393,18 @@ public class OlioAction extends CommonAction implements IAction{
 		}
 		if(cmd.hasOption("olio")) {
 			octx = OlioContextUtil.getGridContext(user, getProperties().getProperty("test.datagen.path"), universeName, worldName, cmd.hasOption("reset"));
-			/// Make sure user is an enrolled Olio reader
-			octx.enroleReader(user);
+			/// Make sure user is an enrolled Olio reader. registerUser authorizes the actor (an Olio admin or
+			/// the org admin) and audits the enrolment; a console user who is neither is refused (KI-115).
+			try {
+				if(!octx.registerUser(user, user, false)) {
+					logger.error("Failed to enrol " + user.get(FieldNames.FIELD_NAME) + " as an Olio reader");
+					return;
+				}
+			}
+			catch(OlioException e) {
+				logger.error("Olio reader enrolment refused: " + e.getMessage());
+				return;
+			}
 			List<BaseRecord> rlms = octx.getRealms();
 			for(BaseRecord r : rlms) {
 				if(cmd.hasOption("party")) {
@@ -744,10 +756,10 @@ public class OlioAction extends CommonAction implements IAction{
 				return;
 			}
 			BaseRecord chatConfig2 = chatConfig.copyRecord();
-			chatConfig2.setValue("systemCharacter", chatConfig.get("userCharacter"));
+			chatConfig2.setValue("systemCharacter", ChatParticipants.of(chatConfig).userCharacter());
 			//chatConfig2.setValue("systemNarrative", chatConfig.get("userNarrative"));
 			//chatConfig2.setValue("userNarrative", chatConfig.get("systemNarrative"));
-			chatConfig2.setValue("userCharacter", chatConfig.get("systemCharacter"));
+			chatConfig2.setValue("userCharacter", ChatParticipants.of(chatConfig).systemCharacter());
 			chatConfig2.setValue("startMode", "user");
 			String setting = chatConfig.get("setting");
 			if(setting != null && setting.equals("random")) {
@@ -761,14 +773,14 @@ public class OlioAction extends CommonAction implements IAction{
 			OpenAIRequest req1 = chat.getChatPrompt();
 			OpenAIRequest req2 = chat2.getChatPrompt();
 			if(cmd.hasOption("debug")) {
-				logger.info(chatConfig.get("systemCharacter.firstName") + ":");
+				logger.info(ChatParticipants.of(chatConfig).firstName(true) + ":");
 				logger.info(JSONUtil.exportObject(req1));
-				logger.info(chatConfig2.get("systemCharacter.firstName") + ":");
+				logger.info(ChatParticipants.of(chatConfig2).firstName(true) + ":");
 				logger.info(JSONUtil.exportObject(req2));
 			}
 			String message1 = null;
 			String message2 = null;
-			logger.info("Chat Duel: " + chatConfig.get("systemCharacter.firstName") + " vs " + chatConfig.get("userCharacter.firstName"));
+			logger.info("Chat Duel: " + ChatParticipants.of(chatConfig).firstName(true) + " vs " + ChatParticipants.of(chatConfig).firstName(false));
 			for(int i = 0; i < iter; i++) {
 				chat.continueChat(req1, message1);
 
@@ -777,7 +789,7 @@ public class OlioAction extends CommonAction implements IAction{
 				}
 				
 				message2 = req1.getMessages().get(req1.getMessages().size() - 1).getContent();
-				System.out.println(chatConfig.get("systemCharacter.firstName") + " - " + message2);
+				System.out.println(ChatParticipants.of(chatConfig).firstName(true) + " - " + message2);
 				/*
 				if(message1 == null) {
 					chat2.continueChat(req2, null);	
@@ -789,7 +801,7 @@ public class OlioAction extends CommonAction implements IAction{
 				}
 
 				message1 = req2.getMessages().get(req2.getMessages().size() - 1).getContent();
-				System.out.println(chatConfig.get("userCharacter.firstName") + " - " + message1);
+				System.out.println(ChatParticipants.of(chatConfig).firstName(false) + " - " + message1);
 				
 			}
 

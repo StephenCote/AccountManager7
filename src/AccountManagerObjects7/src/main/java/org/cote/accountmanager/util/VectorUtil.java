@@ -112,18 +112,6 @@ LIMIT ?
 	public static boolean isEmbeddingEnabled() {
 		return isVectorSupported() && ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING);
 	}
-	private static String[] vectorModels = new String[0];
-	public static String[] getVectorModels(){
-		if(vectorModels.length == 0) {
-			vectorModels = ModelNames.MODELS.stream().filter(m -> {
-				ModelSchema ms = RecordFactory.getSchema(m);
-				// !m.equals(ModelNames.MODEL_VECTOR_MODEL_STORE) && 
-				return ms.inherits(ModelNames.MODEL_VECTOR_EXT);
-			}).collect(Collectors.toList()).toArray(new String[0]);
-		}
-		return vectorModels;
-	}
-	
 	private EmbeddingUtil embedUtil = null;
 	
 	public VectorUtil(LLMServiceEnumType type, String url, String token) {

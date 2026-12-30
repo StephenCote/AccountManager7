@@ -22,7 +22,6 @@ import { am7chat } from '../chat/chatUtil.js';
 import { ObjectPicker } from '../components/picker.js';
 import { GossipPanel } from '../chat/GossipPanel.js';
 import { SceneGenerator } from '../chat/SceneGenerator.js';
-import { ChainManager } from '../chat/ChainManager.js';
 import { ChatExport } from '../chat/ChatExport.js';
 import { am7imageTokens } from '../chat/imageTokens.js';
 import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
@@ -1777,8 +1776,7 @@ function renderComposerTools() {
                     m.redraw();
                 }
             });
-        }, { size: 18 }),
-        m(SceneGenerator.PanelView)
+        }, { size: 18 })
     ]));
     // Reference a third-party character (inserts @[Name](objectId); typing @ in the message does the same).
     tools.push(iconButton("alternate_email", "Reference a character (or type @)", pickCharRef,
@@ -1804,7 +1802,6 @@ function renderInput() {
 
     return m("div", { class: "shrink-0 px-4 pt-2 pb-3 bg-white dark:bg-gray-950" }, [
         m("div", { class: "w-full px-2 md:px-6", "data-testid": "chat-composer-column" }, [
-            m(ChainManager.ProgressView),
             renderEditBar(),
             renderFirstMessageBar(),
             m("form", {

@@ -7,7 +7,6 @@ import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
-import org.cote.accountmanager.util.ResourceUtil;
 
 /// Resolves the memory extraction system prompt (2026-12-29). Until then Chat.extractMemoriesFromText read the
 /// prompt from the classpath only, so an organization could not customize it the way it can memoryChat.
@@ -16,8 +15,8 @@ import org.cote.accountmanager.util.ResourceUtil;
 ///   1. LIBRARY  — the named olio.llm.promptTemplate in the org's shared /Library/PromptTemplates (seeded from
 ///      the resource below; editable), read as the requesting user through AccessPoint (PBAC applies).
 ///   2. RESOURCE — the shipped olio/llm/templates/promptTemplate.<name>.json.
-///   3. LEGACY   — olio/llm/prompts/<name>.json, as a promptTemplate record or the old flat {"system": [...]}
-///      format (the original "memoryExtraction" prompt still lives there).
+/// (A third, LEGACY step that read olio/llm/prompts/<name>.json was removed in W0, ChatWorkflowDesign §11.1:
+/// it resolved only for "memoryExtraction", a name nothing sets.)
 ///
 /// The response parser is chosen by the template's outputFormat ("multiAspect" or "array"), so a customized
 /// copy saved under another name still parses correctly. A template with no outputFormat (a library copy seeded
@@ -32,7 +31,6 @@ public class MemoryExtractionPrompt {
 
 	public static final String SOURCE_LIBRARY = "library";
 	public static final String SOURCE_RESOURCE = "resource";
-	public static final String SOURCE_LEGACY = "legacy";
 
 	private final String name;
 	private final String systemPrompt;
@@ -76,16 +74,7 @@ public class MemoryExtractionPrompt {
 
 		/// 2. Shipped template resource
 		MemoryExtractionPrompt p = fromRecordJson(promptName, ChatUtil.getPromptTemplateResource(promptName), promptConfig, chatConfig, SOURCE_RESOURCE);
-		if (p != null) return p;
-
-		/// 3. Legacy prompts/ resource — record format, then flat
-		p = fromRecordJson(promptName, ResourceUtil.getInstance().getResource(PromptResourceUtil.getPrefix() + promptName + ".json"), promptConfig, chatConfig, SOURCE_LEGACY);
-		if (p != null) return p;
-		String flat = PromptResourceUtil.getLines(promptName, "system");
-		if (flat != null && !flat.isBlank()) {
-			return new MemoryExtractionPrompt(promptName, flat, defaultFormat(promptName), SOURCE_LEGACY);
-		}
-		return null;
+		return p;
 	}
 
 	private static MemoryExtractionPrompt fromRecordJson(String promptName, String json, BaseRecord promptConfig, BaseRecord chatConfig, String source) {

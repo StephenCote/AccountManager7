@@ -7,7 +7,8 @@ import org.apache.logging.log4j.Logger;
 
 /**
  * Filters MCP context blocks from message content, categorizing them
- * and optionally removing ephemeral blocks from the display content.
+ * and removing ephemeral and inline-resource blocks from the display content.
+ * (The showEphemeral / renderResources toggles were test-only and were removed in W0, ChatWorkflowDesign §11.1.)
  *
  * Replaces ad-hoc filtering functions like:
  *   pruneOut(cnt, "--- CITATION", "END CITATIONS ---")
@@ -18,18 +19,10 @@ public class McpContextFilter {
 
 	private static final Logger logger = LogManager.getLogger(McpContextFilter.class);
 
-	private boolean showEphemeral = false;
-	private boolean renderResources = false;
-
 	public McpContextFilter() {}
 
-	public McpContextFilter(boolean showEphemeral, boolean renderResources) {
-		this.showEphemeral = showEphemeral;
-		this.renderResources = renderResources;
-	}
-
 	/**
-	 * Filter content, categorizing MCP blocks and optionally stripping ephemeral content.
+	 * Filter content, categorizing MCP blocks and stripping ephemeral and inline-resource blocks.
 	 *
 	 * @param content The raw message content
 	 * @return McpFilterResult with cleaned content and categorized contexts
@@ -49,23 +42,15 @@ public class McpContextFilter {
 			categorize(ctx, result);
 		}
 
-		// Build filtered content
-		if (showEphemeral) {
-			result.setContent(content);
-		} else {
-			StringBuilder filtered = new StringBuilder(content);
-			// Remove in reverse order to preserve positions
-			for (int i = contexts.size() - 1; i >= 0; i--) {
-				McpContext ctx = contexts.get(i);
-				if (ctx.isEphemeral() || (!renderResources && ctx.isInline())) {
-					filtered.replace(ctx.getStart(), ctx.getEnd(), "");
-				} else if (renderResources && ctx.isInline()) {
-					String rendered = renderInlineResource(ctx);
-					filtered.replace(ctx.getStart(), ctx.getEnd(), rendered);
-				}
+		// Build filtered content: remove in reverse order to preserve positions
+		StringBuilder filtered = new StringBuilder(content);
+		for (int i = contexts.size() - 1; i >= 0; i--) {
+			McpContext ctx = contexts.get(i);
+			if (ctx.isEphemeral() || ctx.isInline()) {
+				filtered.replace(ctx.getStart(), ctx.getEnd(), "");
 			}
-			result.setContent(filtered.toString());
 		}
+		result.setContent(filtered.toString());
 
 		return result;
 	}
@@ -92,20 +77,4 @@ public class McpContextFilter {
 		}
 	}
 
-	/**
-	 * Render an inline resource as HTML.
-	 */
-	private String renderInlineResource(McpContext ctx) {
-		String uri = ctx.getUri();
-		if (uri != null && uri.contains("/media/")) {
-			return "<img data-mcp-uri=\"" + uri + "\" src=\"\" />";
-		}
-		return "";
-	}
-
-	public boolean isShowEphemeral() { return showEphemeral; }
-	public void setShowEphemeral(boolean showEphemeral) { this.showEphemeral = showEphemeral; }
-
-	public boolean isRenderResources() { return renderResources; }
-	public void setRenderResources(boolean renderResources) { this.renderResources = renderResources; }
 }

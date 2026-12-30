@@ -14,7 +14,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 /// Phase 2a (chatRefactor2): Tests for the agentic chat bridge — AgentToolManager + ChainExecutor
-/// wired through Chat.detectAndRouteAgentic().
+/// (Chat.detectAndRouteAgentic was removed in W0, ChatWorkflowDesign §11.1; it could never fire.)
 public class TestAgentChatBridge extends BaseTest {
 
 	private OrganizationContext testOrgContext;
@@ -95,35 +95,6 @@ public class TestAgentChatBridge extends BaseTest {
 		} catch (Exception e) {
 			logger.warn("Chain execution failed (LLM/DB may be unavailable): " + e.getMessage());
 		}
-	}
-
-	@Test
-	public void testDetectAndRouteAgentic() {
-		logger.info("testDetectAndRouteAgentic");
-		if (chatConfig == null) {
-			logger.warn("Chat config not available — skipping");
-			return;
-		}
-
-		BaseRecord promptConfig = TestAgent.getChatConfig(testUser, "AgentBridge Prompt");
-		if (promptConfig == null) {
-			logger.warn("Prompt config not available — skipping");
-			return;
-		}
-
-		Chat chat = new Chat(testUser, chatConfig, promptConfig);
-
-		/// Test with agentEnabled=false (or missing) — should return empty
-		String result = chat.detectAndRouteAgentic(testUser, chatConfig, "Hello, describe the models");
-		assertTrue("Non-agentic config should return empty", result.isEmpty());
-
-		/// Test with null message
-		result = chat.detectAndRouteAgentic(testUser, chatConfig, null);
-		assertTrue("Null message should return empty", result.isEmpty());
-
-		/// Test with null config
-		result = chat.detectAndRouteAgentic(testUser, null, "Hello");
-		assertTrue("Null config should return empty", result.isEmpty());
 	}
 
 	@Test

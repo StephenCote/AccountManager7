@@ -291,7 +291,7 @@ test.describe('Pending animation', () => {
             let ts = Date.now().toString(36);
             await LLMConnector.ensureLibrary().catch(() => {});
             await pg.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('PendTest-' + ts, 'qwen3:8b', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('PendTest-' + ts, 'qwen3:8b', 'OLLAMA');
             let promptCfg = await am7chat.makePrompt('default');
             let req = await am7chat.getChatRequest('PendTest-' + ts, chatCfg, promptCfg);
             if (!req || !req.objectId) return { error: 'ChatRequest failed' };

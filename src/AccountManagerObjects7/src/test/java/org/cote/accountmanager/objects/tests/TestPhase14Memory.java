@@ -14,7 +14,6 @@ import java.util.UUID;
 import org.cote.accountmanager.factory.Factory;
 import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.ParameterList;
-import org.cote.accountmanager.olio.llm.PromptResourceUtil;
 import org.cote.accountmanager.olio.llm.PromptUtil;
 import org.cote.accountmanager.olio.llm.TemplatePatternEnumType;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
@@ -110,35 +109,6 @@ public class TestPhase14Memory extends BaseTest {
 			logger.error(e);
 			fail("Exception: " + e.getMessage());
 		}
-	}
-
-	// --- Group B: Memory Extraction Prompt Loading ---
-
-	@Test
-	public void testMemoryExtractionPromptLoads() {
-		String systemPrompt = PromptResourceUtil.getLines("memoryExtraction", "system");
-		assertNotNull("Memory extraction prompt should load", systemPrompt);
-		assertTrue("Prompt should contain FACT category", systemPrompt.contains("FACT"));
-		assertTrue("Prompt should contain RELATIONSHIP category", systemPrompt.contains("RELATIONSHIP"));
-		assertTrue("Prompt should contain EMOTION category", systemPrompt.contains("EMOTION"));
-		assertTrue("Prompt should contain ${systemCharName} token", systemPrompt.contains("${systemCharName}"));
-		assertTrue("Prompt should contain ${userCharName} token", systemPrompt.contains("${userCharName}"));
-		assertTrue("Prompt should contain ${setting} token", systemPrompt.contains("${setting}"));
-	}
-
-	@Test
-	public void testMemoryExtractionPromptTokenReplacement() {
-		String systemPrompt = PromptResourceUtil.getLines("memoryExtraction", "system");
-		assertNotNull(systemPrompt);
-
-		systemPrompt = PromptResourceUtil.replaceToken(systemPrompt, "systemCharName", "Elena");
-		systemPrompt = PromptResourceUtil.replaceToken(systemPrompt, "userCharName", "Marcus");
-		systemPrompt = PromptResourceUtil.replaceToken(systemPrompt, "setting", "medieval fantasy");
-
-		assertTrue("Prompt should contain Elena", systemPrompt.contains("Elena"));
-		assertTrue("Prompt should contain Marcus", systemPrompt.contains("Marcus"));
-		assertTrue("Prompt should contain medieval fantasy", systemPrompt.contains("medieval fantasy"));
-		assertFalse("No unreplaced tokens should remain for systemCharName", systemPrompt.contains("${systemCharName}"));
 	}
 
 	// --- Group C: Memory Deduplication ---

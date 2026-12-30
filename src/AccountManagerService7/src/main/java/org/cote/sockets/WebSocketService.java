@@ -30,13 +30,8 @@ import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
-import org.cote.accountmanager.agent.AgentToolManager;
-import org.cote.accountmanager.agent.AM7AgentTool;
-import org.cote.accountmanager.agent.ChainExecutor;
-import org.cote.accountmanager.mcp.McpContextBuilder;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.ChatListener;
-import org.cote.accountmanager.olio.llm.IChainEventListener;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.IChatHandler;
 import org.cote.accountmanager.olio.llm.IChatListener;
@@ -244,9 +239,6 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 					else if("game".equals(smsg.get(FieldNames.FIELD_NAME))) {
 						handleGameRequest(session, user, msg);
 					}
-					else if("chain".equals(smsg.get(FieldNames.FIELD_NAME))) {
-						handleChainRequest(session, user, msg);
-					}
 					else {
 						logger.warn("Unknown message type: " + smsg.get(FieldNames.FIELD_NAME));
 					}
@@ -293,116 +285,6 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 			return;
 		}
 		GameStreamHandler.handleRequest(session, user, gameReq);
-	}
-
-	private void handleChainRequest(Session session, BaseRecord user, SocketMessage msg) {
-		BaseRecord smsg = msg.getMessage();
-		if (smsg == null) {
-			logger.error("Chain request message is null");
-			return;
-		}
-		String chainReqStr = new String((byte[])smsg.get("data"), StandardCharsets.UTF_8);
-		BaseRecord chainReq = JSONUtil.importObject(chainReqStr, LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
-		if (chainReq == null) {
-			logger.error("Chain request is null");
-			return;
-		}
-
-		String planQuery = chainReq.get("planQuery");
-
-		if (planQuery == null || planQuery.isEmpty()) {
-			logger.error("Chain request missing planQuery");
-			chirpUser(user, new String[] {"chainEvent", "chainError", "planQuery is required"});
-			return;
-		}
-
-		/// Resolve chatConfig if provided
-		String chatConfigObjectId = chainReq.get("chatConfigObjectId");
-		BaseRecord chatConfig = null;
-		if (chatConfigObjectId != null && !chatConfigObjectId.isEmpty()) {
-			try {
-				Query cfgQ = QueryUtil.createQuery("olio.llm.chatConfig", FieldNames.FIELD_OBJECT_ID, chatConfigObjectId);
-				cfgQ.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-				cfgQ.planMost(false);
-				chatConfig = OlioUtil.getFullRecord(IOSystem.getActiveContext().getAccessPoint().find(user, cfgQ));
-			} catch (Exception e) {
-				logger.warn("Failed to resolve chatConfig for chain: " + e.getMessage());
-			}
-		}
-
-		/// llm switch after validation and config resolution, before the chain starts. The refusal goes out on
-		/// the chain's own error channel (the fixed, URL-free ServiceDisabledException message).
-		/// Both llm tiers: the /System llm switch and the `enabled` flag on the chatConfig's connection.
-		try {
-			ChatUtil.requireLlmEnabled(user, chatConfig);
-		}
-		catch (ServiceDisabledException sde) {
-			logger.warn("[SERVICE-GATE] llm=off (tier=" + sde.getTier() + "): chain refused");
-			chirpUser(user, new String[] {"chainEvent", "chainError", sde.getMessage()});
-			return;
-		}
-
-		/// Check for pre-built plan JSON
-		String planJson = chainReq.get("plan");
-		final BaseRecord resolvedChatConfig = chatConfig;
-
-		java.util.concurrent.CompletableFuture.runAsync(() -> {
-			try {
-				logger.info("Starting chain execution for user " + user.get(FieldNames.FIELD_URN) + ": " + planQuery);
-				chirpUser(user, new String[] {"chainEvent", "chainStart", planQuery});
-
-				AM7AgentTool agentTool = new AM7AgentTool(user);
-				AgentToolManager toolMgr = new AgentToolManager(user, resolvedChatConfig, agentTool);
-				ChainExecutor executor = toolMgr.getChainExecutor();
-
-				/// Wire event listener to chirp progress
-				executor.setListener(new IChainEventListener() {
-					@Override
-					public void onChainEvent(BaseRecord evtUser, BaseRecord chainEvent) {
-						String eventType = chainEvent.get("eventType");
-						String stepSummary = chainEvent.get("stepSummary");
-						int stepNum = chainEvent.get("stepNumber");
-						int totalSteps = chainEvent.get("totalSteps");
-						chirpUser(user, new String[] {
-							"chainEvent", eventType,
-							"Step " + stepNum + "/" + totalSteps + ": " + (stepSummary != null ? stepSummary : eventType)
-						});
-					}
-				});
-
-				BaseRecord plan;
-				if (planJson != null && !planJson.isEmpty()) {
-					plan = JSONUtil.importObject(planJson, LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
-					if (plan == null) {
-						chirpUser(user, new String[] {"chainEvent", "chainError", "Invalid plan JSON"});
-						return;
-					}
-					toolMgr.preparePlanSteps(plan);
-				} else {
-					plan = toolMgr.createChainPlan(planQuery);
-					if (plan == null) {
-						chirpUser(user, new String[] {"chainEvent", "chainError", "Failed to create chain plan"});
-						return;
-					}
-				}
-
-				executor.executeChain(plan);
-
-				/// Build MCP context from chain results
-				java.util.Map<String, Object> ctx = executor.getChainContext();
-				McpContextBuilder mcpBuilder = new McpContextBuilder();
-				String planName = plan.get(FieldNames.FIELD_NAME);
-				mcpBuilder.addResource("am7://chain/" + (planName != null ? planName : "result"),
-					"urn:am7:agent:chain-result", ctx, true);
-				String mcpResult = mcpBuilder.build();
-
-				chirpUser(user, new String[] {"chainEvent", "chainComplete", mcpResult});
-
-			} catch (Exception e) {
-				logger.error("Chain execution failed", e);
-				chirpUser(user, new String[] {"chainEvent", "chainError", e.getMessage()});
-			}
-		});
 	}
 
 	@OnClose

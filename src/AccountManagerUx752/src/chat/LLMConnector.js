@@ -1088,17 +1088,6 @@ const LLMConnector = {
         }
     },
 
-    resolvePrompt: async function(name, group) {
-        try {
-            let url = applicationPath + "/rest/chat/library/prompt/" + encodeURIComponent(name);
-            if (group) url += "?group=" + encodeURIComponent(group);
-            return await m.request({ method: 'GET', url, withCredentials: true });
-        } catch (err) {
-            console.warn("[LLMConnector] resolvePrompt failed for '" + name + "':", err);
-            return null;
-        }
-    },
-
     resolveTemplate: async function(name, group) {
         try {
             let url = applicationPath + "/rest/chat/library/template/" + encodeURIComponent(name);

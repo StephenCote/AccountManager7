@@ -99,20 +99,13 @@ public class Chat {
 	private BaseRecord chatConfig = null;
 	private boolean chatMode = true;
 	private boolean includeMessageHistory = chatMode;
-	private boolean includeContextHistory = !chatMode;
 	private boolean persistSession = true;
 
 	private static int contextSize = 8192;
 
-	/// Which role to use for the keyframe content
-	/// NOTE: When the Keyframe is added as an assistant response, the assistant
-	/// will start copying that format
-	private static String keyframeRole = userRole;
-
 	private String saveName = "chat.json";
 	private BaseRecord user = null;
 	private int pruneSkip = 1;
-	private boolean includeScene = false;
 	private boolean forceJailbreak = false;
 	private boolean streamMode = false;
 	private int remind = 6;
@@ -418,10 +411,6 @@ public class Chat {
 		runawayDetectionEnabled = enabled;
 	}
 
-	public static boolean isRunawayDetectionEnabled() {
-		return runawayDetectionEnabled;
-	}
-
 	/// Test-only seam, paired with setLastCallErrorForTest: reproduces the unreachable-host failure shape.
 	public static void setLastCallUnreachableForTest(boolean unreachable) {
 		LAST_CALL_UNREACHABLE.set(unreachable);
@@ -647,20 +636,12 @@ public class Chat {
 
 
 
-	public boolean isPersistSession() {
-		return persistSession;
-	}
-
 	public void setPersistSession(boolean persistSession) {
 		this.persistSession = persistSession;
 	}
 
 	public BaseRecord getPromptConfig() {
 		return promptConfig;
-	}
-
-	public BaseRecord getPromptTemplate() {
-		return promptTemplate;
 	}
 
 	public BaseRecord getChatConfig() {
@@ -679,25 +660,11 @@ public class Chat {
 
 
 
-	public boolean isEnableKeyFrame() {
-		return enableKeyFrame;
-	}
-
-
-
 	public void setEnableKeyFrame(boolean enableKeyFrame) {
 		this.enableKeyFrame = enableKeyFrame;
 	}
 
 
-
-	public static String getKeyframeRole() {
-		return keyframeRole;
-	}
-
-	public static void setKeyframeRole(String keyframeRole) {
-		Chat.keyframeRole = keyframeRole;
-	}
 
 	public boolean isDeferRemote() {
 		return deferRemote;
@@ -730,14 +697,6 @@ public class Chat {
 	public void setRequestTimeout(int requestTimeout) {
 		this.requestTimeout = requestTimeout;
 	}
-
-	public int getAnalyzeTimeout() {
-		return analyzeTimeout;
-	}
-
-	/// Minimum keyframeEvery value when extractMemories is enabled.
-	/// Prevents excessive analyze() LLM calls which are expensive.
-	public static final int MIN_KEYFRAME_EVERY_WITH_EXTRACT = 5;
 
 	private void configureChat() {
 		if (chatConfig != null) {
@@ -812,26 +771,18 @@ public class Chat {
 			remind = chatConfig.get("remindEvery");
 			keyFrameEvery = chatConfig.get("keyframeEvery");
 			messageTrim = chatConfig.get("messageTrim");
-			try { streamMode = chatConfig.get("stream"); } catch (Exception e) { /* field may not be set */ }
+			streamMode = chatConfig.get("stream");
 			/// Phase 14: Configure analyzeTimeout — separate from requestTimeout for background LLM calls.
-			/// Legacy configs without the field will have cfgAnalyzeTimeout=0; keep field default (120s).
-			try {
-				int cfgAnalyzeTimeout = chatConfig.get("analyzeTimeout");
-				if (cfgAnalyzeTimeout > 0) {
-					analyzeTimeout = cfgAnalyzeTimeout;
-				}
-			} catch (Exception e) {
-				// keep field default
+			/// A non-positive value keeps the field default (120s).
+			int cfgAnalyzeTimeout = chatConfig.get("analyzeTimeout");
+			if (cfgAnalyzeTimeout > 0) {
+				analyzeTimeout = cfgAnalyzeTimeout;
 			}
 
 			/// Read interaction extraction cadence (independent of keyframes).
-			try {
-				boolean extractInteractions = chatConfig.get("extractInteractions");
-				if (extractInteractions) {
-					interactionEvery = chatConfig.get("interactionEvery");
-				}
-			} catch (Exception e) {
-				// field may not be set on legacy configs
+			boolean extractInteractions = chatConfig.get("extractInteractions");
+			if (extractInteractions) {
+				interactionEvery = chatConfig.get("interactionEvery");
 			}
 
 			/// MemoryKeyframeDecouplingPlan: memory extraction runs on its own
@@ -840,12 +791,7 @@ public class Chat {
 			/// The old OI-5/OI-83 force-upgrade ("extractMemories=true with
 			/// keyframeEvery=0 → bump keyframeEvery to 5") is intentionally
 			/// removed — memory creation no longer requires keyframes to fire.
-			try {
-				memoryExtractionEvery = chatConfig.get("memoryExtractionEvery");
-			} catch (Exception e) {
-				// field may not be set on legacy configs — default to 0 (disabled)
-				memoryExtractionEvery = 0;
-			}
+			memoryExtractionEvery = chatConfig.get("memoryExtractionEvery");
 		}
 	}
 
@@ -863,10 +809,6 @@ public class Chat {
 
 	public void setServerUrl(String serverUrl) {
 		this.serverUrl = serverUrl;
-	}
-
-	public String getApiVersion() {
-		return apiVersion;
 	}
 
 	public void setApiVersion(String apiVersion) {
@@ -910,18 +852,6 @@ public class Chat {
 		this.upstream = upstream;
 	}
 
-	public boolean isIncludeScene() {
-		return includeScene;
-	}
-
-	public void setIncludeScene(boolean includeScene) {
-		this.includeScene = includeScene;
-	}
-
-	public int getPruneSkip() {
-		return pruneSkip;
-	}
-
 	public void setPruneSkip(int pruneSkip) {
 		this.pruneSkip = pruneSkip;
 	}
@@ -929,31 +859,14 @@ public class Chat {
 	private void setMode(boolean chat) {
 		chatMode = chat;
 		includeMessageHistory = chatMode;
-		includeContextHistory = !chatMode;
-	}
-
-	public boolean isChatMode() {
-		return chatMode;
 	}
 
 	public void setChatMode(boolean chatMode) {
 		this.chatMode = chatMode;
 	}
 
-	public boolean isIncludeMessageHistory() {
-		return includeMessageHistory;
-	}
-
 	public void setIncludeMessageHistory(boolean includeMessageHistory) {
 		this.includeMessageHistory = includeMessageHistory;
-	}
-
-	public boolean isIncludeContextHistory() {
-		return includeContextHistory;
-	}
-
-	public void setIncludeContextHistory(boolean includeContextHistory) {
-		this.includeContextHistory = includeContextHistory;
 	}
 
 	public String getLlmSystemPrompt() {
@@ -1061,11 +974,6 @@ public class Chat {
 			String imageCtx = buildImageMcpContext(user, message);
 			if (imageCtx != null && !imageCtx.isEmpty()) {
 				message = message + "\n" + imageCtx;
-			}
-			/// Phase 2a (chatRefactor2): Route through agentic bridge if enabled
-			String agenticCtx = detectAndRouteAgentic(user, chatConfig, message);
-			if (agenticCtx != null && !agenticCtx.isEmpty()) {
-				message = message + "\n" + agenticCtx;
 			}
 			newMessage(req, message);
 		}
@@ -1315,7 +1223,7 @@ public class Chat {
 
 	/// Phase 13g: Handle auto-tuning after a policy violation.
 	/// Runs prompt analysis (autoTunePrompts) and/or options rebalancing (autoTuneChatOptions).
-	/// Prompt analysis saves a NEW promptConfig variant — never overwrites the original.
+	/// Prompt analysis returns a suggestion (variant name + analysis text) to the listener; nothing is persisted.
 	/// Options rebalancing updates the chatConfig chatOptions in place.
 	public void handleAutotuning(OpenAIRequest req, PolicyEvaluationResult policyResult) {
 		if (chatConfig == null || policyResult == null || policyResult.isPermitted()) {
@@ -1618,11 +1526,6 @@ public class Chat {
 		return null;
 	}
 
-	/// Phase 13: Backward-compatible wrapper — returns only the title.
-	public String generateChatTitle(OpenAIRequest req) {
-		return generateChatTitleAndIcon(req)[0];
-	}
-
 	/// Phase 13: Set the chatTitle on a chatRequest record and persist.
 	/// Stores as a direct field on the record for efficient list queries.
 	public void setChatTitle(BaseRecord chatRequest, String title) {
@@ -1653,9 +1556,9 @@ public class Chat {
 			return msg.getContent();
 		}
 
-		BaseRecord vchar = chatConfig.get("systemCharacter");
+		BaseRecord vchar = ChatParticipants.of(chatConfig).systemCharacter();
 		if (userRole.equals(msg.getRole())) {
-			vchar = chatConfig.get("userCharacter");
+			vchar = ChatParticipants.of(chatConfig).userCharacter();
 		}
 		String ujobDesc = "";
 		if (vchar != null) {
@@ -1696,8 +1599,8 @@ public class Chat {
 
 		if (chatConfig != null) {
 			useAssist = chatConfig.get("assist");
-			systemChar = chatConfig.get("systemCharacter");
-			userChar = chatConfig.get("userCharacter");
+			systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+			userChar = ChatParticipants.of(chatConfig).userCharacter();
 			memoryCtx = retrieveRelevantMemories(systemChar, userChar);
 		}
 		/// The recall note (if any) belongs to THIS request's next wire call only.
@@ -1917,8 +1820,8 @@ public class Chat {
 			return java.util.Collections.emptyList();
 		}
 
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (systemChar == null || userChar == null) {
 			logger.warn("forceExtractMemories: systemCharacter or userCharacter is null");
 			lastForceExtractReason = new String[] {MemoryDiagnostics.NO_CHARACTER_PAIR,
@@ -1947,9 +1850,7 @@ public class Chat {
 
 		int lastKeyframeAt = 0;
 		try { lastKeyframeAt = chatConfig.get("lastKeyframeAt"); } catch (Exception e) { /* default 0 */ }
-		/// Use keyFrameEvery (instance field with enforced minimum) as the chunk size.
-		/// memoryExtractionEvery controls how often automatic keyframes trigger extraction (every Nth keyframe),
-		/// not the message chunk size.
+		/// Use keyFrameEvery (the chatConfig keyframeEvery value; no minimum is enforced) as the chunk size.
 		int chunkSize = keyFrameEvery;
 
 		int totalMessages = req.getMessages().size();
@@ -1995,82 +1896,6 @@ public class Chat {
 		return allMemories;
 	}
 
-	/// Phase 2a (chatRefactor2): Detect if agentic processing is enabled on the chatConfig
-	/// and route the message through a lightweight chain execution to gather MCP context
-	/// from "Agent Aware" tagged objects.
-	/// Returns MCP context string or empty string if agentic is not enabled or no results.
-	public String detectAndRouteAgentic(BaseRecord user, BaseRecord chatCfg, String message) {
-		if (chatCfg == null || message == null || message.isEmpty()) {
-			return "";
-		}
-
-		/// Check for agentic flag on chatConfig
-		boolean agentEnabled = false;
-		if (chatCfg.hasField("agentEnabled")) {
-			Object ae = chatCfg.get("agentEnabled");
-			if (ae instanceof Boolean) {
-				agentEnabled = (Boolean) ae;
-			}
-		}
-		if (!agentEnabled) {
-			return "";
-		}
-
-		try {
-			logger.info("detectAndRouteAgentic: agentic mode enabled, building chain for: "
-				+ message.substring(0, Math.min(80, message.length())));
-
-			/// Dynamically load Agent7 classes to avoid hard compile dependency from Objects7
-			Class<?> am7Class = Class.forName("org.cote.accountmanager.agent.AM7AgentTool");
-			Object agentTool = am7Class.getConstructor(BaseRecord.class).newInstance(user);
-
-			Class<?> atmClass = Class.forName("org.cote.accountmanager.agent.AgentToolManager");
-			Object toolMgr = atmClass.getConstructor(BaseRecord.class, BaseRecord.class, Object.class)
-				.newInstance(user, chatCfg, agentTool);
-
-			/// Create chain plan from the user message
-			java.lang.reflect.Method createPlan = atmClass.getMethod("createChainPlan", String.class);
-			BaseRecord plan = (BaseRecord) createPlan.invoke(toolMgr, message);
-			if (plan == null) {
-				logger.warn("detectAndRouteAgentic: plan creation returned null");
-				return "";
-			}
-
-			/// Execute the chain
-			java.lang.reflect.Method getExec = atmClass.getMethod("getChainExecutor");
-			Object executor = getExec.invoke(toolMgr);
-			java.lang.reflect.Method execChain = executor.getClass().getMethod("executeChain", BaseRecord.class);
-			execChain.invoke(executor, plan);
-
-			/// Extract results from chain context
-			java.lang.reflect.Method getCtx = executor.getClass().getMethod("getChainContext");
-			@SuppressWarnings("unchecked")
-			Map<String, Object> chainCtx = (Map<String, Object>) getCtx.invoke(executor);
-
-			if (chainCtx == null || chainCtx.isEmpty()) {
-				return "";
-			}
-
-			McpContextBuilder mcpBuilder = new McpContextBuilder();
-			String planName = plan.get(FieldNames.FIELD_NAME);
-			mcpBuilder.addResource(
-				"am7://agent/" + (planName != null ? planName : "result"),
-				"urn:am7:agent:chain-result",
-				chainCtx, true
-			);
-			String result = mcpBuilder.build();
-			logger.info("detectAndRouteAgentic: chain produced " + chainCtx.size() + " context entries");
-			return result;
-
-		} catch (ClassNotFoundException e) {
-			logger.debug("detectAndRouteAgentic: Agent7 not on classpath — skipping agentic routing");
-			return "";
-		} catch (Exception e) {
-			logger.warn("detectAndRouteAgentic: error during agentic routing: " + e.getMessage());
-			return "";
-		}
-	}
-
 	private List<BaseRecord> createNarrativeVector(BaseRecord user, OpenAIRequest req) {
 		List<BaseRecord> vect = new ArrayList<>();
 		int rmc = req.getMessages().size();
@@ -2095,8 +1920,8 @@ public class Chat {
 				plist.parameter("chatConfig", chatConfig);
 				plist.parameter("content", cnt);
 				plist.parameter("promptConfig", promptConfig);
-				plist.parameter("systemCharacter", chatConfig.get("systemCharacter"));
-				plist.parameter("userCharacter", chatConfig.get("userCharacter"));
+				plist.parameter("systemCharacter", ChatParticipants.of(chatConfig).systemCharacter());
+				plist.parameter("userCharacter", ChatParticipants.of(chatConfig).userCharacter());
 				BaseRecord vlist = IOSystem.getActiveContext().getFactory()
 						.newInstance(OlioModelNames.MODEL_VECTOR_CHAT_HISTORY_LIST, user, null, plist);
 				vect = vlist.get(FieldNames.FIELD_VECTORS);
@@ -2311,55 +2136,6 @@ public class Chat {
 		return areq;
 	}
 
-	public OpenAIRequest getSDPrompt(OpenAIRequest req, String command, boolean full) {
-		List<String> lines = ChatUtil.getFormattedChatHistory(req, chatConfig, pruneSkip, full);
-
-		String systemSD = PromptUtil.getSystemSDTemplate(promptConfig, chatConfig);
-		String defaultSD = PromptResourceUtil.getString(CHAT_OPS_RESOURCE, "sdCommandDefault");
-		command = defaultSD != null ? defaultSD : "Create an SD prompt based on the most recent roleplay scene.";
-
-		OpenAIRequest areq = new OpenAIRequest();
-		String amodel = chatConfig.get("analyzeModel");
-		if (amodel == null) {
-			amodel = req.getModel();
-		}
-		areq.setModel(amodel);
-
-		applyChatOptions(areq);
-
-		OpenAIMessage sysMsg = new OpenAIMessage();
-		sysMsg.setRole(systemRole);
-		sysMsg.setContent(systemSD);
-		areq.addMessage(sysMsg);
-
-		StringBuilder msg = new StringBuilder();
-		msg.append(command + System.lineSeparator());
-		msg.append(lines.stream().collect(Collectors.joining(System.lineSeparator())));
-
-		OpenAIMessage anMsg = new OpenAIMessage();
-		anMsg.setRole(userRole);
-		anMsg.setContent(msg.toString());
-		areq.addMessage(anMsg);
-
-		return areq;
-	}
-
-	public String SDPrompt(OpenAIRequest req, String command, boolean full) {
-		List<String> resp = new ArrayList<>();
-		OpenAIRequest oreq = getSDPrompt(req, command, full);
-
-		logger.info("Creating SD Prompt ... ");
-		OpenAIResponse oresp = chat(oreq);
-		if (oresp == null || oresp.getMessage() == null) {
-			logger.error("Unexpected response");
-			if (oresp != null) {
-				logger.error(oresp.toFullString());
-			}
-			return null;
-		}
-		return oresp.getMessage().getContent();
-	}
-
 	/// Generate a contextual scene image prompt from the current chat.
 	/// Returns a ScenePromptResult with the composite SD prompt, negative prompt,
 	/// and portrait bytes for IP-Adapter face references. Returns null on failure.
@@ -2369,8 +2145,8 @@ public class Chat {
 			return null;
 		}
 
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (systemChar == null || userChar == null) {
 			logger.warn("generateScenePrompt: systemCharacter or userCharacter is null");
 			return null;
@@ -2770,8 +2546,8 @@ public class Chat {
 			oact = LineAction.CONTINUE;
 		} else if (line.equals("/look")) {
 
-			String char1 = NarrativeUtil.describeForPrompt(chatConfig.get("systemCharacter"));
-			String char2 = NarrativeUtil.describeForPrompt(chatConfig.get("userCharacter"));
+			String char1 = NarrativeUtil.describeForPrompt(ChatParticipants.of(chatConfig).systemCharacter());
+			String char2 = NarrativeUtil.describeForPrompt(ChatParticipants.of(chatConfig).userCharacter());
 			logger.info("Character 1: " + char1);
 			logger.info("Character 2: " + char2);
 			if (req != null && req.getMessages().size() > 3) {
@@ -2999,8 +2775,8 @@ public class Chat {
 	/// OI-98: No longer injects keyframe messages into the chat history.
 	private void addKeyFrameAsync(OpenAIRequest req, List<OpenAIMessage> snapshot, int previousKeyframeAt) {
 		logger.info("addKeyFrameAsync: START — snapshot size=" + snapshot.size() + " previousKeyframeAt=" + previousKeyframeAt);
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (systemChar == null || userChar == null) {
 			logger.warn("addKeyFrameAsync: systemCharacter or userCharacter is null — aborting");
 			return;
@@ -3122,28 +2898,19 @@ public class Chat {
 		}
 
 		/// Load the extraction prompt from resources
-		String promptName = null;
-		try {
-			promptName = chatConfig.get("memoryExtractionPrompt");
-		} catch (Exception e) {
-			// field may not be set
-		}
+		String promptName = chatConfig.get("memoryExtractionPrompt");
 		if (promptName == null || promptName.isEmpty()) {
 			promptName = "memoryExtractionV2";
 		}
 
 		/// Phase 2 (MemoryRefactor2): Read extraction config fields
 		int maxPerSegment = 1;
-		try {
-			int val = chatConfig.get("memoryExtractionMaxPerSegment");
-			if (val > 0) maxPerSegment = Math.min(val, 10);
-		} catch (Exception e) { /* use default */ }
+		int maxVal = chatConfig.get("memoryExtractionMaxPerSegment");
+		if (maxVal > 0) maxPerSegment = Math.min(maxVal, 10);
 
 		String extractionTypes = "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT";
-		try {
-			String val = chatConfig.get("memoryExtractionTypes");
-			if (val != null && !val.isEmpty()) extractionTypes = val;
-		} catch (Exception e) { /* use default */ }
+		String typesVal = chatConfig.get("memoryExtractionTypes");
+		if (typesVal != null && !typesVal.isEmpty()) extractionTypes = typesVal;
 
 		/// Library template first (customizable per org), then the shipped resource, then the legacy prompts/ file.
 		MemoryExtractionPrompt extraction = MemoryExtractionPrompt.resolve(user, promptName, promptConfig, chatConfig);
@@ -3423,8 +3190,8 @@ public class Chat {
 		if (chatConfig == null || user == null || !ChatWardrobeTokenUtil.hasTokens(content)) {
 			return content;
 		}
-		BaseRecord sys = chatConfig.get("systemCharacter");
-		BaseRecord usr = chatConfig.get("userCharacter");
+		BaseRecord sys = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord usr = ChatParticipants.of(chatConfig).userCharacter();
 		if (sys == null || usr == null) {
 			return content;
 		}
@@ -3560,9 +3327,6 @@ public class Chat {
 	/// detection cycle decided we're echoing. Useful for tests and
 	/// observability — does not by itself trigger any behavior.
 	public boolean wasEchoingLastTurn() { return lastEchoDetected; }
-
-	/// Phase 1: last echo score (avg pairwise shingle Jaccard, [0,1]).
-	public double getLastEchoScore() { return lastEchoScore; }
 
 	/// Phase 1 (ConversationQualityPlan): the steering message text we
 	/// prepend when echo is detected. Public-ish so tests can assert on
@@ -3730,12 +3494,7 @@ public class Chat {
 		if (!chatMode || keyFrameEvery <= 0) {
 			return;
 		}
-		int lastKfAt = 0;
-		try {
-			lastKfAt = chatConfig.get("lastKeyframeAt");
-		} catch (Exception e) {
-			// field may not be set on legacy configs
-		}
+		int lastKfAt = chatConfig.get("lastKeyframeAt");
 		int msgSize = req.getMessages().size();
 		/// Guard: if lastKeyframeAt exceeds current message count (e.g. messages were
 		/// pruned or chat was reset), reset the marker so keyframes can trigger again.
@@ -3957,12 +3716,7 @@ public class Chat {
 		if (!chatMode || interactionEvery <= 0) {
 			return;
 		}
-		int lastIntAt = 0;
-		try {
-			lastIntAt = chatConfig.get("lastInteractionAt");
-		} catch (Exception e) {
-			// field may not be set on legacy configs
-		}
+		int lastIntAt = chatConfig.get("lastInteractionAt");
 		int msgSize = req.getMessages().size();
 
 		if (lastIntAt > msgSize) {
@@ -4190,8 +3944,8 @@ public class Chat {
 	/// messages since `previousMemAt`. Persists typed memories.
 	private void extractMemoriesAsync(OpenAIRequest req, List<OpenAIMessage> snapshot, int previousMemAt) {
 		logger.info("extractMemoriesAsync: START — snapshot size=" + snapshot.size() + " previousMemAt=" + previousMemAt);
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (systemChar == null || userChar == null) {
 			/// The trigger already checks this; reaching here means the pair was removed mid-flight.
 			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.NO_CHARACTER_PAIR,
@@ -4358,8 +4112,8 @@ public class Chat {
 	/// adds to chat event, and emits chirp.
 	private void extractInteractionAsync(OpenAIRequest req, List<OpenAIMessage> snapshot) {
 		logger.info("extractInteractionAsync: START — snapshot size=" + snapshot.size());
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (systemChar == null || userChar == null) {
 			logger.warn("extractInteractionAsync: systemCharacter or userCharacter is null — aborting");
 			return;
@@ -6430,8 +6184,8 @@ public class Chat {
 		String memoryCtx = null;
 		if (chatConfig != null) {
 			useAssist = chatConfig.get("assist");
-			systemChar = chatConfig.get("systemCharacter");
-			userChar = chatConfig.get("userCharacter");
+			systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+			userChar = ChatParticipants.of(chatConfig).userCharacter();
 
 			// Phase 2: Retrieve memory context before template processing
 			memoryCtx = retrieveRelevantMemories(systemChar, userChar);

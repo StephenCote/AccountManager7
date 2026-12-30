@@ -238,6 +238,25 @@ public final class LlmEmulator {
 	/// {@link #resetCounters} (it is a cache, not a counter).
 	private static final ConcurrentHashMap<String, Map<String, byte[]>> ZIP_FIXTURES = new ConcurrentHashMap<>();
 
+	/**
+	 * Test-only observer of every request that reaches {@link #respond}: the connection's pseudo-URL, the
+	 * pruned wire request and the exact serialized body (what a real server would receive). Used by the
+	 * chat golden wire-request harness ({@code TestChatGoldenWire}) to capture the full request, options
+	 * included, which {@link #requestKey} does not cover. Null (the default, and always in Service7) means
+	 * no observer. An observer exception is logged and swallowed; it can never change the emulated reply.
+	 */
+	@FunctionalInterface
+	public interface WireTap {
+		void onRequest(String serverUrl, OpenAIRequest wireReq, String serializedReq);
+	}
+
+	private static volatile WireTap WIRE_TAP = null;
+
+	/** Install (or, with null, remove) the test-only {@link WireTap}. */
+	public static void setWireTap(WireTap tap) {
+		WIRE_TAP = tap;
+	}
+
 	private LlmEmulator() {
 	}
 
@@ -599,6 +618,14 @@ public final class LlmEmulator {
 	 *                       same information the real transport gets)
 	 */
 	public static CompletableFuture<HttpResponse<Stream<String>>> respond(String serverUrl, OpenAIRequest wireReq, String serializedReq) {
+		WireTap tap = WIRE_TAP;
+		if (tap != null) {
+			try {
+				tap.onRequest(serverUrl, wireReq, serializedReq);
+			} catch (Exception e) {
+				logger.warn("LLM emulator wire tap failed (call unaffected): " + e.getClass().getSimpleName() + ": " + e.getMessage());
+			}
+		}
 		Config cfg = CONFIG;
 		if (cfg.fixtureRoot == null) {
 			return deliver(errorResponse(503, "LLM emulator not configured on this deployment"));

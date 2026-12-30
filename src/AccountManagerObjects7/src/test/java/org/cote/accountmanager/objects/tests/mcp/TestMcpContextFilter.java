@@ -32,19 +32,6 @@ public class TestMcpContextFilter extends BaseTest {
 		assertTrue("Surrounding text preserved", result.getContent().contains("World"));
 	}
 
-	@Test
-	public void TestShowEphemeralWhenConfigured() {
-		logger.info("TestShowEphemeralWhenConfigured");
-
-		String content = "Hello <mcp:context type=\"resource\" uri=\"am7://x\" ephemeral=\"true\">data</mcp:context> World";
-		McpContextFilter filter = new McpContextFilter(true, false);
-
-		McpFilterResult result = filter.filter(content);
-
-		assertNotNull("Result should not be null", result);
-		assertTrue("Ephemeral content should be preserved", result.getContent().contains("<mcp:context"));
-	}
-
 	// --- CATEGORIZATION ---
 
 	@Test
@@ -155,25 +142,11 @@ public class TestMcpContextFilter extends BaseTest {
 	// --- RENDER RESOURCES ---
 
 	@Test
-	public void TestRenderInlineImages() {
-		logger.info("TestRenderInlineImages");
-
-		String content = "Image: <mcp:resource uri=\"am7://media/img-1\" tags=\"photo\" />";
-		McpContextFilter filter = new McpContextFilter(false, true);
-
-		McpFilterResult result = filter.filter(content);
-
-		assertNotNull("Result should not be null", result);
-		assertTrue("Should contain img tag", result.getContent().contains("<img"));
-		assertTrue("Should contain data-mcp-uri attribute", result.getContent().contains("data-mcp-uri"));
-	}
-
-	@Test
 	public void TestDontRenderWhenDisabled() {
 		logger.info("TestDontRenderWhenDisabled");
 
 		String content = "Image: <mcp:resource uri=\"am7://media/img-1\" tags=\"photo\" />";
-		McpContextFilter filter = new McpContextFilter(false, false);
+		McpContextFilter filter = new McpContextFilter();
 
 		McpFilterResult result = filter.filter(content);
 

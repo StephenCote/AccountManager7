@@ -213,18 +213,6 @@ public class MemoryUtil {
 		}
 	}
 
-	public static List<BaseRecord> searchMemoriesByTag(BaseRecord user, BaseRecord[] tags, int limit) {
-		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
-		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
-			return new ArrayList<>();
-		}
-		List<BaseRecord> results = vu.findByTag(VectorUtil.getOrganizationId(user), ModelNames.MODEL_VECTOR_MEMORY, tags);
-		if (results.size() > limit) {
-			return results.subList(0, limit);
-		}
-		return results;
-	}
-
 	/// Resolve the memory group for the given user, returning null if unavailable.
 	private static BaseRecord getMemoryGroup(BaseRecord user) {
 		if (user == null) {
@@ -372,50 +360,6 @@ public class MemoryUtil {
 			// field might not be populated
 		}
 		return 0L;
-	}
-
-	/// Get all distinct person IDs that share memories with the given person.
-	/// Returns IDs of all partners (as person1 or person2) excluding the given personId.
-	public static List<Long> getMemoryPartners(BaseRecord user, long personId) {
-		Set<Long> partners = new HashSet<>();
-		try {
-			BaseRecord group = getMemoryGroup(user);
-			if (group == null) return new ArrayList<>(partners);
-			long groupId = group.get(FieldNames.FIELD_ID);
-
-			// Build a person stub for the query (matches $flex foreign ref pattern)
-			BaseRecord personStub = org.cote.accountmanager.record.RecordFactory.newInstance("olio.charPerson");
-			personStub.set(FieldNames.FIELD_ID, personId);
-
-			// Search where person is person1
-			Query q1 = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_GROUP_ID, groupId);
-			q1.field("person1", personStub);
-			q1.planMost(true);
-			q1.setRequestRange(0L, 200);
-			BaseRecord[] recs1 = IOSystem.getActiveContext().getSearch().findRecords(q1);
-			if (recs1 != null) {
-				for (BaseRecord r : recs1) {
-					long pid2 = getPersonId(r, "person2");
-					if (pid2 > 0 && pid2 != personId) partners.add(pid2);
-				}
-			}
-
-			// Search where person is person2
-			Query q2 = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_GROUP_ID, groupId);
-			q2.field("person2", personStub);
-			q2.planMost(true);
-			q2.setRequestRange(0L, 200);
-			BaseRecord[] recs2 = IOSystem.getActiveContext().getSearch().findRecords(q2);
-			if (recs2 != null) {
-				for (BaseRecord r : recs2) {
-					long pid1 = getPersonId(r, "person1");
-					if (pid1 > 0 && pid1 != personId) partners.add(pid1);
-				}
-			}
-		} catch (Exception e) {
-			logger.error("Error getting memory partners: " + e.getMessage());
-		}
-		return new ArrayList<>(partners);
 	}
 
 	/// Search memories across all partners except the excluded one.

@@ -101,130 +101,52 @@ public class ChatListener implements IChatListener {
 	@Override
 	public OpenAIRequest sendMessageToServer(BaseRecord user, ChatRequest chatReq) {
 		logger.info("sendMessageToServer");
-		if(chatReq.getUid() == null) {
-			logger.warn("A uid is required for every chat");
-			return null;
+		/// The turn itself is ChatTurnRunner, STREAM mode; this listener supplies the WebSocket side effects.
+		ChatTurnRunner.TurnResult result = ChatTurnRunner.run(user, chatReq, deferRemote, ChatTurnRunner.Mode.STREAM, streamTransport);
+		switch(result.getStatus()) {
+			case STOPPED:
+			case RAN:
+				return result.getRequest();
+			default:
+				return null;
 		}
-		if(ChatUtil.getChatTrack().contains(chatReq.getUid())) {
-			logger.warn("Uid already used in a chat");
-			return null;
-		}
+	}
 
-		/// Admission FIRST: find as the caller -> not found -> OpenAIRequest -> [stop] exempt -> llm switch.
-		/// Nothing is tracked (chat uid, async request records) until a request is admitted.
-		ChatUtil.ChatAdmission adm = ChatUtil.admitChatRequest(user, chatReq.get(FieldNames.FIELD_OBJECT_ID),
-			chatReq.get(FieldNames.FIELD_MESSAGE), chatReq.get(FieldNames.FIELD_DATA));
-		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.NOT_FOUND) {
-			logger.warn("Chat request not found");
-			return null;
+	/// ChatTurnRunner STREAM-mode callbacks: this listener's async request state and handlers.
+	private final ChatTurnRunner.StreamTransport streamTransport = new ChatTurnRunner.StreamTransport() {
+		@Override
+		public void onRefused(BaseRecord user, OpenAIRequest req, String message) {
+			handlers.forEach(h -> h.onChatError(user, req, null, message));
 		}
-		OpenAIRequest req = adm.getRequest();
-		if(req == null) {
-			logger.error("Failed to create OpenAIRequest from chat request.");
-			return null;
+		@Override
+		public void onAdmitted(String oid, ChatRequest storedChatRequest) {
+			asyncChatRequestRecords.put(oid, storedChatRequest);
 		}
-		ChatRequest vChatReq = adm.getChatRequest();
-
-		String oid = req.get(FieldNames.FIELD_OBJECT_ID);
-		if (oid == null || oid.length() == 0) {
-			logger.warn("Request does not have an object id");
-			return null;
-		}
-		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.DISABLED) {
-			/// The llm switch is off: tell the client on the request's own error channel, start nothing.
-			logger.warn("[SERVICE-GATE] llm=off: chat refused for " + oid);
-			String emsg = adm.getRefusal().getMessage();
-			handlers.forEach(h -> h.onChatError(user, req, null, emsg));
-			return null;
-		}
-		ChatUtil.getChatTrack().add(chatReq.getUid());
-		logger.info("Chat request object id: " + oid);
-		/// Pre-fetch chatRequest for async oncomplete — AccessPoint.find fails in ForkJoinPool
-		asyncChatRequestRecords.put(oid, vChatReq);
-
-		if(false == (boolean)req.get("stream")) {
-			logger.warn("Chat request is not a stream request - forcing to stream");
-			req.setValue("stream", true);
-		}
-		
-		if(vChatReq.getMessage() != null && vChatReq.getMessage().equals("[stop]")) {
-			/// [stop] is a control signal, not a chat message — never let it flow
-			/// through to continueChat or it will be appended to history as a real
-			/// user message and trigger an unwanted LLM turn.
+		@Override
+		public void onStop(String oid) {
 			if (asyncRequests.containsKey(oid)) {
 				logger.info("Stopping chat request: " + oid);
 				asyncRequestStop.put(oid, true);
 			} else {
 				logger.info("Stop signal received but no active request for " + oid + " — ignoring");
 			}
-			return req;
 		}
-		
-		String citRef = "";
-		if(vChatReq.getMessage() != null && vChatReq.getMessage().length() > 0) {
-			List<String> cits = ChatUtil.getDataCitations(user, req, vChatReq);
-			if(cits.size() > 0) {
-				citRef = System.lineSeparator() + cits.stream().collect(Collectors.joining(System.lineSeparator()));
-			}
+		@Override
+		public void attach(Chat chat) {
+			chat.setListener(ChatListener.this);
 		}
-		else {
-			logger.warn("Chat message is null for " + vChatReq.get(FieldNames.FIELD_NAME));
+		@Override
+		public void onChatReady(String oid, OpenAIRequest req, Chat chat) {
+			asyncRequests.put(oid, req);
+			asyncRequestCount.put(oid, 0);
+			asyncRequestStop.put(oid, false);
+			asyncChats.put(oid, chat);
 		}
-		
-		Chat chat = ChatUtil.getChat(user, vChatReq, deferRemote);
-		chat.setListener(this);
-		/// Pass chatRequest objectId for title/icon event routing (different from session objectId)
-		String chatReqOid = vChatReq.get(FieldNames.FIELD_OBJECT_ID);
-		chat.setChatRequestObjectId(chatReqOid);
-		/// The browser's zone rides on the incoming (not the stored) request; display only.
-		chat.setClientZone(ChatClock.zoneFor(chatReq));
-
-		asyncRequests.put(oid, req);
-		asyncRequestCount.put(oid, 0);
-		asyncRequestStop.put(oid, false);
-		asyncChats.put(oid, chat);
-
-		String citDesc = "";
-		if(citRef.length() > 0) {
-			String citTpl = (chat.getPromptConfig() != null) ? PromptUtil.getUserCitationTemplate(chat.getPromptConfig(), chat.getChatConfig()) : null;
-			if(citTpl == null || citTpl.length() == 0) {
-				/// MCP blocks are self-describing; no wrapper needed
-				citDesc = citRef + System.lineSeparator();
-			}
-			else {
-			    PromptBuilderContext ctx = new PromptBuilderContext(chat.getPromptConfig(), chat.getChatConfig(), citTpl, true);
-			    ctx.replace(TemplatePatternEnumType.USER_QUESTION, vChatReq.getMessage());
-			    ctx.replace(TemplatePatternEnumType.USER_CITATION, citRef);
-			    citDesc = ctx.template.trim();
-			}
+		@Override
+		public void onChatStart(BaseRecord user, ChatRequest incoming, OpenAIRequest req) {
+			handlers.forEach(h -> h.onChatStart(user, incoming, req));
 		}
-
-		// Inject prior interaction history between the chat characters
-		String interactionCtx = "";
-		BaseRecord chatCfg = chat.getChatConfig();
-		if (chatCfg != null) {
-			BaseRecord sysChar = chatCfg.get("systemCharacter");
-			BaseRecord userChar = chatCfg.get("userCharacter");
-			if (sysChar != null && userChar != null) {
-				// Ensure characters are populated enough for history query and formatting
-				IOSystem.getActiveContext().getReader().populate(sysChar, new String[] {FieldNames.FIELD_FIRST_NAME, FieldNames.FIELD_OBJECT_ID});
-				IOSystem.getActiveContext().getReader().populate(userChar, new String[] {FieldNames.FIELD_FIRST_NAME, FieldNames.FIELD_OBJECT_ID});
-				interactionCtx = GameUtil.getInteractionHistoryContext(userChar, sysChar);
-				if (interactionCtx.length() > 0) {
-					interactionCtx = interactionCtx + System.lineSeparator() + System.lineSeparator();
-				}
-			}
-		}
-
-		String userMessage = vChatReq.getMessage();
-		/// Notify chatStart BEFORE continueChat — streaming chunks arrive on an async
-		/// thread and can reach the client before chatStart if it fires after.
-		handlers.forEach(h -> h.onChatStart(user, chatReq, req));
-
-		chat.continueChat(req, interactionCtx + citDesc + (userMessage != null ? userMessage : ""));
-		
-		return req;
-	}
+	};
 
 	@Override
 	public ChatRequest getMessage(BaseRecord user, ChatRequest messageRequest) {

@@ -374,11 +374,11 @@ public class ChatPersonaUtil {
 			}
 
 			List<String> set = new ArrayList<>();
-			if (cfg.get("systemCharacter") == null) {
+			if (ChatParticipants.of(cfg).systemCharacter() == null) {
 				if (!ChatUtil.setConfigCharacter(user, cfg, "systemCharacter", sysChar)) return error("Could not set the system character");
 				set.add("systemCharacter");
 			}
-			if (cfg.get("userCharacter") == null) {
+			if (ChatParticipants.of(cfg).userCharacter() == null) {
 				if (!ChatUtil.setConfigCharacter(user, cfg, "userCharacter", usrChar)) return error("Could not set the user character");
 				set.add("userCharacter");
 			}
@@ -391,8 +391,8 @@ public class ChatPersonaUtil {
 			else if (ChatLibraryUtil.SEED_FAILED.equals(repair)) logger.warn("customizeOpenChat: could not fill memory defaults on ~/Chat/" + ChatLibraryUtil.OPEN_CHAT_NAME);
 			if (STATUS_EXISTS.equals(status) && !set.isEmpty()) status = STATUS_UPDATED;
 			logger.info("customizeOpenChat: " + status + " ~/Chat/" + ChatLibraryUtil.OPEN_CHAT_NAME + " for " + user.get(FieldNames.FIELD_NAME) + (set.isEmpty() ? "" : " (set " + set + ")"));
-			return new Result(cfg, cfg.get("systemCharacter") != null ? (BaseRecord) cfg.get("systemCharacter") : sysChar,
-				cfg.get("userCharacter") != null ? (BaseRecord) cfg.get("userCharacter") : usrChar, status, null);
+			return new Result(cfg, ChatParticipants.of(cfg).systemCharacter() != null ? (BaseRecord) ChatParticipants.of(cfg).systemCharacter() : sysChar,
+				ChatParticipants.of(cfg).userCharacter() != null ? (BaseRecord) ChatParticipants.of(cfg).userCharacter() : usrChar, status, null);
 		} catch (Exception e) {
 			logger.error("customizeOpenChat failed: " + e.getMessage(), e);
 			return error("Customize failed: " + e.getMessage());

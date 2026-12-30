@@ -54,25 +54,6 @@ public class McpContextBuilder {
 	}
 
 	/**
-	 * Add a reasoning context block (for thought/reasoning traces).
-	 *
-	 * @param steps The reasoning steps
-	 */
-	public void addReasoning(List<String> steps) {
-		StringBuilder sb = new StringBuilder();
-		sb.append("<mcp:context type=\"reasoning\" ephemeral=\"true\">\n");
-
-		Map<String, Object> body = Map.of(
-			"schema", "urn:am7:llm:reasoning",
-			"steps", steps
-		);
-		sb.append(JSONUtil.exportObject(body));
-		sb.append("\n</mcp:context>");
-
-		blocks.add(sb.toString());
-	}
-
-	/**
 	 * Add a reminder context block.
 	 */
 	public void addReminder(String uri, List<Map<String, String>> items) {
@@ -84,26 +65,6 @@ public class McpContextBuilder {
 	 */
 	public void addKeyframe(String uri, Map<String, Object> state) {
 		addResource(uri, "urn:am7:narrative:keyframe", Map.of("state", state), true);
-	}
-
-	/**
-	 * Add a metrics context block.
-	 */
-	public void addMetrics(String uri, Map<String, Object> metricsData) {
-		addResource(uri, "urn:am7:biometric:face-analysis", metricsData, true);
-	}
-
-	/**
-	 * Add an inline media resource tag.
-	 */
-	public void addMediaResource(String uri, String tags) {
-		StringBuilder sb = new StringBuilder();
-		sb.append("<mcp:resource uri=\"").append(escapeXmlAttr(uri)).append("\"");
-		if (tags != null && !tags.isEmpty()) {
-			sb.append(" tags=\"").append(escapeXmlAttr(tags)).append("\"");
-		}
-		sb.append(" />");
-		blocks.add(sb.toString());
 	}
 
 	/**

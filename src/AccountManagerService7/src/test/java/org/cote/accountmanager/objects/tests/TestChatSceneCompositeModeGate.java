@@ -41,9 +41,9 @@ import jakarta.ws.rs.core.Response;
  * </ul>
  * Direct {@link ChatService} call on the H2 fixture; the asserting principal is a plain non-admin user. The
  * route's {@code @Context ServletContext} is not injected in a direct call, so every body carries
- * {@code refinerModel} to keep the init-param defaulting off the path (as {@code TestChatChainStatus} does).
+ * {@code refinerModel} to keep the init-param defaulting off the path.
  * Not covered here, stated plainly: the HTTP surface, which the Playwright item-14 block
- * ({@code e2e/chatChainSceneReimageRoutes.spec.js}) pins against the Docker stack as e2etest_shared.
+ * ({@code e2e/chatSceneReimageRoutes.spec.js}) pins against the Docker stack as e2etest_shared.
  */
 public class TestChatSceneCompositeModeGate extends BaseTest {
 

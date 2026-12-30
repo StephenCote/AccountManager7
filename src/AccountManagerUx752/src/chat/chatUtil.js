@@ -42,9 +42,7 @@ async function getChatRequest(requestName, chatCfg, promptCfg) {
 /// The endpoint (serverUrl/apiKey/requestTimeout) is a system.connection referenced by
 /// chatConfig.connection; `connection` is an optional {id, objectId} ref, defaulting to the
 /// library connection (/Library/Connections). Without one Chat.configureChat has no endpoint.
-/// `sServerUrl` is retained for the legacy positional call shape and ignored — chatConfig no
-/// longer declares serverUrl.
-async function makeChat(sName, sModel, sServerUrl, sServiceType, connection) {
+async function makeChat(sName, sModel, sServiceType, connection) {
     let grp = await page.findObject("auth.group", "data", "~/Chat");
     let q = am7view.viewQuery(am7model.newInstance("olio.llm.chatConfig"));
     q.field("groupId", grp.id);
@@ -70,7 +68,9 @@ async function makeChat(sName, sModel, sServerUrl, sServiceType, connection) {
     }
     if (qr?.results.length > 0) {
         cfg = qr.results[0];
-        // Pre-refactor configs carry no connection; backfill so the server has an endpoint.
+        // An existing config may carry no connection (created before the connection refactor, or
+        // created above while no default connection existed). Chat.configureChat has no inline
+        // fallback, so backfill one; fixed-name callers (moodRing's "MoodRing") reuse old configs.
         if (cfg && !(cfg.connection && (cfg.connection.id || cfg.connection.objectId))) {
             let connRef = LLMConnector.connectionRef(connection || await LLMConnector.getDefaultConnection());
             if (connRef) {

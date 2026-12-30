@@ -22,13 +22,11 @@ import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.Chat;
-import org.cote.accountmanager.agent.AgentToolManager;
-import org.cote.accountmanager.agent.AM7AgentTool;
-import org.cote.accountmanager.agent.ChainExecutor;
 import org.cote.accountmanager.mcp.McpContextBuilder;
 import org.cote.accountmanager.olio.llm.ChatClock;
 import org.cote.accountmanager.olio.llm.ChatListener;
 import org.cote.accountmanager.olio.llm.ChatSceneRenderUtil;
+import org.cote.accountmanager.olio.llm.ChatTurnRunner;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatResponse;
 import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
@@ -50,6 +48,7 @@ import org.cote.accountmanager.olio.sd.SceneCompositeUtil;
 import org.cote.accountmanager.olio.sd.swarm.SWTxt2Img;
 import org.cote.accountmanager.olio.sd.swarm.SWUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.LooseRecord;
 import org.cote.accountmanager.record.RecordDeserializerConfig;
@@ -57,9 +56,6 @@ import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.PbModelTaskEnumType;
-import org.cote.accountmanager.thread.AsyncJob;
-import org.cote.accountmanager.thread.AsyncJobLimitException;
-import org.cote.accountmanager.thread.AsyncJobRegistry;
 import org.cote.accountmanager.util.DocumentUtil;
 import org.cote.accountmanager.util.AdminMaintenanceException;
 import org.cote.accountmanager.util.AdminMaintenanceUtil;
@@ -564,80 +560,23 @@ public class ChatService {
 	public Response chat(String json, @Context HttpServletRequest request){
 		ChatRequest chatReq = ChatRequest.importRecord(json);
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
-		if(chatReq.getUid() == null) {
-			logger.warn("A uid is required for every chat");
-			return Response.status(404).entity(null).build();
-		}
-		if(ChatUtil.getChatTrack().contains(chatReq.getUid())) {
-			logger.warn("Uid already used in a chat");
-			return Response.status(404).entity(null).build();
-		}
-
-		/// Shared admission (ChatUtil): find as caller -> 404 -> OpenAIRequest -> [stop] exempt -> llm switch
-		/// (503 via ServiceDisabledExceptionMapper). The uid is tracked only after admission.
-		ChatUtil.ChatAdmission adm = ChatUtil.admitChatRequest(user, chatReq.get(FieldNames.FIELD_OBJECT_ID),
-			chatReq.get(FieldNames.FIELD_MESSAGE), chatReq.get(FieldNames.FIELD_DATA));
-		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.NOT_FOUND) {
-			return Response.status(404).entity(null).build();
-		}
-		adm.throwIfRefused();
-		ChatUtil.getChatTrack().add(chatReq.getUid());
-		ChatRequest vChatReq = adm.getChatRequest();
-		OpenAIRequest req = adm.getRequest();
-		if(adm.getStatus() == ChatUtil.ChatAdmission.Status.STOP) {
-			/// [stop] is a control signal: the blocking REST turn has nothing to stop and must not send
-			/// "[stop]" to the model as a user message. Return the stored response unchanged.
-			ChatResponse sres = ChatUtil.getChatResponse(user, req, vChatReq);
-			return Response.status((sres != null ? 200 : 404)).entity(sres != null ? sres.toFullString() : null).build();
-		}
-		/// REST /text endpoint must block for the response — streaming is handled
-		/// by the WebSocket path.  Force buffer mode regardless of chatConfig.stream.
-		if(req != null) {
-			req.setStream(false);
-		}
-
-		String citRef = "";
-		if(vChatReq.getMessage() != null && vChatReq.getMessage().length() > 0) {
-			List<String> cits = ChatUtil.getDataCitations(user, req, vChatReq);
-			if(cits.size() > 0) {
-				citRef = System.lineSeparator() + cits.stream().collect(Collectors.joining(System.lineSeparator()));
+		/// Transport only: the turn itself is ChatTurnRunner (Objects7), BUFFER mode. A refused turn (llm switch
+		/// off) throws ServiceDisabledException, mapped to 503 by ServiceDisabledExceptionMapper.
+		ChatTurnRunner.TurnResult result = ChatTurnRunner.run(user, chatReq,
+			Boolean.parseBoolean(context.getInitParameter("task.defer.remote")), ChatTurnRunner.Mode.BUFFER, null);
+		switch(result.getStatus()) {
+			case INVALID:
+			case NOT_FOUND:
+				return Response.status(404).entity(null).build();
+			case STOPPED: {
+				ChatResponse sres = result.getResponse();
+				return Response.status((sres != null ? 200 : 404)).entity(sres != null ? sres.toFullString() : null).build();
+			}
+			default: {
+				ChatResponse creq = result.getResponse();
+				return Response.status((creq != null ? 200 : 404)).entity(creq.toFullString()).build();
 			}
 		}
-		else {
-			logger.warn("Chat message is null for " + vChatReq.get(FieldNames.FIELD_NAME));
-		}
-		
-		Chat chat = ChatUtil.getChat(user, vChatReq, Boolean.parseBoolean(context.getInitParameter("task.defer.remote")));
-		/// Set chatRequestObjectId so auto-title can persist to the chatRequest record
-		if (chat != null) {
-			String chatReqOid = vChatReq.get(FieldNames.FIELD_OBJECT_ID);
-			if (chatReqOid != null) {
-				chat.setChatRequestObjectId(chatReqOid);
-			}
-			/// The browser's zone rides on the incoming (not the stored) request; display only.
-			chat.setClientZone(ChatClock.zoneFor(chatReq));
-		}
-
-		String citDesc = "";
-		if(citRef.length() > 0) {
-			String citTpl = (chat.getPromptConfig() != null) ? PromptUtil.getUserCitationTemplate(chat.getPromptConfig(), chat.getChatConfig()) : null;
-			if(citTpl == null || citTpl.length() == 0) {
-				/// MCP blocks are self-describing; no wrapper needed
-				citDesc = citRef + System.lineSeparator();
-			}
-			else {
-			    PromptBuilderContext ctx = new PromptBuilderContext(chat.getPromptConfig(), chat.getChatConfig(), citTpl, true);
-			    ctx.replace(TemplatePatternEnumType.USER_QUESTION, vChatReq.getMessage());
-			    ctx.replace(TemplatePatternEnumType.USER_CITATION, citRef);
-			    citDesc = ctx.template.trim();
-			}
-
-		}
-		chat.continueChat(req, citDesc + vChatReq.getMessage());
-
-		ChatResponse creq = ChatUtil.getChatResponse(user, req, vChatReq);
-
-		return Response.status((creq != null ? 200 : 404)).entity(creq.toFullString()).build();
 	}
 
 	@RolesAllowed({"admin","user"})
@@ -863,7 +802,7 @@ public class ChatService {
 				ccRef.set("refSchema", (String) chatConfig.get("model"));
 				ctx.set("chatConfig", ccRef);
 
-				BaseRecord sysChRef = chatConfig.get("systemCharacter");
+				BaseRecord sysChRef = ChatParticipants.of(chatConfig).systemCharacter();
 				if (sysChRef != null) {
 					BaseRecord sysCh = OlioUtil.getFullRecord(sysChRef);
 					if (sysCh != null) {
@@ -872,7 +811,7 @@ public class ChatService {
 							(String) sysCh.get(FieldNames.FIELD_NAME)));
 					}
 				}
-				BaseRecord usrChRef = chatConfig.get("userCharacter");
+				BaseRecord usrChRef = ChatParticipants.of(chatConfig).userCharacter();
 				if (usrChRef != null) {
 					BaseRecord usrCh = OlioUtil.getFullRecord(usrChRef);
 					if (usrCh != null) {
@@ -1211,9 +1150,8 @@ public class ChatService {
 	}
 
 	/// Escape a string for embedding inside a hand-built JSON string literal. Control characters
-	/// (newline, tab, ...) MUST be escaped too: the chain result's mcpContext block carries literal
-	/// newlines, and emitting them raw produced an unparseable `{"status":"complete",...}` body
-	/// (found 2026-10-07 while adding /chain/status, which embeds that same result).
+	/// (newline, tab, ...) MUST be escaped too: emitting them raw produces an unparseable body
+	/// (found 2026-10-07 on a result carrying an MCP context block with literal newlines).
 	private static String escJson(String s) {
 		if (s == null) return "";
 		StringBuilder sb = new StringBuilder(s.length() + 16);
@@ -1430,174 +1368,6 @@ public class ChatService {
 		}
 	}
 
-	/// Job-kind label for chain runs submitted to AsyncJobRegistry (visible on GET /rest/job).
-	private static final String CHAIN_JOB_KIND = "chat.chain";
-
-	/// A chain request that cannot be run, carrying the HTTP status the synchronous route should
-	/// answer with. In async mode the same message becomes the job's `error` instead.
-	private static final class ChainRequestException extends Exception {
-		private static final long serialVersionUID = 1L;
-		private final int status;
-		private ChainRequestException(int status, String message) {
-			super(message);
-			this.status = status;
-		}
-	}
-
-	/// Plan + execute one chain and return the response body the synchronous route has always
-	/// produced. Shared by the synchronous and async branches of `/chain` so the two cannot drift.
-	/// Transport only: planning and execution are Agent7's AgentToolManager / ChainExecutor.
-	private String runChain(BaseRecord user, BaseRecord chatConfig, String planQuery, String planJson) throws ChainRequestException {
-		try {
-			AM7AgentTool agentTool = new AM7AgentTool(user);
-			AgentToolManager toolMgr = new AgentToolManager(user, chatConfig, agentTool);
-			ChainExecutor executor = toolMgr.getChainExecutor();
-
-			BaseRecord plan;
-			if (planJson != null && !planJson.isEmpty()) {
-				/// Pre-built plan JSON
-				plan = JSONUtil.importObject(planJson, LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
-				if (plan == null) {
-					throw new ChainRequestException(400, "Invalid plan JSON");
-				}
-				toolMgr.preparePlanSteps(plan);
-			} else {
-				plan = toolMgr.createChainPlan(planQuery);
-				if (plan == null) {
-					throw new ChainRequestException(500, "Failed to create chain plan");
-				}
-			}
-
-			executor.executeChain(plan);
-
-			/// Build MCP context from chain results
-			java.util.Map<String, Object> ctx = executor.getChainContext();
-			McpContextBuilder mcpBuilder = new McpContextBuilder();
-			String planName = plan.get(FieldNames.FIELD_NAME);
-			mcpBuilder.addResource("am7://chain/" + (planName != null ? planName : "result"),
-				"urn:am7:agent:chain-result",
-				ctx, true);
-			String mcpResult = mcpBuilder.build();
-
-			return "{\"status\":\"complete\",\"planQuery\":\"" + escJson(planQuery) + "\",\"mcpContext\":\"" + escJson(mcpResult) + "\"}";
-		} catch (ChainRequestException e) {
-			throw e;
-		} catch (Exception e) {
-			logger.error("Chain execution failed for user " + user.get("name"), e);
-			throw new ChainRequestException(500, "Chain execution failed: " + e.getMessage());
-		}
-	}
-
-	/// POST /chat/chain — plan (or accept a pre-built `plan`) and execute an agent tool chain.
-	/// `?async=true` hands the run to AsyncJobRegistry and answers `202 {jobId,status}` at once;
-	/// poll `GET /chat/chain/status/{jobId}` (or the generic `GET /job/{jobId}`) for the outcome.
-	/// Planning is an LLM round-trip and each step may be another, so a chain can outlive a proxy
-	/// read timeout exactly like the PictureBook/ChapBook bulk operations; async is opt-in so the
-	/// synchronous shape existing callers depend on is untouched.
-	@RolesAllowed({"admin","user"})
-	@POST
-	@Path("/chain")
-	@Produces(MediaType.APPLICATION_JSON) @Consumes(MediaType.APPLICATION_JSON)
-	public Response chain(String json, @QueryParam("async") @DefaultValue("false") boolean async, @Context HttpServletRequest request){
-		BaseRecord user = ServiceUtil.getPrincipalUser(request);
-
-		String planQuery = null;
-		String chatConfigObjectId = null;
-		String planJson = null;
-		try {
-			ObjectMapper om = new ObjectMapper();
-			JsonNode body = om.readTree(json);
-			planQuery = body.has("planQuery") ? body.get("planQuery").asText() : null;
-			chatConfigObjectId = body.has("chatConfigObjectId") ? body.get("chatConfigObjectId").asText() : null;
-			if (body.has("plan") && !body.get("plan").isNull()) {
-				JsonNode planNode = body.get("plan");
-				planJson = planNode.isTextual() ? planNode.asText() : planNode.toString();
-			}
-		} catch (Exception e) {
-			logger.error("Failed to parse chain request body", e);
-			return Response.status(400).entity("{\"error\":\"Invalid chain request\"}").build();
-		}
-
-		if (planQuery == null || planQuery.isEmpty()) {
-			return Response.status(400).entity("{\"error\":\"planQuery is required\"}").build();
-		}
-
-		/// Resolve chatConfig if provided (needed for AgentToolManager context)
-		BaseRecord chatConfig = null;
-		if (chatConfigObjectId != null && !chatConfigObjectId.isEmpty()) {
-			chatConfig = OlioUtil.getFullRecord(findByObjectId(user, "olio.llm.chatConfig", chatConfigObjectId));
-		}
-		/// Planning and the steps are LLM calls: gate after validation and config resolution, before submit.
-		/// Both llm tiers against the chain's chatConfig (a chain with no chatConfig has no connection and is refused).
-		ChatUtil.requireLlmEnabled(user, chatConfig);
-
-		if (async) {
-			final BaseRecord fChatConfig = chatConfig;
-			final String fPlanQuery = planQuery;
-			final String fPlanJson = planJson;
-			AsyncJob job;
-			try {
-				job = AsyncJobRegistry.submit(user, CHAIN_JOB_KIND, planQuery, j -> runChain(user, fChatConfig, fPlanQuery, fPlanJson));
-			} catch (AsyncJobLimitException e) {
-				return Response.status(429).entity("{\"error\":\"" + escJson(e.getMessage()) + "\"}").build();
-			}
-			if (job != null) {
-				logger.info("Async chain execution submitted for user " + user.get("name") + ": " + planQuery + " jobId=" + job.getJobId());
-				return Response.status(202).entity("{\"jobId\":\"" + job.getJobId()
-					+ "\",\"status\":\"" + job.getStatus().name().toLowerCase() + "\"}").build();
-			}
-			/// Could not register a job (no usable principal). Run synchronously rather than
-			/// silently dropping the request — same fallback as ChapBookService.
-			logger.warn("Async chain execution requested but the job could not be submitted — running synchronously");
-		}
-
-		logger.info("Synchronous chain execution for user " + user.get("name") + ": " + planQuery);
-		try {
-			return Response.status(200).entity(runChain(user, chatConfig, planQuery, planJson)).build();
-		} catch (ChainRequestException e) {
-			return Response.status(e.status).entity("{\"error\":\"" + escJson(e.getMessage()) + "\"}").build();
-		}
-	}
-
-	/// GET /chat/chain/status/{planId} — status of a chain submitted with `POST /chat/chain?async=true`.
-	/// `planId` is the jobId that call returned (tool.plan is `ioConstraints: [undefined]`, i.e. never
-	/// persisted, so a plan has no objectId to resolve; the job registry is the only durable handle).
-	/// Ownership is enforced inside AsyncJobRegistry: another principal's job and an unknown id both
-	/// answer 404 with `status:"unknown"`, so this cannot probe other users' runs.
-	@RolesAllowed({"admin","user"})
-	@GET
-	@Path("/chain/status/{planId}")
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response chainStatus(@PathParam("planId") String planId, @Context HttpServletRequest request){
-		BaseRecord user = ServiceUtil.getPrincipalUser(request);
-		logger.info("Chain status query for plan " + planId + " by user " + user.get("name"));
-
-		AsyncJob job = AsyncJobRegistry.get(user, planId);
-		/// The registry is shared with the PictureBook/ChapBook jobs; only a chain job's result is the JSON
-		/// object this route embeds raw below, so any other kind is "unknown" here rather than a malformed body.
-		if (job == null || !CHAIN_JOB_KIND.equals(job.getKind())) {
-			return Response.status(404).entity("{\"planId\":\"" + escJson(planId) + "\",\"status\":\"unknown\",\"error\":\"No chain job with this id is registered for this user\"}").build();
-		}
-		StringBuilder sb = new StringBuilder();
-		sb.append("{\"planId\":\"").append(escJson(planId)).append("\"");
-		sb.append(",\"jobId\":\"").append(escJson(job.getJobId())).append("\"");
-		sb.append(",\"kind\":\"").append(escJson(job.getKind())).append("\"");
-		sb.append(",\"status\":\"").append(job.getStatus().name().toLowerCase()).append("\"");
-		sb.append(",\"phase\":\"").append(escJson(job.getProgress().getPhase())).append("\"");
-		sb.append(",\"elapsed\":").append(job.getElapsedSeconds());
-		sb.append(",\"terminal\":").append(job.isTerminal());
-		sb.append(",\"cancelled\":").append(job.getProgress().isCancelled());
-		if (job.getError() != null) {
-			sb.append(",\"error\":\"").append(escJson(job.getError())).append("\"");
-		}
-		if (job.getResult() != null) {
-			/// The result is the same JSON object the synchronous route returns; embed it as an object.
-			sb.append(",\"result\":").append(job.getResult());
-		}
-		sb.append("}");
-		return Response.status(200).entity(sb.toString()).build();
-	}
-
 	/// Phase 15: 3-stage scene generation pipeline.
 	/// Stage 1: User submits SD config via POST body (model, steps, cfg, sampler, etc.)
 	/// Stage 2: Generate landscape reference image from chatConfig setting/terrain
@@ -1680,8 +1450,8 @@ public class ChatService {
 			return Response.status(400).entity("{\"error\":\"Missing chatConfig, or neither promptConfig nor promptTemplate\"}").build();
 		}
 
-		BaseRecord systemChar = OlioUtil.getFullRecord(chatConfig.get("systemCharacter"));
-		BaseRecord userChar = OlioUtil.getFullRecord(chatConfig.get("userCharacter"));
+		BaseRecord systemChar = OlioUtil.getFullRecord(ChatParticipants.of(chatConfig).systemCharacter());
+		BaseRecord userChar = OlioUtil.getFullRecord(ChatParticipants.of(chatConfig).userCharacter());
 		if (systemChar == null || userChar == null) {
 			logger.error("generateScene: Both systemCharacter and userCharacter must be set on chatConfig");
 			return Response.status(400).entity("{\"error\":\"Both characters must be set\"}").build();

@@ -44,10 +44,6 @@ public class PromptUtil {
 		pendingMemoryContext.set(memoryContext);
 	}
 
-	public static String getMemoryContext() {
-		return pendingMemoryContext.get();
-	}
-
 	public static void setMemoryRelationship(String value) {
 		pendingMemoryRelationship.set(value);
 	}

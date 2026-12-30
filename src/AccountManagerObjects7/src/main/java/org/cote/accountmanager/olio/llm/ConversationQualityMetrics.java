@@ -11,9 +11,9 @@ import java.util.regex.Pattern;
 /// Used by:
 ///   - TestChatDuelLong for per-turn [QUAL] emission and end-of-pair
 ///     [QUAL-SUMMARY] rollups
-///   - Phase 1 echo detection / suppression in Chat (planned)
-///   - Phase 3 keyframe skip-on-echo in Chat (planned)
-///   - Phase 6 ConversationQualityEvaluator (planned)
+///   - Phase 1 echo detection / steering in Chat
+///   - Phase 3 keyframe skip-on-echo in Chat (chatConfig.keyframeSkipEchoThreshold)
+///   - Phase 6 ConversationQualityEvaluator (policy/ConversationQualityEvaluator)
 ///
 /// Design constraints:
 ///   - Cheap: callable per-turn without measurable latency cost

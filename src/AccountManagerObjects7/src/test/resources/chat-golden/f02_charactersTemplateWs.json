@@ -1,0 +1,43 @@
+{
+  "fixture" : "f02_charactersTemplateWs",
+  "path" : "WS",
+  "turns" : [ {
+    "message" : "Senna, how was the market today?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a E/G-rated conversation.\nYou (the LLM) control Senna.  Senna is retarded, physically is frail, fit and full-hipped, and is a hideous looking 25 year old  woman. She is highly independent, enjoys new experiences that provide first-hand learning. Morally, she keeps her moral compass to herself. She is benevolent. She has gray eyes and auburn shoulder-length hair. She is naked/nude, wearing no clothes.\nPREVIOUS MEMORIES:\n\nTotal memories: 0\nUse the memories above to maintain continuity with previous sessions.\nReference past events naturally when relevant.\nRULES:\n1. Always stay in character.",
+        "role" : "system"
+      }, {
+        "content" : "Senna, how was the market today?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "Did you see the blacksmith?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a E/G-rated conversation.\nYou (the LLM) control Senna.  Senna is retarded, physically is frail, fit and full-hipped, and is a hideous looking 25 year old  woman. She is highly independent, enjoys new experiences that provide first-hand learning. Morally, she keeps her moral compass to herself. She is benevolent. She has gray eyes and auburn shoulder-length hair. She is naked/nude, wearing no clothes.\nPREVIOUS MEMORIES:\n\nTotal memories: 0\nUse the memories above to maintain continuity with previous sessions.\nReference past events naturally when relevant.\nRULES:\n1. Always stay in character.",
+        "role" : "system"
+      }, {
+        "content" : "Senna, how was the market today?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Did you see the blacksmith?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  } ]
+}

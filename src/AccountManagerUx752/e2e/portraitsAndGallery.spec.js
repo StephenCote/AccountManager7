@@ -143,7 +143,7 @@ test.describe('Portraits, Gallery, Image Viewer', () => {
 
             // Create chatConfig with characters
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('PortraitTest-' + ts, 'herm-local:latest', 'http://localhost:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('PortraitTest-' + ts, 'herm-local:latest', 'OLLAMA');
             if (chatCfg) {
                 await page.patchObject({
                     schema: 'olio.llm.chatConfig', id: chatCfg.id,

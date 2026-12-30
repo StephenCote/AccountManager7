@@ -1,0 +1,39 @@
+{
+  "fixture" : "f12_autoTitleRest",
+  "path" : "REST",
+  "turns" : [ {
+    "message" : "Can you help me plan a vegetable garden for a small yard?",
+    "requestCount" : 2,
+    "requests" : [ {
+      "max_tokens" : 200,
+      "messages" : [ {
+        "content" : "Given a conversation, generate two things:\n1. A short chat title (5-8 words max)\n2. A single icon name chosen ONLY from the allowed list below\n\nALLOWED ICONS (you MUST pick exactly one from this list — do not invent names):\nchat, forum, mail, sms, call, group, person, support_agent,\npsychology, school, science, book, library_books, menu_book, article, edit_note, lightbulb, quiz,\ncode, terminal, smart_toy, computer, web, settings, memory, bug_report,\npalette, brush, image, photo_camera, music_note, theater_comedy, draw, movie,\nhiking, sports_esports, sports_baseball, fitness_center, restaurant, travel_explore, flight, directions_car, pets,\nwork, business_center, task, event, schedule, list_alt, fact_check,\nhome, bed, kitchen, shopping_cart, family_restroom, child_care,\npayments, savings, account_balance, attach_money,\nmedical_services, healing, favorite, monitor_heart,\npark, eco, water_drop, wb_sunny,\nbuild, construction, handyman,\nstar, help, info, lock, public, question_mark, warning\n\nIf no icon clearly fits the topic, use: chat\n\nReturn your answer as exactly two lines:\nLine 1: the title\nLine 2: the icon name (exactly one of the names above, lowercase, no quotes)\n\nReturn ONLY these two lines, nothing else.",
+        "role" : "system"
+      }, {
+        "content" : "User said: My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}\nAssistant replied: My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.3
+    }, {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "Can you help me plan a vegetable garden for a small yard?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  } ]
+}

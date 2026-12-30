@@ -1,0 +1,27 @@
+{
+  "fixture" : "f05_pageIndexRest",
+  "path" : "REST",
+  "turns" : [ {
+    "message" : "What does Meena tell Nora, and how did Nora first react?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "--- CITATION INSTRUCTIONS ---\nUse any previous and the following citations to generate a response to the user request: What does Meena tell Nora, and how did Nora first react?\n--- BEGIN CITATIONS ---\n\n<mcp:context type=\"resource\" uri=\"am7://Development/data.data/<UUID-1>/pageIndex/outline\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"about\" : \"Reading order of \\\"golden-story-<RUN>.txt\\\" (its PageIndex outline, start to finish). The passages that follow are excerpts labelled with their section and how far through the text they occur; read them in this order.\",\n    \"referenceType\" : \"data.data\",\n    \"sections\" : [ \"1 CHAPTER ONE: DENIAL — CHAPTER ONE: DENIAL Nora arrives at the academy insisting she will study botany.\", \"2 CHAPTER TWO: ANGER — CHAPTER TWO: ANGER Nora shouts at Professor Mallory that the implant chose wrong.\", \"3 CHAPTER THREE: BARGAINING — CHAPTER THREE: BARGAINING Lily offers Nora cyber cloth to cover the hip implant.\", \"4 CHAPTER FOUR: ACCEPTANCE — CHAPTER FOUR: ACCEPTANCE Meena tells Nora what the ranch is for, and Nora finally understands.\" ]\n  },\n  \"schema\" : \"urn:am7:pageindex:outline\"\n}\n</mcp:context>\n<mcp:context type=\"resource\" uri=\"am7://Development/data.pageIndexNode/<UUID-2>/citations/chunk/<CHUNK-1>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 0,\n    \"content\" : \"\\nNora arrives at the academy insisting she will study botany.\\n\\n\",\n    \"position\" : \"§1 CHAPTER ONE: DENIAL · about 6% of the way through\",\n    \"referenceId\" : <REF-1>,\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n<mcp:context type=\"resource\" uri=\"am7://Development/data.pageIndexNode/<UUID-3>/citations/chunk/<CHUNK-1>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 0,\n    \"content\" : \"\\nNora shouts at Professor Mallory that the implant chose wrong.\\n\\n\",\n    \"position\" : \"§2 CHAPTER TWO: ANGER · about 29% of the way through\",\n    \"referenceId\" : <REF-1>,\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n<mcp:context type=\"resource\" uri=\"am7://Development/data.pageIndexNode/<UUID-4>/citations/chunk/<CHUNK-1>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 0,\n    \"content\" : \"\\nLily offers Nora cyber cloth to cover the hip implant.\\n\\n\",\n    \"position\" : \"§3 CHAPTER THREE: BARGAINING · about 56% of the way through\",\n    \"referenceId\" : <REF-1>,\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n<mcp:context type=\"resource\" uri=\"am7://Development/data.pageIndexNode/<UUID-5>/citations/chunk/<CHUNK-1>\" ephemeral=\"true\">\n{\n  \"data\" : {\n    \"chapter\" : 0,\n    \"chunk\" : 0,\n    \"content\" : \"\\nMeena tells Nora what the ranch is for, and Nora finally understands.\\n\",\n    \"position\" : \"§4 CHAPTER FOUR: ACCEPTANCE · about 79% of the way through\",\n    \"referenceId\" : <REF-1>,\n    \"type\" : \"chunk\"\n  },\n  \"schema\" : \"urn:am7:vector:search-result\"\n}\n</mcp:context>\n--- END CITATIONS ---What does Meena tell Nora, and how did Nora first react?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  } ]
+}

@@ -45,24 +45,6 @@ public class TestMcpContextBuilder extends BaseTest {
 	}
 
 	@Test
-	public void TestBuildReasoningContext() {
-		logger.info("TestBuildReasoningContext");
-
-		McpContextBuilder builder = new McpContextBuilder();
-		builder.addReasoning(List.of(
-			"Step 1: Analyze the request",
-			"Step 2: Gather relevant context"
-		));
-
-		String output = builder.build();
-		assertNotNull("Output should not be null", output);
-
-		assertTrue("Should contain reasoning type", output.contains("type=\"reasoning\""));
-		assertTrue("Should contain step 1", output.contains("Step 1"));
-		assertTrue("Should contain step 2", output.contains("Step 2"));
-	}
-
-	@Test
 	public void TestBuildMultipleContexts() {
 		logger.info("TestBuildMultipleContexts");
 
@@ -127,49 +109,16 @@ public class TestMcpContextBuilder extends BaseTest {
 	}
 
 	@Test
-	public void TestBuildMetricsContext() {
-		logger.info("TestBuildMetricsContext");
-
-		McpContextBuilder builder = new McpContextBuilder();
-		builder.addMetrics("am7://metrics/biometric", Map.of(
-			"dominant_emotion", "happy",
-			"emotion_scores", Map.of("happy", 0.85, "neutral", 0.10)
-		));
-
-		String output = builder.build();
-		assertNotNull("Output should not be null", output);
-
-		assertTrue("Should contain metrics URI", output.contains("am7://metrics/biometric"));
-		assertTrue("Should be ephemeral", output.contains("ephemeral=\"true\""));
-	}
-
-	@Test
-	public void TestBuildMediaResource() {
-		logger.info("TestBuildMediaResource");
-
-		McpContextBuilder builder = new McpContextBuilder();
-		builder.addMediaResource("am7://media/data.data/12345", "portrait, character, fantasy");
-
-		String output = builder.build();
-		assertNotNull("Output should not be null", output);
-
-		assertTrue("Should contain resource tag", output.contains("<mcp:resource"));
-		assertTrue("Should contain URI", output.contains("am7://media/data.data/12345"));
-		assertTrue("Should contain tags", output.contains("portrait, character, fantasy"));
-		assertTrue("Should be self-closing", output.contains("/>"));
-	}
-
-	@Test
 	public void TestBuilderSize() {
 		logger.info("TestBuilderSize");
 
 		McpContextBuilder builder = new McpContextBuilder();
 		assertEquals("Empty builder size is 0", 0, builder.size());
 
-		builder.addReasoning(List.of("step 1"));
+		builder.addReminder("am7://reminder/x", List.of(Map.of("k", "v")));
 		assertEquals("Size after one add is 1", 1, builder.size());
 
-		builder.addReminder("am7://reminder/x", List.of(Map.of("k", "v")));
+		builder.addReminder("am7://reminder/y", List.of(Map.of("k", "v")));
 		assertEquals("Size after two adds is 2", 2, builder.size());
 	}
 
@@ -178,7 +127,7 @@ public class TestMcpContextBuilder extends BaseTest {
 		logger.info("TestBuilderClear");
 
 		McpContextBuilder builder = new McpContextBuilder();
-		builder.addReasoning(List.of("step 1"));
+		builder.addReminder("am7://reminder/x", List.of(Map.of("k", "v")));
 		assertEquals("Size should be 1", 1, builder.size());
 
 		builder.clear();

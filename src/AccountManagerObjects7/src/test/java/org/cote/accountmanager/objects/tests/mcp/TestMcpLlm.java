@@ -1,6 +1,7 @@
 package org.cote.accountmanager.objects.tests.mcp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -187,7 +188,7 @@ public class TestMcpLlm extends BaseTest {
 			Map.of("query", "round trip test", "results", List.of()),
 			true
 		);
-		builder.addReasoning(List.of("Step 1: Parse", "Step 2: Respond"));
+		builder.addResource("am7://metrics/round-trip", "urn:am7:biometric:face-analysis", Map.of("dominant_emotion", "neutral"), true);
 		builder.addReminder("am7://reminder/test-user", List.of(
 			Map.of("key", "mode", "value", "testing")
 		));
@@ -204,7 +205,7 @@ public class TestMcpLlm extends BaseTest {
 		McpFilterResult result = filter.filter(built);
 
 		assertEquals("Should have 1 citation", 1, result.getCitations().size());
-		assertEquals("Should have 1 reasoning", 1, result.getReasoning().size());
+		assertEquals("Should have 1 metrics block", 1, result.getMetrics().size());
 		assertEquals("Should have 1 reminder", 1, result.getReminders().size());
 
 		// Verify ephemeral blocks are stripped from display
@@ -416,12 +417,11 @@ public class TestMcpLlm extends BaseTest {
 		assertEquals("URI should match", "am7://default/media/data.data/diagram-123", contexts.get(0).getUri());
 		assertEquals("Should have 2 tags", 2, contexts.get(0).getTags().size());
 
-		// Filter with rendering enabled
-		McpContextFilter filter = new McpContextFilter(false, true);
+		// Filter: inline resources are stripped from display (the render toggle was removed in W0)
+		McpContextFilter filter = new McpContextFilter();
 		McpFilterResult result = filter.filter(chatResponse);
 
-		assertTrue("Should render as img tag", result.getContent().contains("<img"));
-		assertTrue("Should contain data-mcp-uri", result.getContent().contains("data-mcp-uri"));
+		assertFalse("Inline resource is stripped from display", result.getContent().contains("<mcp:resource"));
 		assertTrue("Should preserve surrounding text", result.getContent().contains("Here is the diagram"));
 		assertTrue("Should preserve surrounding text", result.getContent().contains("Let me explain"));
 		assertEquals("Should categorize as media", 1, result.getMedia().size());

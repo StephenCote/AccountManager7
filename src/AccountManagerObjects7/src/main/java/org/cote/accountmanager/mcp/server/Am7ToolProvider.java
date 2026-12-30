@@ -16,6 +16,7 @@ import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
@@ -525,7 +526,7 @@ public class Am7ToolProvider implements IToolProvider {
 				sb.append("  Stream: ").append(String.valueOf(chatConfig.get("stream"))).append("\n");
 				sb.append("  Prune: ").append(String.valueOf(chatConfig.get("prune"))).append("\n");
 
-				BaseRecord sysCh = chatConfig.get("systemCharacter");
+				BaseRecord sysCh = ChatParticipants.of(chatConfig).systemCharacter();
 				if (sysCh != null) {
 					sysCh = OlioUtil.getFullRecord(sysCh);
 					if (sysCh != null) {
@@ -533,7 +534,7 @@ public class Am7ToolProvider implements IToolProvider {
 						sb.append(" (").append((String) sysCh.get(FieldNames.FIELD_OBJECT_ID)).append(")\n");
 					}
 				}
-				BaseRecord usrCh = chatConfig.get("userCharacter");
+				BaseRecord usrCh = ChatParticipants.of(chatConfig).userCharacter();
 				if (usrCh != null) {
 					usrCh = OlioUtil.getFullRecord(usrCh);
 					if (usrCh != null) {

@@ -39,8 +39,8 @@ public class ChatEventUtil {
 			}
 		}
 
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 
 		try {
 			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, EVENT_GROUP_PATH);

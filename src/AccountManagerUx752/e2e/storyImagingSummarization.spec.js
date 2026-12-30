@@ -117,7 +117,7 @@ test.describe('Story, Imaging, Summarization — Aggressive Suite', () => {
 
             // Create chat + attach doc
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('SumChat-' + ts, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('SumChat-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             if (!chatCfg) return { error: 'ChatConfig failed', log };
             await page.patchObject({
                 schema: 'olio.llm.chatConfig', id: chatCfg.id,
@@ -206,7 +206,7 @@ test.describe('Story, Imaging, Summarization — Aggressive Suite', () => {
 
             // Create a clean session with NO attachments
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('IsoTest-' + ts, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('IsoTest-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             if (!chatCfg) return { error: 'ChatConfig failed', log };
             await page.patchObject({
                 schema: 'olio.llm.chatConfig', id: chatCfg.id,
@@ -286,7 +286,7 @@ test.describe('Story, Imaging, Summarization — Aggressive Suite', () => {
 
             // Create session
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('CtxRT-' + ts, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('CtxRT-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             let promptCfg = await am7chat.makePrompt('default');
             let chatReq = await am7chat.getChatRequest('CtxRT-' + ts, chatCfg, promptCfg);
             if (!chatReq) return { error: 'ChatRequest failed', log };
@@ -573,7 +573,7 @@ test.describe('Story, Imaging, Summarization — Aggressive Suite', () => {
 
             // Create chat + attach
             await page.makePath('auth.group', 'data', '~/Chat');
-            let chatCfg = await am7chat.makeChat('RAG-' + ts, 'qwen3-vl:8b-instruct', 'http://192.168.1.42:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('RAG-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             await page.patchObject({ schema: 'olio.llm.chatConfig', id: chatCfg.id, analyzeModel: 'qwen3-vl:8b-instruct', stream: false });
             let promptCfg = await am7chat.makePrompt('default');
             let chatReq = await am7chat.getChatRequest('RAG-' + ts, chatCfg, promptCfg);

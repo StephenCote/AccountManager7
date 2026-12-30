@@ -1,10 +1,8 @@
 /**
- * REST-level tests for three Service7 routes touched on 2026-10-07 (LLM lane items 13/14/15):
+ * REST-level tests for Service7 routes touched on 2026-10-07 (LLM lane items 13/14/15):
  *
- *   13. POST /rest/chat/chain?async=true  +  GET /rest/chat/chain/status/{planId}
- *       The status route used to be a placeholder; it now reads the AsyncJobRegistry. Also covers
- *       the escJson fix: the chain result embeds an MCP block with literal newlines, which used to
- *       produce an unparseable body.
+ *   13. (removed 2026-12-30, Chat Workflow W0) POST /rest/chat/chain + GET /rest/chat/chain/status/{planId}:
+ *       the chain surface was deleted (ChatWorkflowDesign.md §2.2), and its tests with it.
  *   14. POST /rest/chat/{objectId}/generateScene — an unrecognized compositeMode is rejected with
  *       400 BEFORE any session/config lookup (previously silently downgraded to "classic").
  *       P2-8 (2026-10-15, V3 design §37.3 Disable) gave 'kontext' a dedicated 400/409 "replaced by
@@ -53,7 +51,7 @@
  *       "two people facing each other" with no LLM call. Measured 2026-10-10 on am7test.
  *
  * All calls run as the shared non-admin test user (ensureSharedTestUser), never admin.
- * Run: PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443 npx playwright test e2e/chatChainSceneReimageRoutes.spec.js --project=chromium --workers=1
+ * Run: PLAYWRIGHT_BASE_URL=https://127.0.0.1:9443 npx playwright test e2e/chatSceneReimageRoutes.spec.js --project=chromium --workers=1
  */
 import { test, expect } from '@playwright/test';
 import { request as pwRequest } from '@playwright/test';
@@ -74,146 +72,6 @@ async function userContext(request) {
     expect(login.ok(), 'shared test user login').toBe(true);
     return { ctx, shared };
 }
-
-async function pollChainStatus(ctx, jobId, maxMs = 30000) {
-    const started = Date.now();
-    let last = null;
-    while (Date.now() - started < maxMs) {
-        const resp = await ctx.get(REST + '/chat/chain/status/' + jobId);
-        expect(resp.status(), 'status route should answer 200 for an owned job').toBe(200);
-        const text = await resp.text();
-        /// JSON.parse is the point: the result embeds an MCP block containing newlines, and the
-        /// old escJson did not escape control characters, so this used to throw.
-        last = JSON.parse(text);
-        if (last.terminal) return last;
-        await new Promise(r => setTimeout(r, 500));
-    }
-    return last;
-}
-
-test.describe('chat chain async status route (item 13)', () => {
-
-    test('unknown planId answers 404 with status "unknown"', async ({ request }) => {
-        const { ctx } = await userContext(request);
-        try {
-            const resp = await ctx.get(REST + '/chat/chain/status/' + randomUUID());
-            expect(resp.status()).toBe(404);
-            const body = await resp.json();
-            expect(body.status).toBe('unknown');
-            expect(body.error).toContain('No chain job');
-        } finally {
-            await apiLogout(ctx);
-            await ctx.dispose();
-        }
-    });
-
-    test('unauthenticated status request is rejected', async () => {
-        const ctx = await pwRequest.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
-        try {
-            const resp = await ctx.get(REST + '/chat/chain/status/' + randomUUID());
-            expect([401, 403]).toContain(resp.status());
-        } finally {
-            await ctx.dispose();
-        }
-    });
-
-    test('missing planQuery answers 400', async ({ request }) => {
-        const { ctx } = await userContext(request);
-        try {
-            const resp = await ctx.post(REST + '/chat/chain', {
-                data: { plan: { schema: 'tool.plan', name: 'e2e-no-query', executed: true, steps: [] } }
-            });
-            expect(resp.status()).toBe(400);
-            const body = await resp.json();
-            expect(body.error).toContain('planQuery');
-        } finally {
-            await apiLogout(ctx);
-            await ctx.dispose();
-        }
-    });
-
-    test('async chain with an already-executed plan completes and status returns a parseable result', async ({ request }) => {
-        const { ctx } = await userContext(request);
-        try {
-            const name = 'e2e-chain-' + randomUUID().slice(0, 8);
-            const submit = await ctx.post(REST + '/chat/chain?async=true', {
-                data: {
-                    planQuery: 'e2e async chain ' + name,
-                    /// executed:true makes ChainExecutor return early (no LLM, no tool calls), so the
-                    /// test exercises the job plumbing deterministically.
-                    plan: { schema: 'tool.plan', name: name, executed: true, steps: [] }
-                }
-            });
-            expect(submit.status(), 'async submit should be accepted').toBe(202);
-            const accepted = await submit.json();
-            expect(accepted.jobId).toBeTruthy();
-
-            const status = await pollChainStatus(ctx, accepted.jobId);
-            expect(status, 'job should reach a terminal state').toBeTruthy();
-            expect(status.planId).toBe(accepted.jobId);
-            expect(status.jobId).toBe(accepted.jobId);
-            expect(status.kind).toBe('chat.chain');
-            expect(status.terminal).toBe(true);
-            expect(status.status).toBe('completed');
-            expect(status.cancelled).toBe(false);
-            expect(status.result).toBeTruthy();
-            expect(status.result.status).toBe('complete');
-            expect(status.result.planQuery).toBe('e2e async chain ' + name);
-            expect(status.result.mcpContext).toContain('am7://chain/' + name);
-            expect(status.result.mcpContext).toContain('\n');
-        } finally {
-            await apiLogout(ctx);
-            await ctx.dispose();
-        }
-    });
-
-    test('async chain with an empty unexecuted plan reports failed with the executor error', async ({ request }) => {
-        const { ctx } = await userContext(request);
-        try {
-            const name = 'e2e-chain-fail-' + randomUUID().slice(0, 8);
-            const submit = await ctx.post(REST + '/chat/chain?async=true', {
-                data: {
-                    planQuery: 'e2e failing chain ' + name,
-                    plan: { schema: 'tool.plan', name: name, executed: false, steps: [] }
-                }
-            });
-            expect(submit.status()).toBe(202);
-            const accepted = await submit.json();
-
-            const status = await pollChainStatus(ctx, accepted.jobId);
-            expect(status.terminal).toBe(true);
-            expect(status.status).toBe('failed');
-            expect(status.error).toContain('No steps in plan');
-            expect(status.result).toBeUndefined();
-        } finally {
-            await apiLogout(ctx);
-            await ctx.dispose();
-        }
-    });
-
-    test('a job submitted by another user is not visible', async ({ request }) => {
-        const { ctx } = await userContext(request);
-        const other = await ensureSharedTestUser(request, { name: 'e2etest_chain_other' });
-        const otherCtx = await pwRequest.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
-        try {
-            const submit = await ctx.post(REST + '/chat/chain?async=true', {
-                data: { planQuery: 'e2e owner scope', plan: { schema: 'tool.plan', name: 'e2e-scope', executed: true, steps: [] } }
-            });
-            expect(submit.status()).toBe(202);
-            const accepted = await submit.json();
-
-            const login = await apiLogin(otherCtx, { user: other.testUserName, password: other.testPassword });
-            expect(login.ok()).toBe(true);
-            const resp = await otherCtx.get(REST + '/chat/chain/status/' + accepted.jobId);
-            expect(resp.status(), 'foreign job must look unknown').toBe(404);
-        } finally {
-            await apiLogout(otherCtx);
-            await otherCtx.dispose();
-            await apiLogout(ctx);
-            await ctx.dispose();
-        }
-    });
-});
 
 test.describe('generateScene composite mode validation (item 14)', () => {
 

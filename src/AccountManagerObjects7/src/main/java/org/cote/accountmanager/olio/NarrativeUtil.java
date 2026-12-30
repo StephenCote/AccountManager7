@@ -25,6 +25,7 @@ import org.cote.accountmanager.olio.sd.SDUtil;
 import org.cote.accountmanager.personality.CompatibilityEnumType;
 import org.cote.accountmanager.personality.MBTIUtil;
 import org.cote.accountmanager.personality.OCEANUtil;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
@@ -1843,8 +1844,8 @@ public class NarrativeUtil {
 	}
 	public static void describePopulation(OlioContext ctx, BaseRecord chatConfig) {
 		String pdesc = "";
-		BaseRecord user = chatConfig.get("userCharacter");
-		BaseRecord systemUser = chatConfig.get("systemCharacter");
+		BaseRecord user = ChatParticipants.of(chatConfig).userCharacter();
+		BaseRecord systemUser = ChatParticipants.of(chatConfig).systemCharacter();
 		BaseRecord cell = user.get(OlioFieldNames.FIELD_STATE_CURRENT_LOCATION);
 		AlignmentEnumType align = AlignmentEnumType.NEUTRAL;
 		BaseRecord evt = chatConfig.get("event");

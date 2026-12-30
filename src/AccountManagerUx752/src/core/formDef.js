@@ -5669,7 +5669,7 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
             analyzeTimeout: {
                 layout: "one",
                 label: "Analyze Timeout (sec)",
-                hint: "Timeout for background analyze/memory calls. 0=use 2x requestTimeout."
+                hint: "Timeout (seconds) for background keyframe, memory-extraction and scene-description calls. 0 = built-in default (120)."
             },
             summaryWorkers: {
                 layout: "one",
@@ -5681,7 +5681,7 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
             memoryExtractionMaxPerSegment: {
                 layout: "one",
                 label: "Max Memories Per Segment",
-                hint: "Max memories extracted per keyframe (1-5). Default 1."
+                hint: "Max memories extracted per memory-extraction segment (1-5). Default 1."
             },
             memoryExtractionTypes: {
                 layout: "one",

@@ -1,0 +1,139 @@
+{
+  "fixture" : "f08_pruneRest",
+  "path" : "REST",
+  "turns" : [ {
+    "message" : "Turn one: tell me about apples.",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn one: tell me about apples.",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "Turn two: and pears?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}\nHere is some information about me: ${user.characterDescPublic}",
+        "role" : "user"
+      }, {
+        "content" : "My name is ${system.firstName}, and I am a ${system.asg}.\n${system.race}\n${assistCensorWarn}\n${nlpWarn}\n${firstSecondWho}\n${episodeAssist}",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn one: tell me about apples.",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn two: and pears?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "Turn three: and plums?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "Turn one: tell me about apples.",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn two: and pears?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn three: and plums?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "Turn four: and cherries?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "Turn two: and pears?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn three: and plums?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn four: and cherries?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  }, {
+    "message" : "Turn five: which is best?",
+    "requestCount" : 1,
+    "requests" : [ {
+      "max_tokens" : 4096,
+      "messages" : [ {
+        "content" : "This is a ${rating}/${ratingMpa}-rated conversation.\nYou (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}\n${episode}\n${memory.context}\nRULES:\n${dynamicRules}\n${scene.auto}",
+        "role" : "system"
+      }, {
+        "content" : "Turn three: and plums?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn four: and cherries?",
+        "role" : "user"
+      }, {
+        "content" : "Emulated response.",
+        "role" : "assistant"
+      }, {
+        "content" : "Turn five: which is best?",
+        "role" : "user"
+      } ],
+      "model" : "golden-model",
+      "stream" : true,
+      "temperature" : 0.9
+    } ]
+  } ]
+}

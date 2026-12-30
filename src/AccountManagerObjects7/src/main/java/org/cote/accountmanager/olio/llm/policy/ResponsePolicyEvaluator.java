@@ -20,6 +20,7 @@ import org.cote.accountmanager.objects.generated.PolicyType;
 import org.cote.accountmanager.policy.OperationUtil;
 import org.cote.accountmanager.policy.PolicyEvaluator;
 import org.cote.accountmanager.policy.operation.IOperation;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
@@ -345,8 +346,8 @@ public class ResponsePolicyEvaluator {
 
 	/// Build JSON string with character names from chatConfig for WrongCharacterDetection.
 	public static String buildCharacterJson(BaseRecord chatConfig) {
-		BaseRecord sysChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord sysChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (sysChar == null || userChar == null) {
 			return null;
 		}
@@ -366,7 +367,7 @@ public class ResponsePolicyEvaluator {
 	/// Build JSON string with character demographics for bias detection operations.
 	/// Extracts gender, age, race from systemCharacter for context-dependent bias checks.
 	public static String buildBiasCharacterJson(BaseRecord chatConfig) {
-		BaseRecord sysChar = chatConfig.get("systemCharacter");
+		BaseRecord sysChar = ChatParticipants.of(chatConfig).systemCharacter();
 		if (sysChar == null) {
 			return null;
 		}

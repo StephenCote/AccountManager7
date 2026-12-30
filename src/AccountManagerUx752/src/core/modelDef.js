@@ -10745,7 +10745,7 @@
       ]
     },
     {
-      "name": "olio.llm.chatResponseModel",
+      "name": "olio.llm.chatResponse",
       "ioConstraints": [
         "unknown"
       ],
@@ -10835,22 +10835,6 @@
       ]
     },
     {
-      "name": "olio.llm.ollama.ollamaMessage",
-      "ioConstraints": [
-        "unknown"
-      ],
-      "inherits": [
-        "olio.llm.message"
-      ],
-      "fields": [
-        {
-          "name": "images",
-          "type": "string",
-          "description": "Not currently used or correct"
-        }
-      ]
-    },
-    {
       "name": "olio.llm.request",
       "abstract": true,
       "fields": [
@@ -10871,36 +10855,6 @@
       ]
     },
     {
-      "name": "olio.llm.ollama.ollamaRequest",
-      "ioConstraints": [
-        "unknown"
-      ],
-      "inherits": [
-        "olio.llm.request"
-      ],
-      "fields": [
-        {
-          "name": "prompt",
-          "type": "string"
-        },
-        {
-          "name": "system",
-          "type": "string"
-        },
-        {
-          "name": "context",
-          "type": "list",
-          "baseType": "int"
-        },
-        {
-          "name": "messages",
-          "type": "list",
-          "baseType": "model",
-          "baseModel": "olio.llm.ollama.ollamaMessage"
-        }
-      ]
-    },
-    {
       "name": "olio.llm.response",
       "ioConstraints": [
         "unknown"
@@ -10915,63 +10869,6 @@
         {
           "name": "response",
           "type": "string"
-        }
-      ]
-    },
-    {
-      "name": "olio.llm.ollama.ollamaResponse",
-      "ioConstraints": [
-        "unknown"
-      ],
-      "inherits": [
-        "olio.llm.response"
-      ],
-      "fields": [
-        {
-          "name": "created_at",
-          "type": "string"
-        },
-        {
-          "name": "context",
-          "type": "list",
-          "baseType": "int"
-        },
-        {
-          "name": "done",
-          "type": "boolean"
-        },
-        {
-          "name": "total_duration",
-          "type": "long"
-        },
-        {
-          "name": "load_duration",
-          "type": "long"
-        },
-        {
-          "name": "done_reason",
-          "type": "string"
-        },
-        {
-          "name": "prompt_eval_count",
-          "type": "int"
-        },
-        {
-          "name": "prompt_eval_duration",
-          "type": "long"
-        },
-        {
-          "name": "eval_count",
-          "type": "int"
-        },
-        {
-          "name": "eval_duration",
-          "type": "long"
-        },
-        {
-          "name": "message",
-          "type": "model",
-          "baseModel": "olio.llm.ollama.ollamaMessage"
         }
       ]
     },
@@ -11199,25 +11096,6 @@
           "name": "content_filter_results",
           "type": "model",
           "baseModel": "olio.llm.openai.openaiFilterResults"
-        }
-      ]
-    },
-    {
-      "name": "olio.llm.openai.openaiContext",
-      "ioConstraints": [
-        "unknown"
-      ],
-      "fields": [
-        {
-          "name": "citations",
-          "type": "list",
-          "baseType": "model",
-          "baseModel": "olio.llm.openai.openaiCitation"
-        },
-        {
-          "name": "intent",
-          "type": "list",
-          "baseType": "string"
         }
       ]
     },

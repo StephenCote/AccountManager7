@@ -16,6 +16,7 @@ import org.cote.accountmanager.util.ServerConfigUtil;
 import org.cote.accountmanager.util.JSONUtil;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
+import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
@@ -119,8 +120,8 @@ public class MemoryService {
 		if (chatConfig == null) {
 			return Response.status(404).entity("{\"error\":\"chatConfig could not be resolved\"}").build();
 		}
-		BaseRecord systemChar = chatConfig.get("systemCharacter");
-		BaseRecord userChar = chatConfig.get("userCharacter");
+		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
+		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
 		if (systemChar == null || userChar == null) {
 			return Response.status(404).entity("{\"error\":\"chatConfig missing character references\"}").build();
 		}

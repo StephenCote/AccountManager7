@@ -152,7 +152,7 @@ public class MemoryDiagnostics {
 	/// Whether the config has both characters. Memories are stored against the (system, user) character
 	/// pair, so without both there is nothing to file a memory under.
 	public static boolean hasCharacterPair(BaseRecord chatConfig) {
-		return ref(chatConfig, "systemCharacter") != null && ref(chatConfig, "userCharacter") != null;
+		return ChatParticipants.of(chatConfig).systemCharacter() != null && ChatParticipants.of(chatConfig).userCharacter() != null;
 	}
 
 	/// Whether the config lives in the shared /Library (a system config every user reads).
@@ -167,8 +167,8 @@ public class MemoryDiagnostics {
 		return (p == null || p.isEmpty()) ? "memoryExtractionV2" : p;
 	}
 
-	/// Where extraction would load the prompt from: MemoryExtractionPrompt.SOURCE_LIBRARY / SOURCE_RESOURCE /
-	/// SOURCE_LEGACY, or null when nothing resolves. Uses MemoryExtractionPrompt.resolve, the same chain as
+	/// Where extraction would load the prompt from: MemoryExtractionPrompt.SOURCE_LIBRARY / SOURCE_RESOURCE,
+	/// or null when nothing resolves. Uses MemoryExtractionPrompt.resolve, the same chain as
 	/// Chat.extractMemoriesFromText. Until 2026-12-29 this checked only the legacy prompts/<name>.json file,
 	/// so a template in templates/ or in the PromptTemplates library (memoryExtractionV2,
 	/// memoryExtractionMultiAspect) was reported PROMPT_NOT_FOUND while extraction found and used it.
@@ -259,8 +259,8 @@ public class MemoryDiagnostics {
 		settings.put("lastMemoryExtractionAt", num(chatConfig, "lastMemoryExtractionAt", 0));
 		settings.put("memoryExtractionPrompt", effectivePromptName(chatConfig));
 		settings.put("memoryExtractionPromptSource", chatConfig != null ? promptSource(user, effectivePromptName(chatConfig), chatConfig) : null);
-		settings.put("hasSystemCharacter", ref(chatConfig, "systemCharacter") != null);
-		settings.put("hasUserCharacter", ref(chatConfig, "userCharacter") != null);
+		settings.put("hasSystemCharacter", ChatParticipants.of(chatConfig).systemCharacter() != null);
+		settings.put("hasUserCharacter", ChatParticipants.of(chatConfig).userCharacter() != null);
 		settings.put("hasChatOptions", ref(chatConfig, "chatOptions") != null);
 		out.put("settings", settings);
 

@@ -58,11 +58,9 @@ public class TestMemoryExtractionPrompt extends BaseTest {
 	}
 
 	@Test
-	public void legacyFlatPromptStillResolves() {
-		MemoryExtractionPrompt legacy = MemoryExtractionPrompt.resolve(null, "memoryExtraction", null, null);
-		assertNotNull("legacy prompts/memoryExtraction.json (flat format) resolves", legacy);
-		assertEquals(MemoryExtractionPrompt.SOURCE_LEGACY, legacy.getSource());
-		assertEquals(MemoryExtractionPrompt.FORMAT_ARRAY, legacy.getOutputFormat());
+	public void legacyPromptNoLongerResolves() {
+		/// W0 (§11.1) removed the LEGACY prompts/ step and prompts/memoryExtraction.json with it.
+		assertNull("the removed legacy memoryExtraction prompt resolves to nothing", MemoryExtractionPrompt.resolve(null, "memoryExtraction", null, null));
 		assertNull("an unknown name resolves to nothing", MemoryExtractionPrompt.resolve(null, "noSuchExtraction-" + UUID.randomUUID(), null, null));
 	}
 

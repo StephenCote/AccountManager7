@@ -83,13 +83,13 @@ public class TestGpt5TemperatureFix extends BaseTest {
 		assertNotNull("Chat config is null", cfg);
 
 		cfg.setValue("model", "gpt-5.6-terra");
-		assertFalse("gpt-5.6-terra must NOT support custom sampling params", ChatUtil.supportsSamplingParams(cfg));
+		assertFalse("gpt-5.6-terra must NOT support custom sampling params", ChatUtil.supportsSamplingParams(cfg, cfg.getEnum("serviceType")));
 
 		cfg.setValue("model", "o3-mini");
-		assertFalse("o-series must NOT support custom sampling params", ChatUtil.supportsSamplingParams(cfg));
+		assertFalse("o-series must NOT support custom sampling params", ChatUtil.supportsSamplingParams(cfg, cfg.getEnum("serviceType")));
 
 		cfg.setValue("model", "gpt-4o");
-		assertTrue("gpt-4o must support custom sampling params", ChatUtil.supportsSamplingParams(cfg));
+		assertTrue("gpt-4o must support custom sampling params", ChatUtil.supportsSamplingParams(cfg, cfg.getEnum("serviceType")));
 	}
 
 	/// Fix 2 (unit): the multi-line provider error body becomes one clean message.
@@ -124,7 +124,7 @@ public class TestGpt5TemperatureFix extends BaseTest {
 		gpt5.setValue("model", "gpt-5.6-terra");
 
 		java.util.List<String> ignore = new java.util.ArrayList<>();
-		if(!ChatUtil.supportsSamplingParams(gpt5)) {
+		if(!ChatUtil.supportsSamplingParams(gpt5, gpt5.getEnum("serviceType"))) {
 			ignore.add("temperature");
 			ignore.add("top_p");
 			ignore.add("frequency_penalty");
@@ -167,7 +167,7 @@ public class TestGpt5TemperatureFix extends BaseTest {
 		BaseRecord cfg = OlioTestUtil.getAzureChatConfig(testUser, cfgName, testProperties);
 		assertNotNull("Chat config is null", cfg);
 		assertFalse("Azure alias " + cfg.get("model") + " must be a reasoning model (gpt-5*/o*) for this test to mean anything",
-			ChatUtil.supportsSamplingParams(cfg));
+			ChatUtil.supportsSamplingParams(cfg, cfg.getEnum("serviceType")));
 
 		/// Reproduce the exact reported scenario: gpt-5.6-terra with temperature 0.9.
 		cfg.setValue("stream", false);

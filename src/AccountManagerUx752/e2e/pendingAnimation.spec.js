@@ -49,7 +49,7 @@ test.describe('Pending animation', () => {
             await page.makePath('auth.group', 'data', '~/Chat');
 
             // Create chatConfig with startMode=system
-            let chatCfg = await am7chat.makeChat('PendingTest-' + ts, 'herm-local:latest', 'http://localhost:11434', 'OLLAMA');
+            let chatCfg = await am7chat.makeChat('PendingTest-' + ts, 'herm-local:latest', 'OLLAMA');
             if (!chatCfg) return null;
 
             // Need characters — roll two

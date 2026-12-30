@@ -442,19 +442,6 @@ const SceneGenerator = {
 
     hide: function() {
         Dialog.close();
-    },
-
-    toggle: function(sessionObjectId, onGenerated, chatConfigObjectId) {
-        SceneGenerator.show(sessionObjectId, onGenerated, chatConfigObjectId);
-    },
-
-    isVisible: function() { return false; },
-
-    /// Legacy popover view kept for back-compat with any caller still
-    /// embedding SceneGenerator.PanelView — now a no-op since show() opens
-    /// a proper modal dialog.
-    PanelView: {
-        view: function() { return null; }
     }
 };
 

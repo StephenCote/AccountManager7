@@ -117,9 +117,9 @@ public class TestServiceGateInventory {
 		/// ── Console7 ──
 		e(C7 + "actions/OlioAction.java", "private boolean serviceOn(", "ServerConfigUtil.isEnabled(", null, null),
 		/// ── Service7 transport ──
-		e(S7 + "rest/services/ChatService.java", "public Response chat(String json, @Context HttpServletRequest request)", "admitChatRequest(", null, "getChatTrack().add("),
+		/// W0 (2026-12-30): the REST and WS chat turn admission moved into ChatTurnRunner.run (one entry point for both transports).
+		e(O7 + "olio/llm/ChatTurnRunner.java", "public static TurnResult run(", "admitChatRequest(", null, "getChatTrack().add("),
 		e(S7 + "rest/services/ChatService.java", "public Response generateScene(", LLM, "Both characters must be set", "ChatUtil.getChat("),
-		e(S7 + "rest/services/ChatService.java", "public Response chain(", LLM, null, "AsyncJobRegistry.submit("),
 		e(S7 + "rest/services/ChatService.java", "public Response retrySummarize(", REQ, "Context object not found in session", "autoSummarize("),
 		e(S7 + "rest/services/ChatService.java", "private boolean autoSummarize(BaseRecord user, BaseRecord chatReq, BaseRecord contextObj, boolean recreate)", "isEnabled(ServerConfigUtil.SERVER_EMBEDDING)", null, "runAsync("),
 		e(S7 + "rest/services/FaceService.java", "public Response analyzeFace(String json", REQ, null, null),
@@ -146,7 +146,6 @@ public class TestServiceGateInventory {
 		e(S7 + "rest/services/PictureBookService.java", "public Response extractRetryFailed(", "checkExtractLlmAdmission(", "parseParams(", "AsyncJobRegistry"),
 		e(S7 + "rest/services/PictureBookService.java", "public Response extractChunked(", "checkExtractLlmAdmission(", "parseParams(", "PictureBookUtil.extractChunked("),
 		e(S7 + "rest/services/ChapBookService.java", "public Response createChapBook(", "checkCreateAdmission(", "resolveDefaultChatConfig(", "AsyncJobRegistry"),
-		e(S7 + "sockets/WebSocketService.java", "private void handleChainRequest(", LLM, "chatConfigObjectId", "runAsync("),
 		e(S7 + "sockets/WebSocketService.java", "public void handleAudioStream(", "isEnabled(ServerConfigUtil.SERVER_VOICE_STT)", null, "getServerSTTUrl(")
 	);
 

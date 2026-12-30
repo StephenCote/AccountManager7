@@ -22,7 +22,8 @@ import org.cote.accountmanager.util.MemoryUtil;
 import org.cote.accountmanager.util.ResourceUtil;
 
 /// Extracts and persists olio.interaction records from conversation segments.
-/// Runs in the keyframe pipeline after memory extraction (Phase 3, MemoryRefactor2).
+/// Runs on its own interactionEvery cadence (Chat.checkInteractionTrigger -> extractInteractionAsync),
+/// independent of keyframes and of memory extraction.
 ///
 /// Unlike InteractionEvaluator (which returns a transient JSON chirp),
 /// this class creates durable interaction records and links them to
@@ -36,7 +37,7 @@ public class InteractionExtractor {
 	private InteractionExtractor() {}
 
 	/// Extract and persist an interaction from a conversation segment.
-	/// Called from the keyframe pipeline AFTER memory extraction.
+	/// Called from Chat.extractInteractionAsync (its own async pipeline, not the keyframe pipeline).
 	///
 	/// @param user The context user
 	/// @param chatConfig The chatConfig with character references and LLM settings

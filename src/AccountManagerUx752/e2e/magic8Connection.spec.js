@@ -260,7 +260,7 @@ test.describe('Chat connection migration (Magic8 / makeChat)', () => {
                 let tpl = await LLMConnector.getOpenChatTemplate(chatDir);
                 let model = (tpl && tpl.model) || 'herm-local';
                 // Legacy positional shape: (name, model, serverUrl[ignored], serviceType)
-                let cfg = await am7chat.makeChat(name, model, null, 'OLLAMA');
+                let cfg = await am7chat.makeChat(name, model, 'OLLAMA');
                 if (!cfg) return { error: 'makeChat returned null', log };
                 oid = cfg.objectId;
                 log.push('makeChat returned ' + cfg.objectId);
@@ -325,7 +325,7 @@ test.describe('Chat connection migration (Magic8 / makeChat)', () => {
                 if (!conn) return { error: 'connection ' + args.connName + ' not found in ~/Chat', log, cleanup };
                 log.push('Using connection ' + conn.name + ' id=' + conn.id + ' serverUrl=' + conn.serverUrl + ' dialect=' + conn.dialect);
 
-                let cfg = await am7chat.makeChat('E2E RoundTrip ' + ts, args.model, null, args.dialect, conn);
+                let cfg = await am7chat.makeChat('E2E RoundTrip ' + ts, args.model, args.dialect, conn);
                 if (!cfg) return { error: 'makeChat returned null', log, cleanup };
                 cleanup.chatConfig = cfg.objectId;
                 let usedConn = cfg.connection && (cfg.connection.id || cfg.connection.objectId);
