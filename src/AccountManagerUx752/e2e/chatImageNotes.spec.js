@@ -531,6 +531,35 @@ test.describe('Chat image action notes (live backend)', () => {
         expect(id, 'the one matching image not yet in the chat is picked').toBe(setup.imgs[5]);
     });
 
+    /// 2026-12-29: ${image.selfie} with no image tagged "selfie" must generate one. The tag matcher skipped "selfie"
+    /// (carried over from Ux7 dialog.js:406), so any picture tagged with the character's name matched and nothing was
+    /// generated. The /reimage call is intercepted (answered null, the client's "Failed to generate image" branch): this pins the client's decision to generate, not SD.
+    test('a selfie token with no selfie-tagged image requests generation instead of reusing another image', async ({ page }) => {
+        test.setTimeout(180000);
+        let name = 'ImageSelfie-' + RUN_TS + '-' + Date.now().toString(36);
+        let ctag = 'e2eself' + RUN_TS + Date.now().toString(36);
+        let reimage = [];
+        await page.route('**/reimage', async (route) => {
+            reimage.push(route.request().url());
+            await route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+        });
+        /// One image of Bob, tagged with his name and a content tag, never "selfie".
+        let setup = await seedTaggedImagesAndSession(page, { name, ctag, count: 1, msgsFor: () => ['Look ${image.selfie}'] });
+        expect(setup.error, JSON.stringify(setup)).toBeUndefined();
+        await selectSession(page, name);
+        /// Wait until the client either asked for generation or patched a found image into the message.
+        let content = null;
+        await expect.poll(async () => {
+            let msgs = await readSession(page, setup.sessionType, setup.sessionId);
+            let a = msgs ? msgs.find(mm => mm.role === 'assistant' && (mm.content || '').indexOf('Look ') === 0) : null;
+            content = a ? a.content : null;
+            return reimage.length > 0 || (content !== null && content.indexOf('${image.selfie}') < 0);
+        }, { timeout: 120000, intervals: [1000] }).toBe(true);
+        console.log('[image-selfie] reimage calls=' + reimage.length + ' stored=' + content);
+        expect(content, 'the non-selfie image must not be patched in as the selfie').not.toContain(setup.imgs[0]);
+        expect(reimage.length, 'no selfie-tagged image exists, so the client must request generation').toBeGreaterThan(0);
+    });
+
     /// The same, when the earlier image is the ONLY match: the later token must generate a new image (SD).
     test('when the only matching image is already in the conversation, a new image is generated', async ({ page }) => {
         await requireServices(test, ['sd']);

@@ -100,7 +100,7 @@ public class MemoryService {
 		if (chatConfig == null) {
 			return Response.status(404).entity("{\"error\":\"chatConfig not found\"}").build();
 		}
-		return Response.status(200).entity(JSONUtil.exportObject(MemoryDiagnostics.report(chatConfig))).build();
+		return Response.status(200).entity(JSONUtil.exportObject(MemoryDiagnostics.report(user, chatConfig))).build();
 	}
 
 	/// ChatConfig-based pair memory endpoint. Resolves characters through the

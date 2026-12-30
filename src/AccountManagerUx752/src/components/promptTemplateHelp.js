@@ -14,6 +14,7 @@
  */
 import m from 'mithril';
 import { am7model } from '../core/model.js';
+import { copyText as copyToClipboard } from './clipboard.js';
 
 /// Condition syntax rows: [example, meaning].
 const CONDITION_SYNTAX = [
@@ -193,14 +194,13 @@ const UNRESOLVED_TOKENS = ['population.animals', 'population.people', 'event.ali
 
 const state = { tab: 'conditions', filter: '', copied: null };
 
-function copyText(t) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        navigator.clipboard.writeText(t).then(function () {
-            state.copied = t;
-            m.redraw();
-            setTimeout(function () { if (state.copied === t) { state.copied = null; m.redraw(); } }, 1200);
-        }).catch(function () { });
-    }
+function copyChip(t) {
+    copyToClipboard(t).then(function (ok) {
+        if (!ok) return;
+        state.copied = t;
+        m.redraw();
+        setTimeout(function () { if (state.copied === t) { state.copied = null; m.redraw(); } }, 1200);
+    });
 }
 
 function matches(parts) {
@@ -213,7 +213,7 @@ function codeChip(text) {
     return m('code', {
         class: 'cursor-pointer px-1 rounded bg-gray-100 dark:bg-gray-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40 whitespace-nowrap',
         title: 'Click to copy',
-        onclick: function () { copyText(text); }
+        onclick: function () { copyChip(text); }
     }, state.copied === text ? 'copied' : text);
 }
 

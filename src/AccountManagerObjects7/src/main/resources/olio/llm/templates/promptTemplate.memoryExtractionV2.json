@@ -2,16 +2,16 @@
 	"schema": "olio.llm.promptTemplate",
 	"name": "memoryExtractionV2",
 	"description": "Phase 2 focused single-memory extraction prompt. Extracts the single most important memory per conversation segment.",
-	"templateVersion": 1,
+	"templateVersion": 2,
 	"role": "system",
 	"outputFormat": "array",
-	"sectionOrder": ["intro", "types", "format", "example", "context"],
+	"sectionOrder": ["intro", "types", "format", "specificity", "example", "context"],
 	"sections": [
 		{
 			"sectionName": "intro",
 			"priority": 10,
 			"lines": [
-				"You are a memory extraction system. Analyze the following conversation segment and extract THE SINGLE MOST IMPORTANT memory — a discrete, specific fact, decision, or relationship development that would be most useful to recall in future conversations.",
+				"You are a memory extraction system. Analyze the following conversation segment and extract THE SINGLE MOST IMPORTANT memory — a discrete, specific event, fact, or decision that would be most useful to recall in future conversations, stated as what actually happened.",
 				"",
 				"If nothing genuinely memorable happened in this segment, return an empty JSON array: []"
 			]
@@ -23,7 +23,7 @@
 				"",
 				"Allowed memory types: ${memoryExtractionTypes}",
 				"- FACT: Concrete information revealed (names, places, abilities, preferences)",
-				"- RELATIONSHIP: Changes in how characters relate (trust, conflict, attraction, betrayal)",
+				"- RELATIONSHIP: A concrete act or exchange that changed how the characters relate (a betrayal, a confession, an argument, a kindness), and what it changed",
 				"- DISCOVERY: New information or realizations",
 				"- DECISION: Choices made that affect future interactions",
 				"- INSIGHT: Deeper understanding, connections, or implications"
@@ -35,7 +35,7 @@
 			"lines": [
 				"",
 				"For the memory, provide:",
-				"- content: The specific memory (1-3 sentences, factual, third-person)",
+				"- content: The specific memory (1-3 sentences, factual, third-person, naming who did or said what)",
 				"- summary: One-line summary (max 100 chars)",
 				"- memoryType: One of the allowed types listed above",
 				"- importance: 1-10 (10 = life-changing, 7 = significant, 4 = notable, 1 = trivial)",
@@ -43,6 +43,20 @@
 				"Respond with ONLY a JSON array — no markdown, no code fences, no explanation.",
 				"Do NOT summarize the plot. Extract one discrete, specific, retrievable fact.",
 				"If nothing is worth remembering, return []"
+			]
+		},
+		{
+			"sectionName": "specificity",
+			"priority": 35,
+			"lines": [
+				"",
+				"Be concrete. Say who did what to whom, and what was said, done, given, or revealed. Keep the key words when they matter.",
+				"Never replace an event with an abstract characterization of it.",
+				"Wrong: \"Mara's relationship with Tomas deteriorated.\"",
+				"Right: \"Mara shouted at Tomas for reading her letters and ordered him out of the workshop.\"",
+				"A relationship memory states the concrete action or words first, then the effect if it is clear: \"Tomas lied to Mara about the missing key; she no longer lets him near the safe.\"",
+				"Do not write \"the dynamic shifted\", \"tension grew\", \"they grew closer\", \"became more guarded\" or similar unless the same sentence says exactly what caused it.",
+				"Use the characters' names, not \"the user\" or \"the assistant\"."
 			]
 		},
 		{

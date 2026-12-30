@@ -6,6 +6,7 @@
  */
 import m from 'mithril';
 import { am7model } from '../core/model.js';
+import { copyText } from './clipboard.js';
 
 function getPage() { return am7model._page; }
 
@@ -164,8 +165,12 @@ function emojiMenuButton(o) {
         class: "flex items-center gap-2 w-full px-2 py-1 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded",
         onclick: function() {
             emojiOpen = false;
-            navigator.clipboard.writeText(o.emoji);
-            page.toast("info", o.emoji + " copied to clipboard", 2000);
+            /// copyText runs inside this tap (iOS WebKit copies only within the gesture) and reports whether it worked;
+            /// the toast used to say "copied" even when the browser refused.
+            copyText(o.emoji).then(function(ok) {
+                if (ok) page.toast("info", o.emoji + " copied to clipboard", 2000);
+                else page.toast("warn", "Could not copy " + o.emoji + ": this browser blocked clipboard access.", 5000);
+            });
             redraw();
         }
     }, [

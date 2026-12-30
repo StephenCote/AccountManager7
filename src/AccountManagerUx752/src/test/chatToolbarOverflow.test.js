@@ -45,6 +45,9 @@ let root = null;
 let requests = [];
 let requestSpy = null;
 let getFullSpy = null;
+/// chatConfig.gossipEnabled for the stubbed config (the Gossip tool shows only when it is on).
+let gossipEnabled = false;
+const GOSSIP = [{ objectId: 'mem-g1', content: 'Sys Char told Other Char about the stolen map.', summary: 'Stolen map told to Other Char' }];
 
 async function settle() {
     for (let i = 0; i < 12; i++) await new Promise(function (r) { setTimeout(r, 0); });
@@ -67,12 +70,13 @@ function stubNetwork() {
         if (/\/rest\/chat\/context\//.test(url)) return Promise.resolve(JSON.parse(JSON.stringify(CONTEXT)));
         if (/\/rest\/chat\/llm\/active$/.test(url)) return Promise.resolve(JSON.parse(JSON.stringify(ACTIVE)));
         if (/\/rest\/chat\/clear$/.test(url)) return Promise.resolve({});
+        if (/\/rest\/memory\/gossip$/.test(url)) return Promise.resolve(JSON.parse(JSON.stringify(GOSSIP)));
         if (/\/rest\/memory\//.test(url)) return Promise.resolve([]);
         return Promise.resolve(null);
     });
     getFullSpy = vi.spyOn(am7client, 'getFull').mockImplementation(async function (type, oid) {
         if (type === 'olio.llm.chatConfig') {
-            return { schema: type, objectId: oid, name: 'Test CC', model: 'qwen3:8b', rating: 'e',
+            return { schema: type, objectId: oid, name: 'Test CC', model: 'qwen3:8b', rating: 'e', gossipEnabled: gossipEnabled,
                 systemCharacter: { objectId: 'sys-1' }, userCharacter: { objectId: 'usr-1' } };
         }
         if (type === 'olio.charPerson') return { schema: type, objectId: oid, name: oid === 'sys-1' ? 'Sys Char' : 'User Char' };
@@ -118,6 +122,7 @@ describe('chat toolbar overflow', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
         Dialog._reset();
+        gossipEnabled = false;
         stubNetwork();
     });
 
@@ -134,14 +139,15 @@ describe('chat toolbar overflow', () => {
         document.body.innerHTML = '';
     });
 
-    it('header has the panel toggle + session menu; Gossip / Scenes / Emoji sit in the composer tool row', async () => {
+    it('header has the panel toggle + session menu; Scenes / Emoji sit in the composer tool row', async () => {
         await selectTestSession();
         mountToolbar();
         let header = titles('[data-chat-toolbar="actions"] button');
         expect(header).toEqual(['Conversation panel', 'More chat actions']);
 
         let composer = titles('form button');
-        expect(composer).toContain('Memory Gossip');
+        // Gossip is off on this config, so its tool is absent (see the gossip test below).
+        expect(root.querySelector('[data-testid="chat-gossip"]')).toBeNull();
         expect(composer).toContain('Scene Gallery');
         // Emoji ships with the optional media feature (off in this environment unless enabled).
         expect(composer.includes('Emoji picker (click an emoji to copy it)')).toBe(isEnabled('media'));
@@ -156,6 +162,27 @@ describe('chat toolbar overflow', () => {
         let labels = Array.from(root.querySelectorAll('.context-menu [role="menuitem"]')).map(function (b) { return b.querySelector('span:not([aria-hidden])').textContent.trim(); });
         expect(labels).toEqual(['Edit messages', 'Export chat', 'LLM Debug', 'Fullscreen', 'Clear history', 'Delete session']);
         contextMenu.dismiss();
+    });
+
+    it('Gossip (gossipEnabled only) asks for the system character\'s OTHER conversations and inserts a context block', async () => {
+        gossipEnabled = true;
+        await selectTestSession();
+        mountToolbar();
+        await waitFor(function () { m.redraw.sync(); return !!root.querySelector('[data-testid="chat-gossip"]'); }, 'gossip tool');
+        root.querySelector('[data-testid="chat-gossip"]').click();
+        m.redraw.sync();
+        await waitFor(function () { m.redraw.sync(); return !!root.querySelector('[data-testid="gossip-item"]'); }, 'gossip item');
+        let call = requests.find(function (r) { return /\/rest\/memory\/gossip$/.test(r.url); });
+        expect(call.body.personId).toBe('sys-1');
+        expect(call.body.excludePairPersonId, 'this pair\'s own memories are excluded (they are in the Memories panel)').toBe('usr-1');
+        let input = root.querySelector('form textarea[name="chatmessage"]');
+        input.value = 'Tell me more';
+        root.querySelector('[data-testid="gossip-item"]').click();
+        let sent = input.value;
+        m.redraw.sync();
+        expect(sent).toBe('Tell me more\n<mcp:context uri="am7://memory/mem-g1" type="urn:am7:memory:gossip">\nStolen map told to Other Char\n</mcp:context>');
+        expect(root.querySelector('[data-testid="gossip-item"]'), 'the flyout closes after a pick').toBeNull();
+        expect(root.querySelector('form textarea[name="chatmessage"]').value, 'the text survives the redraw').toBe(sent);
     });
 
     it('Edit messages shows the edit bar above the composer; Cancel leaves edit mode without saving', async () => {

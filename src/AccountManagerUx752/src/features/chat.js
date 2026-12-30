@@ -1744,20 +1744,26 @@ function renderComposerTools() {
         bioCamera ? "Biometrics on — face metrics are sent with each message (click to stop)" : "Biometrics off — click to send face metrics from the camera with each message",
         toggleBioCamera,
         { active: bioCamera, size: 18, attrs: { "data-testid": "chat-biometrics", "aria-pressed": bioCamera ? "true" : "false" } }));
-    if (chatCfg.system) {
+    /// Gossip = the system character's memories with characters OTHER than this chat's user character (Ux7
+    /// view/chat.js loadGossipResults). Only when the chat config enables it; this pair's own memories are in the
+    /// Memories panel. A picked memory goes into the message as a gossip context block, not as the user's words.
+    if (chatCfg.system && chatCfg.user && chatCfg.chat && chatCfg.chat.gossipEnabled) {
         tools.push(m("div", { class: "relative" }, [
-            iconButton("psychology_alt", "Memory Gossip", function() {
-                let personId = chatCfg.system.objectId;
-                GossipPanel.toggle(personId, {}, function(content) {
+            iconButton("psychology_alt", "Gossip: " + (chatCfg.system.name || "the character") + "'s memories from other conversations", function() {
+                GossipPanel.toggle(chatCfg.system.objectId, {
+                    excludePairPersonId: chatCfg.user.objectId,
+                    limit: chatCfg.chat.gossipMaxSuggestions || 5,
+                    threshold: chatCfg.chat.gossipThreshold || 0.65
+                }, function(mem) {
                     let input = document.querySelector("[name='chatmessage']");
                     if (input) {
-                        input.value = (input.value ? input.value + " " : "") + content;
+                        input.value = (input.value ? input.value + "\n" : "") + GossipPanel.contextBlock(mem);
                         autoGrow(input);
                         input.focus();
                     }
                     GossipPanel.hide();
                 });
-            }, { active: GossipPanel.isVisible(), size: 18 }),
+            }, { active: GossipPanel.isVisible(), size: 18, attrs: { "data-testid": "chat-gossip" } }),
             m(GossipPanel.PanelView, { above: true })
         ]));
     }

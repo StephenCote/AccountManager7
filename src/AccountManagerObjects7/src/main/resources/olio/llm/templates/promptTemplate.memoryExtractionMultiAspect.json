@@ -2,10 +2,10 @@
 	"schema": "olio.llm.promptTemplate",
 	"name": "memoryExtractionMultiAspect",
 	"description": "Phase 3 multi-aspect extraction. Extracts up to 4 typed memories per conversation segment (new_fact, decision, tension, relationship_change) in a single LLM call. Each aspect is independent — null is valid for any that don't apply. Net memory output is comparable to V2 (which extracts 1) when the segment is sparse, and richer (up to 4) when there's actual progression. The 'tension' / unresolved-question slot is the key addition — gives the LLM something concrete to build forward from on the next turn.",
-	"templateVersion": 1,
+	"templateVersion": 2,
 	"role": "system",
 	"outputFormat": "multiAspect",
-	"sectionOrder": ["intro", "aspects", "format", "example", "context"],
+	"sectionOrder": ["intro", "aspects", "format", "specificity", "example", "context"],
 	"sections": [
 		{
 			"sectionName": "intro",
@@ -25,8 +25,8 @@
 				"Extract:",
 				"- new_fact: a concrete new fact revealed (name, place, ability, preference, possession, history) OR null. Maps to FACT memory.",
 				"- decision: a choice made or commitment given by either character OR null. Maps to DECISION memory.",
-				"- tension: an unresolved question, unspoken disagreement, or something one character is uncertain about OR null. Maps to INSIGHT memory.",
-				"- relationship_change: how the dynamic between them shifted (warmer, cooler, more candid, more guarded) OR null. Maps to RELATIONSHIP memory."
+				"- tension: a specific unresolved question, unspoken disagreement, or thing one character is uncertain about, naming what it is about OR null. Maps to INSIGHT memory.",
+				"- relationship_change: the concrete act or exchange that changed how they relate (who did or said what), then what it changed OR null. Maps to RELATIONSHIP memory."
 			]
 		},
 		{
@@ -42,12 +42,26 @@
 			]
 		},
 		{
+			"sectionName": "specificity",
+			"priority": 35,
+			"lines": [
+				"",
+				"Be concrete. Say who did what to whom, and what was said, done, given, or revealed. Keep the key words when they matter.",
+				"Never replace an event with an abstract characterization of it.",
+				"Wrong: \"Mara's relationship with Tomas deteriorated.\"",
+				"Right: \"Mara shouted at Tomas for reading her letters and ordered him out of the workshop.\"",
+				"A relationship memory states the concrete action or words first, then the effect if it is clear: \"Tomas lied to Mara about the missing key; she no longer lets him near the safe.\"",
+				"Do not write \"the dynamic shifted\", \"tension grew\", \"they grew closer\", \"became more guarded\" or similar unless the same sentence says exactly what caused it.",
+				"Use the characters' names, not \"the user\" or \"the assistant\"."
+			]
+		},
+		{
 			"sectionName": "example",
 			"priority": 40,
 			"lines": [
 				"",
 				"Example output:",
-				"{\"new_fact\":{\"content\":\"Elena grew up in the mountain village of Alder.\",\"importance\":5}, \"decision\":null, \"tension\":{\"content\":\"Marcus has not told Elena why he left the city.\",\"importance\":6}, \"relationship_change\":null}",
+				"{\"new_fact\":{\"content\":\"Elena grew up in the mountain village of Alder.\",\"importance\":5}, \"decision\":null, \"tension\":{\"content\":\"Marcus has not told Elena why he left the city.\",\"importance\":6}, \"relationship_change\":{\"content\":\"Elena slapped Marcus after he mocked her brother; she now refuses to travel with him.\",\"importance\":7}}",
 				"",
 				"Another example (sparse segment):",
 				"{\"new_fact\":null, \"decision\":null, \"tension\":null, \"relationship_change\":null}"

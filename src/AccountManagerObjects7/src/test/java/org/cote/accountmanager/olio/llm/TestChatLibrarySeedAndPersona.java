@@ -189,6 +189,30 @@ public class TestChatLibrarySeedAndPersona extends BaseTest {
 		assertFalse("disabled supersedes cadence: " + c, c.contains(MemoryDiagnostics.CADENCE_ZERO));
 	}
 
+	/// 2026-12-29: the status check looked only for the legacy prompts/<name>.json, so both shipped extraction
+	/// templates (templates/promptTemplate.<name>.json, seeded into the PromptTemplates library) were reported
+	/// PROMPT_NOT_FOUND ("every extraction returns nothing") while extraction resolved and used them. The check
+	/// must follow MemoryExtractionPrompt.resolve: library (as the user), then the shipped resource.
+	@Test
+	public void diagnosticFindsExtractionTemplatesWhereExtractionDoes() {
+		BaseRecord u = seededUser();
+		BaseRecord lib = libraryConfig(u, ChatLibraryUtil.OPEN_CHAT_NAME);
+		lib.setValue("extractMemories", true);
+		for (String name : new String[] {ChatUtil.MEMORY_EXTRACTION_V2, ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT}) {
+			lib.setValue("memoryExtractionPrompt", name);
+			List<String> c = codes(MemoryDiagnostics.diagnose(u, lib));
+			assertFalse(name + " resolves for extraction, so it is not PROMPT_NOT_FOUND: " + c, c.contains(MemoryDiagnostics.PROMPT_NOT_FOUND));
+			@SuppressWarnings("unchecked")
+			Map<String, Object> settings = (Map<String, Object>) MemoryDiagnostics.report(u, lib).get("settings");
+			assertEquals(name + " is read from the seeded library first", MemoryExtractionPrompt.SOURCE_LIBRARY, settings.get("memoryExtractionPromptSource"));
+			/// No user: the library step is skipped and the shipped templates/ resource answers.
+			assertFalse(name + " without a user: " + codes(MemoryDiagnostics.diagnose(lib)), codes(MemoryDiagnostics.diagnose(lib)).contains(MemoryDiagnostics.PROMPT_NOT_FOUND));
+			assertEquals(MemoryExtractionPrompt.SOURCE_RESOURCE, MemoryDiagnostics.promptSource(null, name, lib));
+		}
+		lib.setValue("memoryExtractionPrompt", "noSuchExtractionPrompt" + System.currentTimeMillis());
+		assertTrue("an unknown prompt is still reported", codes(MemoryDiagnostics.diagnose(u, lib)).contains(MemoryDiagnostics.PROMPT_NOT_FOUND));
+	}
+
 	/// Customize copies the library Open Chat. On a library seeded before 2026-12-24 (no chatOptions,
 	/// cadence 0) a plain copy would still never extract; the copy must come out with the template's
 	/// options and cadence, written as the user, while the library config itself is left alone.

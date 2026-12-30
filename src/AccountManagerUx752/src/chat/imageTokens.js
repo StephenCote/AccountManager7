@@ -106,8 +106,10 @@ async function findImageForTags(character, tags, exclude) {
     let candidateIds = new Set(charImages.map(function(img) { return img.objectId; }));
 
     // Intersect with each requested tag's members
+    /// Every tag must match, "selfie" included. Ux7 (dialog.js:406) skipped "selfie" here, so ${image.selfie} matched
+    /// ANY picture tagged with the character's name and never generated one. generateImageForTags tags its output
+    /// with every token tag, so generated selfies are found by this search on later turns.
     for (let tagName of tags) {
-        if (tagName === "selfie") continue;
         let tagQ = am7client.newQuery("data.tag");
         tagQ.field("name", tagName);
         tagQ.field("type", "data.data");

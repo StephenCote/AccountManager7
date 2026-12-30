@@ -11,13 +11,14 @@ import org.apache.logging.log4j.Logger;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.util.LibraryUtil;
-import org.cote.accountmanager.util.ResourceUtil;
 
 /// Explains why memory extraction will or will not run for a chatConfig, and remembers how the most
 /// recent extraction attempt for each config ended.
 ///
 /// Two halves:
-///   - diagnose(chatConfig): pure inspection of the config — no IO beyond a prompt-resource lookup.
+///   - diagnose(user, chatConfig): inspection of the config. The only IO is the extraction-prompt lookup,
+///     which runs MemoryExtractionPrompt.resolve, the chain extraction itself uses (the user's library
+///     template, then the shipped templates/ resource, then the legacy prompts/ file), read as the user.
 ///     Reports every condition that silently disables extraction (extractMemories=false,
 ///     memoryExtractionEvery=0, no character pair, missing prompt) and the ones that degrade it
 ///     (recall budget 0, no chatOptions, very sparse cadence).
@@ -166,16 +167,27 @@ public class MemoryDiagnostics {
 		return (p == null || p.isEmpty()) ? "memoryExtractionV2" : p;
 	}
 
-	static boolean promptExists(String promptName) {
+	/// Where extraction would load the prompt from: MemoryExtractionPrompt.SOURCE_LIBRARY / SOURCE_RESOURCE /
+	/// SOURCE_LEGACY, or null when nothing resolves. Uses MemoryExtractionPrompt.resolve, the same chain as
+	/// Chat.extractMemoriesFromText. Until 2026-12-29 this checked only the legacy prompts/<name>.json file,
+	/// so a template in templates/ or in the PromptTemplates library (memoryExtractionV2,
+	/// memoryExtractionMultiAspect) was reported PROMPT_NOT_FOUND while extraction found and used it.
+	/// user may be null: the library step is then skipped and only the shipped resources count.
+	static String promptSource(BaseRecord user, String promptName, BaseRecord chatConfig) {
 		try {
-			return ResourceUtil.getInstance().getResource(PromptResourceUtil.getPrefix() + promptName + ".json") != null;
+			MemoryExtractionPrompt p = MemoryExtractionPrompt.resolve(user, promptName, null, chatConfig);
+			return p != null ? p.getSource() : null;
 		} catch (Exception e) {
 			logger.warn("Prompt lookup failed for " + promptName + ": " + e.getMessage());
-			return false;
+			return null;
 		}
 	}
 
 	public static List<Issue> diagnose(BaseRecord chatConfig) {
+		return diagnose(null, chatConfig);
+	}
+
+	public static List<Issue> diagnose(BaseRecord user, BaseRecord chatConfig) {
 		List<Issue> out = new ArrayList<>();
 		if (chatConfig == null) {
 			out.add(new Issue(EXTRACT_DISABLED, LEVEL_ERROR, "No chat config — memory extraction cannot run."));
@@ -201,7 +213,7 @@ public class MemoryDiagnostics {
 			out.add(new Issue(NO_CHARACTER_PAIR, LEVEL_ERROR,
 				"No character pair — memories are stored per system/user character pair, so this chat cannot create or recall them."));
 		}
-		if (extract && !promptExists(effectivePromptName(chatConfig))) {
+		if (extract && promptSource(user, effectivePromptName(chatConfig), chatConfig) == null) {
 			out.add(new Issue(PROMPT_NOT_FOUND, LEVEL_ERROR,
 				"Memory extraction prompt '" + effectivePromptName(chatConfig) + "' was not found, so every extraction returns nothing."));
 		}
@@ -228,7 +240,12 @@ public class MemoryDiagnostics {
 
 	/// Full report for the status endpoint.
 	public static Map<String, Object> report(BaseRecord chatConfig) {
-		List<Issue> issues = diagnose(chatConfig);
+		return report(null, chatConfig);
+	}
+
+	/// user: the requesting user, whose PromptTemplates library is searched first (as extraction does).
+	public static Map<String, Object> report(BaseRecord user, BaseRecord chatConfig) {
+		List<Issue> issues = diagnose(user, chatConfig);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("status", status(issues));
 		List<Map<String, Object>> list = new ArrayList<>();
@@ -241,6 +258,7 @@ public class MemoryDiagnostics {
 		settings.put("memoryBudget", num(chatConfig, "memoryBudget", 0));
 		settings.put("lastMemoryExtractionAt", num(chatConfig, "lastMemoryExtractionAt", 0));
 		settings.put("memoryExtractionPrompt", effectivePromptName(chatConfig));
+		settings.put("memoryExtractionPromptSource", chatConfig != null ? promptSource(user, effectivePromptName(chatConfig), chatConfig) : null);
 		settings.put("hasSystemCharacter", ref(chatConfig, "systemCharacter") != null);
 		settings.put("hasUserCharacter", ref(chatConfig, "userCharacter") != null);
 		settings.put("hasChatOptions", ref(chatConfig, "chatOptions") != null);
