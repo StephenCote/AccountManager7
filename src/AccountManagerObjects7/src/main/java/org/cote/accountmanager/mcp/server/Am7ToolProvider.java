@@ -411,14 +411,17 @@ public class Am7ToolProvider implements IToolProvider {
 				}
 				case "systemCharacter":
 				case "userCharacter": {
-					/// Characters are on the chatConfig, not the chatRequest
-					BaseRecord chatConfig = OlioUtil.getFullRecord(chatReq.get("chatConfig"));
-					if (chatConfig == null) return McpJsonRpc.ToolResult.error("Session has no chatConfig");
+					/// Characters are on the chatConfig, not the chatRequest. Change them on this session's own copy
+					/// (forked on first use), never on a shared or library config - same path as ChatService /context/attach.
+					if (chatReq.get("chatConfig") == null) return McpJsonRpc.ToolResult.error("Session has no chatConfig");
 					BaseRecord character = findByObjectId(user, OlioModelNames.MODEL_CHAR_PERSON, objectId);
 					if (character == null) return McpJsonRpc.ToolResult.error("Character not found: " + objectId);
-					chatConfig.set(attachType, character);
-					IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig);
-					return McpJsonRpc.ToolResult.success("Attached " + attachType + " '" + character.get(FieldNames.FIELD_NAME) + "' to chatConfig");
+					BaseRecord chatConfig = ChatUtil.getOrForkSessionChatConfig(user, chatReq);
+					if (chatConfig == null) return McpJsonRpc.ToolResult.error("Could not create this session's chat config");
+					if (!ChatUtil.setConfigCharacter(user, chatConfig, attachType, character)) {
+						return McpJsonRpc.ToolResult.error("Could not update this session's chat config");
+					}
+					return McpJsonRpc.ToolResult.success("Attached " + attachType + " '" + character.get(FieldNames.FIELD_NAME) + "' to this session's chatConfig");
 				}
 				case "context": {
 					/// Generic context: resolve objectType to find the object, then set contextType + context
@@ -468,11 +471,13 @@ public class Am7ToolProvider implements IToolProvider {
 			switch (detachType) {
 				case "systemCharacter":
 				case "userCharacter": {
-					BaseRecord chatConfig = OlioUtil.getFullRecord(chatReq.get("chatConfig"));
-					if (chatConfig == null) return McpJsonRpc.ToolResult.error("Session has no chatConfig");
-					chatConfig.set(detachType, null);
-					IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig);
-					return McpJsonRpc.ToolResult.success("Detached " + detachType + " from chatConfig");
+					if (chatReq.get("chatConfig") == null) return McpJsonRpc.ToolResult.error("Session has no chatConfig");
+					BaseRecord chatConfig = ChatUtil.getOrForkSessionChatConfig(user, chatReq);
+					if (chatConfig == null) return McpJsonRpc.ToolResult.error("Could not create this session's chat config");
+					if (!ChatUtil.setConfigCharacter(user, chatConfig, detachType, null)) {
+						return McpJsonRpc.ToolResult.error("Could not update this session's chat config");
+					}
+					return McpJsonRpc.ToolResult.success("Detached " + detachType + " from this session's chatConfig");
 				}
 				case "context": {
 					chatReq.set("contextType", null);

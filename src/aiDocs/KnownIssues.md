@@ -2,7 +2,7 @@
 
 Running list of known issues and out-of-scope refactors surfaced during development. Add entries with date + context. This is a tracker, not a commitment — scheduled work moves into the relevant phase/plan.
 
-Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-115**.
+Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-116**.
 
 > **Evidence note 2026-12-21:** entries that cite logs under `scratch/post10-3/`, `scratch/p10-*` or `scratch/cleanup/` (notably KI-93…KI-98) now point at deleted files — those directories are gone (date and actor unknown; see `ArtifactInventory.md` and ledger §6.C 318). The `log:line` quotations in these entries and in the PB ledger are the only remaining evidence.
 
@@ -4388,6 +4388,14 @@ Fine for today's in-process callers, which build requests themselves; becomes an
 `ChatUtil.getDataCitations` calls `VectorUtil.find(null, null, tags, [olio.llm.vectorChatHistory], msg, …)` with **no model and no owner/organization scope** in two places: for an attached `olio.charPerson` (`ChatUtil.java:1561`, top 3 at 0.6) and for tag-only context (`:1525`, top 20 at 0.6). The search is a raw similarity query over the shared vector table, and its hits are injected into the prompt without an `AccessPoint` read check, so a turn can surface another user's chat-history chunks that merely resemble the message. With an empty tag list (the attached-character case) nothing at all narrows it.
 
 Mitigating, and why this is not simply closed as a leak (Stephen, 2026-12-23): a user can only attach a character they are authorized to read, and memory/gossip is *meant* to allow cross-chatter keyed by the character reference — a character's history across chats is a feature. The gap is that the query is not actually keyed by the character (model/reference are null), nor filtered to records the caller may read. Fix to consider: scope the find to vectors whose reference is that character (or chats whose config names it), and/or run each hit's source record through `AccessPoint`/`AuthorizationUtil.canRead` as the requesting user before it enters the prompt — i.e. an added authZ policy check on the citation path. Needs a two-user test (user B's chat about character X must not reach user A unless A may read it) before and after.
+
+### KI-115. `OlioContext.enroleReader` enrols an arbitrary user into the Olio user role with no authorization check — OPEN (found 2026-12-30, deprecation sweep for the chat workflow design; source read, not exploited)
+
+**Cause.** `OlioContext.enroleReader(user)` (`OlioContext.java:186-193`, `@Deprecated`) calls `enrole(user, effectiveUserRole())`, which writes the role membership **as the olio user** (`MemberUtil.member(olioUser, role, user, …)`, `:195-205`) without checking who asked. The supported replacement, `registerUser(actor, user, asAdmin)` (`:207+`), authorizes the actor (a member of the effective admin role, or the org admin), refuses foreign-organization targets, and writes an audit record.
+
+**Exposure today.** One caller: Console7 `OlioAction.java:395` (`-olio` option: "Make sure user is an enrolled Olio reader"), which self-enrols the console's own user. No REST or MCP path reaches it (grep 2026-12-30), so this is latent rather than remotely exploitable. Any future caller handed a request-derived user would grant Olio world read access with no check.
+
+**Fix (planned in `ChatWorkflowDesign.md` §11, phase W0).** Switch `OlioAction:395` to `octx.registerUser(user, user, false)`, so a console user who is not an Olio admin or the org admin is refused instead of silently enrolled, and delete `enroleReader`. Stephen 2026-12-30: either record this known issue or add an Olio admin authZ check before the call; `registerUser` is that check.
 
 ## Security review (2026-12-25)
 
