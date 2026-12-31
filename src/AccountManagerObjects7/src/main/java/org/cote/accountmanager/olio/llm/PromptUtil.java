@@ -530,6 +530,20 @@ public class PromptUtil {
 		return Arrays.asList(DYNAMIC_RULE_PARTS).contains(part);
 	}
 
+	/// tokenKey is the text inside ${...}. True only for a selector buildDynamicRulesReplacement both matches
+	/// (DYNAMIC_RULES_SELECT: letters and commas, no spaces) and fully honours (every part in DYNAMIC_RULE_PARTS).
+	/// A spaced selector is never replaced and would reach the LLM raw; an unknown part is dropped with a WARN.
+	/// PromptConfigValidator uses this so validation and composition agree.
+	public static boolean isKnownDynamicRuleSelector(String tokenKey) {
+		if (tokenKey == null) return false;
+		java.util.regex.Matcher m = DYNAMIC_RULES_SELECT.matcher("${" + tokenKey + "}");
+		if (!m.matches()) return false;
+		for (String part : m.group(1).split(",")) {
+			if (!isDynamicRulePart(part)) return false;
+		}
+		return true;
+	}
+
 	/// One part's text, or null when the part does not apply to this session (rating, NLP, episode, absent field).
 	private static String dynamicRulePart(PromptBuilderContext ctx, String part, boolean useNLP) {
 		switch(part) {

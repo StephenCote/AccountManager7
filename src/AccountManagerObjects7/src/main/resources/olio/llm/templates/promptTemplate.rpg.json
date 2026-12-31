@@ -9,10 +9,14 @@
 		"character",
 		"episode",
 		"rules",
+		"episodeRule",
+		"soloRule",
+		"censor",
 		"characterRules",
 		"malePerspective",
 		"femalePerspective",
 		"responseStyle",
+		"nlp",
 		"revision",
 		"format",
 		"media",
@@ -62,8 +66,32 @@
 			"sectionName": "rules",
 			"role": "system",
 			"lines": [
-				"RULES:",
-				"1) ${episodeRule}",
+				"RULES:"
+			],
+			"priority": 40
+		},
+		{
+			"sectionName": "episodeRule",
+			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
+			"lines": [
+				"1) ${episodeRule}"
+			],
+			"priority": 40
+		},
+		{
+			"sectionName": "soloRule",
+			"role": "system",
+			"condition": "systemCharacter&&!userCharacter",
+			"lines": [
+				"1) Always stay in character."
+			],
+			"priority": 40
+		},
+		{
+			"sectionName": "censor",
+			"role": "system",
+			"lines": [
 				"${censorWarn}"
 			],
 			"priority": 40
@@ -128,7 +156,15 @@
 				"* Avoid repetition.",
 				"* WAIT for the user to respond to ${system.firstName}'s dialogue, actions, or content.",
 				"* NEVER write actions, dialogue, or other content for the user.",
-				"* Limit to 1-4 sentences.",
+				"* Limit to 1-4 sentences."
+			],
+			"priority": 41
+		},
+		{
+			"sectionName": "nlp",
+			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
+			"lines": [
 				"${nlp}"
 			],
 			"priority": 41
@@ -209,6 +245,7 @@
 		{
 			"sectionName": "scene",
 			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"${scene.auto}"
 			],
@@ -245,15 +282,30 @@
 			"priority": 10
 		},
 		{
+			"sectionName": "assistantCensor",
+			"role": "assistant",
+			"lines": [
+				"${assistCensorWarn}"
+			],
+			"priority": 15
+		},
+		{
 			"sectionName": "assistantIntroCommon",
 			"role": "assistant",
 			"lines": [
-				"${assistCensorWarn}",
-				"${nlpWarn}",
 				"${firstSecondWho}",
 				"${episodeAssist}"
 			],
-			"priority": 15
+			"priority": 17
+		},
+		{
+			"sectionName": "assistantNlp",
+			"role": "assistant",
+			"condition": "systemCharacter&&userCharacter",
+			"lines": [
+				"${nlpWarn}"
+			],
+			"priority": 16
 		}
 	]
 }

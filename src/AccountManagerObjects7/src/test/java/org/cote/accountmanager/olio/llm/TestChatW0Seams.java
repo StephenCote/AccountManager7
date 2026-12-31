@@ -361,4 +361,126 @@ public class TestChatW0Seams extends BaseTest {
 		assertEquals(OlioModelNames.MODEL_CHAT_RESPONSE, rep.getSchema());
 		assertTrue("messages field resolves", rep.hasField("messages"));
 	}
+
+	/// Character text also reaches a prompt through promptConfig content behind template tokens (${nlp}, ${nlpWarn},
+	/// ${episodeRule}, ${scene.auto}, ${dynamicRules}...), not only through ${system.*}/${user.*} in the template itself.
+	/// findUnreplacedTokens cannot see those - an absent side's tokens are blanked by design - so this test takes every
+	/// promptConfig line that names a side, keeps its longest literal fragment, and asserts no fragment for an ABSENT side
+	/// appears in any shipped chat template, role or presence combination, with NLP, an AO rating and an episode switched
+	/// on (the switches that pull in that content). The control at the end proves the fragments are visible when both
+	/// characters are set. Found by the verifier, 2026-12-30: rpg's ${nlp} / ${nlpWarn} / ${episodeRule} / ${scene.auto}.
+	@Test
+	public void absentSideLeavesNoPromptConfigCharacterText() throws Exception {
+		Fixture f = fixture("W0 PromptConfig Characters");
+		java.util.Set<String> sysFrags = new java.util.LinkedHashSet<>();
+		java.util.Set<String> usrFrags = new java.util.LinkedHashSet<>();
+		java.util.Set<String> neutral = new java.util.LinkedHashSet<>();
+		for (org.cote.accountmanager.schema.FieldSchema fs : RecordFactory.getSchema(f.pcfg.getSchema()).getFields()) {
+			if (fs.getFieldType() != org.cote.accountmanager.model.field.FieldEnumType.LIST || !"string".equals(fs.getBaseType())) continue;
+			java.util.List<String> lines = f.pcfg.get(fs.getName());
+			if (lines == null) continue;
+			for (String line : lines) {
+				boolean sys = line.contains("${system."), usr = line.contains("${user.");
+				for (String frag : line.split("\\$\\{[^}]+\\}")) {
+					String t = frag.trim();
+					if (t.length() < 12) continue;
+					if (sys) sysFrags.add(t);
+					if (usr) usrFrags.add(t);
+					if (!sys && !usr) neutral.add(t);
+				}
+			}
+		}
+		/// A fragment that also occurs in a line naming nobody (or the other side) proves nothing about its own side.
+		sysFrags.removeIf(fr -> neutral.stream().anyMatch(n -> n.contains(fr)));
+		usrFrags.removeIf(fr -> neutral.stream().anyMatch(n -> n.contains(fr)));
+		assertTrue("the default promptConfig names the user character somewhere", usrFrags.size() > 3);
+		assertTrue("the default promptConfig names the system character somewhere", sysFrags.size() > 3);
+
+		BaseRecord ep = RecordFactory.newInstance(OlioModelNames.MODEL_EPISODE);
+		ep.set(FieldNames.FIELD_NAME, "W0 Episode");
+		ep.set("number", 1);
+		ep.set("completed", false);
+		ep.set("theme", "A storm closes the harbor road");
+		ep.set("stages", new java.util.ArrayList<>(java.util.List.of("The storm arrives", "Shelter is found")));
+
+		String[] names = { "openChat", "rpg", "memoryChat", "sms" };
+		boolean[][] combos = { { false, false }, { true, false }, { false, true }, { true, true } };
+		String rpgBothSystem = null;
+		String rpgBothAssistant = null;
+		for (org.cote.accountmanager.olio.llm.ESRBEnumType rating : new org.cote.accountmanager.olio.llm.ESRBEnumType[] { org.cote.accountmanager.olio.llm.ESRBEnumType.AO, org.cote.accountmanager.olio.llm.ESRBEnumType.E }) {
+		for (boolean episode : new boolean[] { false, true }) {
+			for (boolean[] combo : combos) {
+				BaseRecord c = f.with(combo[0], combo[1]);
+				c.setValue("useNLP", true);
+				c.setValue("nlpCommand", "trade the lighthouse key");
+				c.setValue("includeScene", true);
+				c.set("rating", rating);
+				java.util.List<BaseRecord> eps = new java.util.ArrayList<>();
+				if (episode) eps.add(ep);
+				c.setValue("episodes", eps);
+				for (String n : names) {
+					BaseRecord t = ChatUtil.loadPromptTemplateTemplate(n);
+					assertNotNull(n, t);
+					for (String role : new String[] { "system", "user", "assistant" }) {
+						String text = PromptTemplateComposer.compose(t, f.pcfg, c, role);
+						String where = n + "/" + role + " system=" + combo[0] + " user=" + combo[1] + " episode=" + episode + " rating=" + rating;
+						if (!combo[0]) {
+							for (String fr : sysFrags) assertFalse(where + ": system-character text without a system character: \"" + fr + "\"\n" + text, text.contains(fr));
+						}
+						if (!combo[1]) {
+							for (String fr : usrFrags) assertFalse(where + ": user-character text without a user character: \"" + fr + "\"\n" + text, text.contains(fr));
+						}
+						if (combo[0] && combo[1] && !episode && rating == org.cote.accountmanager.olio.llm.ESRBEnumType.AO && "rpg".equals(n) && "system".equals(role)) rpgBothSystem = text;
+						if (combo[0] && combo[1] && !episode && rating == org.cote.accountmanager.olio.llm.ESRBEnumType.AO && "rpg".equals(n) && "assistant".equals(role)) rpgBothAssistant = text;
+					}
+				}
+			}
+		}
+		}
+		/// Control: with both characters the same switches DO bring that promptConfig text in, so the absent-side checks
+		/// above are looking at text that really appears.
+		final String sysText = rpgBothSystem;
+		final String asstText = rpgBothAssistant;
+		assertTrue("control: rpg system prompt with both characters carries user-naming promptConfig text (${nlp})",
+			usrFrags.stream().anyMatch(fr -> sysText.contains(fr)));
+		assertTrue("control: rpg assistant intro with both characters carries user-naming promptConfig text (${nlpWarn})",
+			usrFrags.stream().anyMatch(fr -> asstText.contains(fr)));
+		assertTrue("control: the user character is named", sysText.contains("Ashby"));
+	}
+	/// rpg's RULES block must keep "1) Always stay in character" for a session where the LLM plays a character, with or
+	/// without a user character, while the episode rule (which names both characters) stays behind both. With the
+	/// censor warning blank (rating E) the block must not collapse to a bare header for those sessions.
+	@Test
+	public void rpgRulesKeepStayInCharacterPerPresence() throws Exception {
+		Fixture f = fixture("W0 Rpg Rules");
+		BaseRecord t = ChatUtil.loadPromptTemplateTemplate("rpg");
+		assertNotNull(t);
+		boolean[][] combos = { { false, false }, { true, false }, { false, true }, { true, true } };
+		for (boolean[] combo : combos) {
+			BaseRecord c = f.with(combo[0], combo[1]);
+			c.set("rating", org.cote.accountmanager.olio.llm.ESRBEnumType.E);
+			c.setValue("episodes", new java.util.ArrayList<>());
+			String text = PromptTemplateComposer.compose(t, f.pcfg, c, "system");
+			String where = "rpg/system system=" + combo[0] + " user=" + combo[1];
+			assertTrue(where + ": RULES header\n" + text, text.contains("RULES:"));
+			if (combo[0]) {
+				assertTrue(where + ": stay-in-character rule\n" + text, text.contains("1) Always stay in character"));
+				assertTrue(where + ": the rule follows the header\n" + text, text.indexOf("1) Always stay in character") > text.indexOf("RULES:"));
+				assertEquals(where + ": exactly one stay-in-character rule\n" + text, text.indexOf("1) Always stay in character"), text.lastIndexOf("1) Always stay in character"));
+			}
+			else {
+				assertFalse(where + ": no character to stay in\n" + text, text.contains("Always stay in character"));
+			}
+		}
+		/// AO, both characters: G2 order is header, numbered rule, then the censor warning.
+		BaseRecord c = f.with(true, true);
+		c.set("rating", org.cote.accountmanager.olio.llm.ESRBEnumType.AO);
+		c.setValue("episodes", new java.util.ArrayList<>());
+		String text = PromptTemplateComposer.compose(t, f.pcfg, c, "system");
+		String censor = PromptUtil.composeTemplate(f.pcfg.get("systemCensorWarning")).trim();
+		int rule = text.indexOf("1) Always stay in character");
+		assertTrue("AO pair: rule present\n" + text, rule > 0);
+		assertTrue("AO pair: censor text present\n" + text, censor.length() > 0 && text.contains(censor.substring(0, Math.min(40, censor.length()))));
+		assertTrue("AO pair: censor warning comes after the numbered rule\n" + text, text.indexOf(censor.substring(0, Math.min(40, censor.length()))) > rule);
+	}
 }

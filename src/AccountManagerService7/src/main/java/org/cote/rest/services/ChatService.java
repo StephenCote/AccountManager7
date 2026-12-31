@@ -378,7 +378,7 @@ public class ChatService {
 	@POST
 	@Path("/library/prompt/init")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response initializePromptLibrary(@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations, @Context HttpServletRequest request){
+	public Response initializePromptLibrary(@QueryParam("allOrganizations") @DefaultValue("false") boolean allOrganizations, @QueryParam("refresh") @DefaultValue("false") boolean refresh, @Context HttpServletRequest request){
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
 		/// 2026-12-25: administrators only (the Ux control lives in Admin > System). The seed creates
 		/// /Library/PromptConfigs and /Library/PromptTemplates and writes the shipped entries AS THE ORG ADMIN,
@@ -397,9 +397,11 @@ public class ChatService {
 		/// Reports what the seed did: {status, scope, created[], exists[], failed[], organizations[]}; status is "error"
 		/// when an organization could not be seeded or any entry failed. allOrganizations=true seeds every organization
 		/// and is limited to /System administrators (AdminMaintenanceUtil.resolveScope: 403 otherwise).
+		/// refresh=true (2026-12-30) also OVERWRITES the shipped-name entries already in /Library with the shipped resource
+		/// content and reports refreshed[] / unchanged[]; same gate and scope.
 		java.util.Map<String, Object> out;
 		try {
-			out = AdminMaintenanceUtil.seedPromptLibrary(user, allOrganizations);
+			out = AdminMaintenanceUtil.seedPromptLibrary(user, allOrganizations, refresh);
 		}
 		catch (AdminMaintenanceException e) {
 			return libraryInitRefusal(e, "Prompt library initialization failed");

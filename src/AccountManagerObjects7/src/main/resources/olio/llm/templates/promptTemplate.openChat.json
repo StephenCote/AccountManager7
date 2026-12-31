@@ -40,7 +40,7 @@
 			"condition": "!systemCharacter||!userCharacter",
 			"lines": [
 				"RULES:",
-				"${dynamicRules:censor,clarification}"
+				"${dynamicRules:clarification}"
 			],
 			"priority": 35
 		},

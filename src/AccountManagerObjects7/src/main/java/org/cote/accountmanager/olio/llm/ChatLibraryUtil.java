@@ -14,7 +14,10 @@ import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
+import org.cote.accountmanager.model.field.FieldType;
 import org.cote.accountmanager.record.RecordFactory;
+import org.cote.accountmanager.schema.FieldSchema;
+import org.cote.accountmanager.schema.ModelSchema;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.GroupEnumType;
@@ -23,7 +26,12 @@ import org.cote.accountmanager.util.AdminMaintenanceUtil;
 import org.cote.accountmanager.util.LibraryUtil;
 import org.cote.accountmanager.util.ServerConfigUtil;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,11 +146,33 @@ public class ChatLibraryUtil {
 	public static final String SEED_CREATED = "created";
 	public static final String SEED_EXISTS = "exists";
 	public static final String SEED_FAILED = "failed";
+	/// Refresh outcomes (populatePromptDefaults(user, true)): an existing shipped-name entry was overwritten with
+	/// the resource content, or already matched it and was not written.
+	public static final String SEED_REFRESHED = "refreshed";
+	public static final String SEED_UNCHANGED = "unchanged";
 
 	/// Result: each seeded entry ("promptConfig:<name>" / "promptTemplate:<name>") filed under
 	/// SEED_CREATED, SEED_EXISTS or SEED_FAILED (a missing resource counts as failed). An empty map
 	/// means the seed could not run at all (no organization context or library directory).
 	public static Map<String, List<String>> populatePromptDefaults(BaseRecord user) {
+		return populatePromptDefaults(user, false);
+	}
+
+	/// refresh=false: create-only (above). refresh=true (2026-12-30, template-driven character slice): every shipped
+	/// prompt config / prompt template that already exists in the organization's /Library is OVERWRITTEN with the
+	/// shipped resource content - including records an administrator edited - and filed under SEED_REFRESHED, or
+	/// SEED_UNCHANGED when it already matches (no write, so a second refresh writes nothing). Missing entries are
+	/// created as usual. Stephen 2026-12-30: no backward compatibility is kept for library prompt records.
+	///
+	/// Explicit write path only: never call it from a read path. The refresh requires `user` to be an administrator
+	/// of its organization (AdminMaintenanceUtil.requireAdministrator: 403 otherwise, before anything is touched);
+	/// the writes themselves run through AccessPoint as the organization's admin user, who owns /Library (the same
+	/// actor the create-only seed uses). The REST surface is POST /rest/chat/library/prompt/init?refresh=true via
+	/// AdminMaintenanceUtil.seedPromptLibrary, which also clears the prompt model caches.
+	public static Map<String, List<String>> populatePromptDefaults(BaseRecord user, boolean refresh) {
+		if (refresh) {
+			AdminMaintenanceUtil.requireAdministrator(user);
+		}
 		Map<String, List<String>> result = new LinkedHashMap<>();
 		IOContext ctx = IOSystem.getActiveContext();
 		OrganizationContext octx = ctx.getOrganizationContext(user.get(FieldNames.FIELD_ORGANIZATION_PATH), null);
@@ -160,12 +190,16 @@ public class ChatLibraryUtil {
 		result.put(SEED_CREATED, new ArrayList<>());
 		result.put(SEED_EXISTS, new ArrayList<>());
 		result.put(SEED_FAILED, new ArrayList<>());
+		if (refresh) {
+			result.put(SEED_REFRESHED, new ArrayList<>());
+			result.put(SEED_UNCHANGED, new ArrayList<>());
+		}
 
 		/// Prompt config library entries from templates
 		String[] promptConfigNames = ChatUtil.getPromptConfigTemplateNames();
 		for (String pcName : promptConfigNames) {
 			BaseRecord pcTemplate = ChatUtil.loadPromptConfigTemplate(pcName);
-			String outcome = (pcTemplate != null) ? createLibraryPromptConfig(adminUser, promptLibDir, pcName, pcTemplate) : SEED_FAILED;
+			String outcome = (pcTemplate != null) ? createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_CONFIG, adminUser, promptLibDir, pcName, pcTemplate, refresh) : SEED_FAILED;
 			result.get(outcome).add("promptConfig:" + pcName);
 		}
 
@@ -173,7 +207,7 @@ public class ChatLibraryUtil {
 		String[] promptTemplateNames = ChatUtil.getPromptTemplateTemplateNames();
 		for (String ptName : promptTemplateNames) {
 			BaseRecord ptTemplate = ChatUtil.loadPromptTemplateTemplate(ptName);
-			String outcome = (ptTemplate != null) ? createLibraryPromptTemplate(adminUser, promptTemplateLibDir, ptName, ptTemplate) : SEED_FAILED;
+			String outcome = (ptTemplate != null) ? createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_TEMPLATE, adminUser, promptTemplateLibDir, ptName, ptTemplate, refresh) : SEED_FAILED;
 			result.get(outcome).add("promptTemplate:" + ptName);
 		}
 		return result;
@@ -245,7 +279,7 @@ public class ChatLibraryUtil {
 		for (String pcName : promptConfigNames) {
 			BaseRecord pcTemplate = ChatUtil.loadPromptConfigTemplate(pcName);
 			if (pcTemplate != null) {
-				createLibraryPromptConfig(adminUser, promptLibDir, pcName, pcTemplate);
+				createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_CONFIG, adminUser, promptLibDir, pcName, pcTemplate, false);
 			}
 		}
 
@@ -254,7 +288,7 @@ public class ChatLibraryUtil {
 		for (String ptName : promptTemplateNames) {
 			BaseRecord ptTemplate = ChatUtil.loadPromptTemplateTemplate(ptName);
 			if (ptTemplate != null) {
-				createLibraryPromptTemplate(adminUser, promptTemplateLibDir, ptName, ptTemplate);
+				createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_TEMPLATE, adminUser, promptTemplateLibDir, ptName, ptTemplate, false);
 			}
 		}
 	}
@@ -503,27 +537,27 @@ public class ChatLibraryUtil {
 		}
 	}
 
-	private static String createLibraryPromptConfig(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
-		return createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_CONFIG, adminUser, libDir, name, template);
-	}
-
-	private static String createLibraryPromptTemplate(BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
-		return createLibraryPromptRecord(OlioModelNames.MODEL_PROMPT_TEMPLATE, adminUser, libDir, name, template);
-	}
-
 	/// Idempotent: SEED_EXISTS when a record with this name is already in libDir, otherwise creates it
 	/// and returns SEED_CREATED, or SEED_FAILED when the factory throws or the create returns null.
-	private static String createLibraryPromptRecord(String model, BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) {
+	/// refresh=true: an existing record is compared with the resource and overwritten (refreshLibraryPromptRecord).
+	private static String createLibraryPromptRecord(String model, BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template, boolean refresh) {
+		List<String> content = refresh ? promptContentFields(model) : new ArrayList<>();
 		Query q = QueryUtil.createQuery(model, FieldNames.FIELD_NAME, name);
 		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
-		if (IOSystem.getActiveContext().getSearch().findRecord(q) != null) {
-			return SEED_EXISTS;
+		if (refresh) {
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, libDir.get(FieldNames.FIELD_ORGANIZATION_ID));
+			List<String> req = new ArrayList<>(List.of(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID));
+			req.addAll(content);
+			q.setRequest(req.toArray(new String[0]));
+			q.setCache(false);
+		}
+		BaseRecord existing = IOSystem.getActiveContext().getSearch().findRecord(q);
+		if (existing != null) {
+			return refresh ? refreshLibraryPromptRecord(model, adminUser, libDir, name, template, existing, content) : SEED_EXISTS;
 		}
 
 		try {
-			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, libDir.get("path"));
-			plist.parameter(FieldNames.FIELD_NAME, name);
-			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(model, adminUser, template, plist);
+			BaseRecord cfg = newLibraryPromptRecord(model, adminUser, libDir, name, template);
 
 			if (IOSystem.getActiveContext().getAccessPoint().create(adminUser, cfg) == null) {
 				logger.error("Failed to create library " + model + " '" + name + "': create returned null");
@@ -534,5 +568,129 @@ public class ChatLibraryUtil {
 			logger.error("Failed to create library " + model + " '" + name + "': " + e.getMessage());
 			return SEED_FAILED;
 		}
+	}
+
+	/// The fields a prompt library refresh overwrites: every persisted field of the model that is not inherited from
+	/// data.directory (identity, owner, group, organization and name stay as they are), and is not virtual, ephemeral,
+	/// foreign or referenced. promptTemplate.sections is an EMBEDDED model list (no foreign rows), so writing the
+	/// field replaces every section in the same update; nothing has to cascade.
+	public static List<String> promptContentFields(String model) {
+		ModelSchema ms = RecordFactory.getSchema(model);
+		ModelSchema dir = RecordFactory.getSchema(ModelNames.MODEL_DIRECTORY);
+		Set<String> skip = new HashSet<>();
+		for (FieldSchema f : dir.getFields()) {
+			skip.add(f.getName());
+		}
+		List<String> out = new ArrayList<>();
+		for (FieldSchema f : ms.getFields()) {
+			if (skip.contains(f.getName()) || f.isIdentity() || f.isVirtual() || f.isEphemeral() || f.isForeign() || f.isReferenced()) {
+				continue;
+			}
+			out.add(f.getName());
+		}
+		return out;
+	}
+
+	private static BaseRecord newLibraryPromptRecord(String model, BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template) throws FactoryException {
+		ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, libDir.get("path"));
+		plist.parameter(FieldNames.FIELD_NAME, name);
+		return IOSystem.getActiveContext().getFactory().newInstance(model, adminUser, template, plist);
+	}
+
+	/// Overwrite one existing library entry with the shipped resource. The resource is applied to a fresh instance
+	/// (the same factory call the create path uses), so a content field the resource leaves out goes back to its
+	/// model default rather than keeping an old value. SEED_UNCHANGED when every content field already matches
+	/// (canonicalContent), so a repeated refresh writes nothing. Otherwise one PATCH: identity + name + every content
+	/// field, built with the field-name newInstance overload (model-api.md: the bare overload would materialise and
+	/// overwrite fields nobody set). An update that returns null is SEED_FAILED, never success.
+	private static String refreshLibraryPromptRecord(String model, BaseRecord adminUser, BaseRecord libDir, String name, BaseRecord template, BaseRecord existing, List<String> content) {
+		try {
+			BaseRecord desired = newLibraryPromptRecord(model, adminUser, libDir, name, template);
+			boolean same = true;
+			for (String f : content) {
+				Object want = canonicalContent(desired.hasField(f) ? desired.get(f) : null);
+				Object have = canonicalContent(existing.hasField(f) ? existing.get(f) : null);
+				if (!Objects.equals(want, have)) {
+					same = false;
+					break;
+				}
+			}
+			if (same) {
+				return SEED_UNCHANGED;
+			}
+			List<String> fields = new ArrayList<>(List.of(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME));
+			fields.addAll(content);
+			BaseRecord patch = RecordFactory.newInstance(model, fields.toArray(new String[0]));
+			patch.set(FieldNames.FIELD_ID, existing.get(FieldNames.FIELD_ID));
+			patch.set(FieldNames.FIELD_OBJECT_ID, existing.get(FieldNames.FIELD_OBJECT_ID));
+			patch.set(FieldNames.FIELD_NAME, existing.get(FieldNames.FIELD_NAME));
+			for (String f : content) {
+				patch.set(f, desired.hasField(f) ? desired.get(f) : null);
+			}
+			if (IOSystem.getActiveContext().getAccessPoint().update(adminUser, patch) == null) {
+				logger.error("Failed to refresh library " + model + " '" + name + "': update returned null");
+				return SEED_FAILED;
+			}
+			logger.info("Refreshed library " + model + " '" + name + "' in " + libDir.get(FieldNames.FIELD_GROUP_PATH) + "/" + libDir.get(FieldNames.FIELD_NAME));
+			return SEED_REFRESHED;
+		} catch (FactoryException | FieldException | ValueException | ModelNotFoundException e) {
+			logger.error("Failed to refresh library " + model + " '" + name + "': " + e.getMessage());
+			return SEED_FAILED;
+		}
+	}
+
+	/// Comparison form for refresh change detection only. Absent, null, empty string, empty list, false and zero all
+	/// read as "no value"; numbers compare by value; a nested record compares field by field with each missing field
+	/// taking its schema default, so a section read back from the database and the same section built from the
+	/// resource compare equal whichever side materialised the defaults.
+	public static Object canonicalContent(Object v) {
+		if (v == null) {
+			return null;
+		}
+		if (v instanceof BaseRecord) {
+			BaseRecord r = (BaseRecord) v;
+			Map<String, Object> m = new TreeMap<>();
+			ModelSchema ms = (r.getSchema() != null ? RecordFactory.getSchema(r.getSchema()) : null);
+			if (ms != null) {
+				for (FieldSchema fs : ms.getFields()) {
+					Object c = canonicalContent(r.hasField(fs.getName()) ? r.get(fs.getName()) : fs.getDefaultValue());
+					if (c != null) {
+						m.put(fs.getName(), c);
+					}
+				}
+			}
+			else {
+				for (FieldType f : r.getFields()) {
+					Object c = canonicalContent(r.get(f.getName()));
+					if (c != null) {
+						m.put(f.getName(), c);
+					}
+				}
+			}
+			return m.isEmpty() ? null : m;
+		}
+		if (v instanceof List) {
+			List<?> l = (List<?>) v;
+			if (l.isEmpty()) {
+				return null;
+			}
+			List<Object> out = new ArrayList<>();
+			for (Object o : l) {
+				out.add(canonicalContent(o));
+			}
+			return out;
+		}
+		if (v instanceof Boolean) {
+			return ((Boolean) v) ? "true" : null;
+		}
+		if (v instanceof Number) {
+			BigDecimal d = new BigDecimal(v.toString()).stripTrailingZeros();
+			return (d.signum() == 0 ? null : d.toPlainString());
+		}
+		if (v instanceof Enum) {
+			return ((Enum<?>) v).name().toUpperCase();
+		}
+		String s = v.toString();
+		return s.isEmpty() ? null : s;
 	}
 }

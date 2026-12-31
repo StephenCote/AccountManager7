@@ -329,29 +329,56 @@ public class TestPromptTemplate extends BaseTest {
 			BaseRecord promptConfig = OlioTestUtil.getPromptConfig(testUser, "PT Memory Prompt " + UUID.randomUUID().toString());
 			assertNotNull("Prompt config should not be null", promptConfig);
 
-			// Set up mock memory context via PromptUtil thread-locals
+			// memoryChat composes ${memory.context} and ${memory.count}, both inside memoryBudget-gated sections.
+			// Stephen removed ${memory.relationship} / ${memory.facts} / ${memory.lastSession} from the template in
+			// a804bc3b ("Memory patch", 2026-12-26); those tokens are covered below by a test-local template.
+			// The memory thread-locals are consumed by each compose, so they are set before every compose.
 			PromptUtil.setMemoryContext("[Memory: Test session summary about characters meeting]");
+			PromptUtil.setMemoryCount(5);
+			String composed = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig);
+			assertNotNull("Composed Memory Chat text should not be null", composed);
+			assertTrue("memoryContext section is present (memoryBudget > 0)", composed.contains("PREVIOUS MEMORIES:"));
+			assertTrue("${memory.context} is injected", composed.contains("[Memory: Test session summary about characters meeting]"));
+			assertTrue("${memory.count} is injected", composed.contains("Total memories: 5"));
+			assertTrue("memoryDetails section is present (memoryBudget > 0)", composed.contains("Use the memories above to maintain continuity"));
+			List<String> unreplaced = PromptTemplateComposer.findUnreplacedTokens(composed);
+			assertTrue("No unreplaced tokens expected, found: " + unreplaced, unreplaced.isEmpty());
+			logger.info("Composed Memory Chat system (" + composed.length() + " chars)");
+
+			// memoryBudget = 0: both memory sections drop out, and the memory text with them.
+			chatConfig.set("memoryBudget", 0);
+			PromptUtil.setMemoryContext("[Memory: Test session summary about characters meeting]");
+			PromptUtil.setMemoryCount(5);
+			String noBudget = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig);
+			PromptUtil.setMemoryContext(null);
+			assertNotNull(noBudget);
+			assertFalse("memoryContext section is gated on memoryBudget", noBudget.contains("PREVIOUS MEMORIES:"));
+			assertFalse("no memory text without a budget", noBudget.contains("Test session summary"));
+			assertFalse("memoryDetails section is gated on memoryBudget", noBudget.contains("Use the memories above"));
+			assertTrue("the ungated intro still composes", noBudget.contains("-rated conversation."));
+			chatConfig.set("memoryBudget", 800);
+
+			// The remaining memory tokens, through a test-local template that uses them.
+			BaseRecord local = JSONUtil.importObject("{\"schema\":\"olio.llm.promptTemplate\",\"name\":\"memoryTokensLocal\",\"role\":\"system\","
+				+ "\"sections\":[{\"sectionName\":\"mem\",\"role\":\"system\",\"condition\":\"memoryBudget\",\"lines\":["
+				+ "\"REL: ${memory.relationship}\",\"FACTS: ${memory.facts}\",\"LAST: ${memory.lastSession}\",\"CTX: ${memory.context}\",\"COUNT: ${memory.count}\"]}]}",
+				LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
+			assertNotNull("test-local memory template should parse", local);
+			PromptUtil.setMemoryContext("[Memory: local context]");
 			PromptUtil.setMemoryRelationship("They are close friends who trust each other");
 			PromptUtil.setMemoryFacts("Character A prefers morning meetings; Character B is allergic to cats");
 			PromptUtil.setMemoryLastSession("Last session they discussed plans for a journey north");
-			PromptUtil.setMemoryCount(5);
+			PromptUtil.setMemoryCount(3);
+			String localComposed = PromptTemplateComposer.composeSystem(local, promptConfig, chatConfig);
+			assertNotNull(localComposed);
+			assertTrue("${memory.relationship} is injected: " + localComposed, localComposed.contains("REL: They are close friends who trust each other"));
+			assertTrue("${memory.facts} is injected: " + localComposed, localComposed.contains("FACTS: Character A prefers morning meetings; Character B is allergic to cats"));
+			assertTrue("${memory.lastSession} is injected: " + localComposed, localComposed.contains("LAST: Last session they discussed plans for a journey north"));
+			assertTrue("${memory.context} is injected: " + localComposed, localComposed.contains("CTX: [Memory: local context]"));
+			assertTrue("${memory.count} is injected: " + localComposed, localComposed.contains("COUNT: 3"));
+			List<String> localUnreplaced = PromptTemplateComposer.findUnreplacedTokens(localComposed);
+			assertTrue("No unreplaced tokens in the local template, found: " + localUnreplaced, localUnreplaced.isEmpty());
 
-			// Compose
-			String composed = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig);
-			assertNotNull("Composed Memory Chat text should not be null", composed);
-
-			// Verify memory content is injected
-			assertTrue("Should contain memory context", composed.contains("Test session summary"));
-			assertTrue("Should contain relationship", composed.contains("close friends"));
-			assertTrue("Should contain facts", composed.contains("allergic to cats"));
-			assertTrue("Should contain last session", composed.contains("journey north"));
-			assertTrue("Should contain memory count", composed.contains("5"));
-
-			// Validate no unreplaced ${memory.*} tokens remain
-			List<String> unreplaced = PromptTemplateComposer.findUnreplacedTokens(composed);
-			assertTrue("No unreplaced tokens expected, found: " + unreplaced, unreplaced.isEmpty());
-
-			logger.info("Composed Memory Chat system (" + composed.length() + " chars)");
 			logger.info("Test 26 PASSED: Memory Chat Template - all ${memory.*} resolved");
 
 		} catch (Exception e) {

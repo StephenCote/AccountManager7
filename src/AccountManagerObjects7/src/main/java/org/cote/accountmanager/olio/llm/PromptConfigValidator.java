@@ -115,11 +115,8 @@ public class PromptConfigValidator {
 
 	private static boolean isKnownToken(String tokenKey) {
 		if (tokenKey.startsWith("dynamicRules:")) {
-			/// ${dynamicRules:part,part}: known only when every listed part is (PromptUtil.DYNAMIC_RULE_PARTS).
-			for (String part : tokenKey.substring("dynamicRules:".length()).split(",")) {
-				if (!PromptUtil.isDynamicRulePart(part.trim())) return false;
-			}
-			return true;
+			/// ${dynamicRules:part,part}: known only in the exact form the composer replaces, with every part known.
+			return PromptUtil.isKnownDynamicRuleSelector(tokenKey);
 		}
 		return KNOWN_TOKENS.contains(tokenKey);
 	}

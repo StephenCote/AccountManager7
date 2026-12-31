@@ -296,19 +296,28 @@ function syncSessionConfig(ctxData) {
     }).catch(function(e) { console.warn("Failed to reload session config", e); });
 }
 
-/// Whether the session's prompt template can show characters to the model. System-role sections are rebuilt
-/// every turn (Chat.refreshSystemPrompt); the user/assistant intro sections only exist when the config has
-/// `assist` on. Returns null when the template is not loaded.
+/// Whether a prompt template can show characters to the model. System-role sections are rebuilt every turn
+/// (Chat.refreshSystemPrompt); the user/assistant intro sections only exist when the config has `assist` on.
+/// Character text arrives two ways: ${system.*} / ${user.*} in the section itself, or promptConfig content behind a
+/// template token. The tokens in CONFIG_CHARACTER_TOKEN carry promptConfig text that names characters in the shipped
+/// default promptConfig (systemNlp / assistantNlp, episodeRule, scene + setting, and the response / revision / episode /
+/// nlp rule parts that bare ${dynamicRules} includes), plus the tokens PromptUtil builds from the character records
+/// themselves (ageGuidance, profileComparison, profile.*, firstSecondName, perspective, scene, the pair memory.* text);
+/// a custom promptConfig may name nobody, so this errs towards "uses
+/// characters" - the tab only warns when the template certainly cannot show them. Returns null with no template.
 const CHARACTER_TOKEN = /\$\{(system|user)\.[A-Za-z]/;
-function templateUsesCharacters() {
-    let t = chatCfg.template;
-    if (!t || !Array.isArray(t.sections)) return null;
-    let assist = !!(chatCfg.chat && chatCfg.chat.assist);
-    return t.sections.some(function(sec) {
+const CONFIG_CHARACTER_TOKEN = /\$\{(?:nlp|nlpWarn|episodeRule|scene|scene\.auto|perspective|ageGuidance|profileComparison|profile\.(?:ageCompat|raceCompat|romanceCompat|leader)|firstSecondName|memory\.(?:context|relationship|facts|lastSession|decisions|emotions)|dynamicRules(?::[A-Za-z,]*\b(?:episode|response|revision|nlp)\b[A-Za-z,]*)?)\}/;
+function templateCharacterUse(template, assist) {
+    if (!template || !Array.isArray(template.sections)) return null;
+    return template.sections.some(function(sec) {
         let role = String(sec.role || "").toLowerCase();
         if (role !== "system" && !assist) return false;
-        return CHARACTER_TOKEN.test((sec.lines || []).join(" "));
+        let text = (sec.lines || []).join(" ");
+        return CHARACTER_TOKEN.test(text) || CONFIG_CHARACTER_TOKEN.test(text);
     });
+}
+function templateUsesCharacters() {
+    return templateCharacterUse(chatCfg.template, !!(chatCfg.chat && chatCfg.chat.assist));
 }
 
 function sessionConfigTag() {
@@ -2471,7 +2480,7 @@ async function executeQuickChat(qc) {
 /// Exported for Vitest (src/test/chatToolbarOverflow.test.js): select a session and render the header /
 /// conversation panel / composer without mounting the whole route (whose oninit needs the chat library on
 /// the server).
-export { pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, confirmClearHistory, executeQuickChat, quickChatName, _setFirstMessagePollMs, _sessionsOpen };
+export { templateCharacterUse, pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, confirmClearHistory, executeQuickChat, quickChatName, _setFirstMessagePollMs, _sessionsOpen };
 
 /// Test hook: read (and optionally set) whether the sessions sidebar is open.
 function _sessionsOpen(v) { if (v !== undefined) sessionsOpen = !!v; return sessionsOpen; }

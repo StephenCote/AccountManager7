@@ -13,7 +13,7 @@
 import { test, expect, request as pwRequest } from '@playwright/test';
 import { ensureSharedTestUser, ensurePath, deleteObject } from './helpers/api.js';
 import { login } from './helpers/auth.js';
-import { openChatPanelTab } from './helpers/nav.js';
+import { openChatPanelTab, ensureChatSessionsSidebar, chatSessionRows } from './helpers/nav.js';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:8899';
 const REST = BASE_URL + '/AccountManagerService7/rest';
@@ -77,6 +77,34 @@ async function startSession(page, text) {
     return rows.results[0].objectId;
 }
 
+/// Point the session at another prompt template (server side), as the chat Settings picker would.
+async function setSessionTemplate(sid, id, tpl) {
+    let r = await api.patch(REST + '/model', { data: { schema: 'olio.llm.chatRequest', id, objectId: sid,
+        promptTemplate: { schema: 'olio.llm.promptTemplate', id: tpl.id, objectId: tpl.objectId } } });
+    expect(r.ok(), 'switch session template HTTP ' + r.status()).toBe(true);
+}
+/// Clear the client cache, reload the app and reopen the session from the sessions sidebar, so the client loads the
+/// session's current template; then return the Characters tab. The template was changed over REST, behind the client's
+/// back, and am7client keeps a persistent cache (cacheDb, write-through) that survives a reload: without clearing it
+/// the sidebar row still carries the old promptTemplate (measured 2026-12-30, scratch/char-template-refresh/
+/// tplwarn-debug.log: no /rest/list request after the reload, memoryChat loaded again).
+async function reopenSession(page, rowText) {
+    /// Client-side only (bLocalOnly): the toolbar button also calls GET /cache/clearAll, which clears server caches and
+    /// deletes unboxed streams process-wide - not something to fire under the 4-worker default suite. The stale value
+    /// lives in the client's cacheDb, and cacheDb.clearAll is synchronous, so the reload below sees an empty cache.
+    const cleared = await page.evaluate(() => window.am7client.clearCache(0, true));
+    expect(cleared, 'client cache cleared').toBe(true);
+    await page.reload();
+    await page.waitForURL(/#!\/chat/, { timeout: 30000 });
+    await ensureChatSessionsSidebar(page);
+    let row = chatSessionRows(page).filter({ hasText: rowText }).first();
+    await expect(row, 'session "' + rowText + '" listed').toBeVisible({ timeout: 20000 });
+    await row.click();
+    // The selected session's name is the view heading. Its first message is not a usable marker: quick chat sends it over
+    // the WebSocket, which these specs stub, so it is never stored and is gone after a reload.
+    await expect(page.locator('h2').filter({ hasText: rowText }).first(), 'session "' + rowText + '" selected').toBeVisible({ timeout: 30000 });
+    return openChatPanelTab(page, 'characters');
+}
 async function pickInPicker(page, name) {
     let modal = page.locator('div.fixed.inset-0').filter({ has: page.locator('h3') }).last();
     await expect(modal).toBeVisible({ timeout: 15000 });
@@ -138,15 +166,24 @@ test.describe('Chat characters', () => {
         let panel = await openChatPanelTab(page, 'characters');
         await expect(panel.locator('[data-testid="chat-char-hint"]')).toContainText('its own copy of');
 
-        // openChat names characters only in the intro messages (present only with assist on): the tab says so
-        let sharedFull = await json(await api.get(REST + '/model/olio.llm.chatConfig/' + sharedOid + '/full'), 'shared config full');
-        if (!sharedFull.assist) {
-            await expect(panel.locator('[data-testid="chat-char-template-warning"]')).toContainText('openChat', { timeout: 15000 });
-            console.log('[chars] template warning shown for openChat (assist off)');
-        } else {
-            console.log('[chars] shared config has assist on — openChat intros carry characters, no template warning expected');
-            await expect(panel.locator('[data-testid="chat-char-template-warning"]')).toHaveCount(0);
-        }
+        // Quick chat starts an Open Chat + memoryChat session (chat.js executeQuickChat, since 2026-12-28). memoryChat has a
+        // system-role "character" section, rebuilt every turn, so the tab must NOT say the template ignores characters.
+        // The warning is for a template that can never show character text: no ${system.*}/${user.*} and none of the
+        // promptConfig-fed tokens (chat.js templateCharacterUse). "coding" is such a template, so switching the session to
+        // it must show the warning, and switching back must clear it. (Until 2026-12-30 this step assumed quick chat used
+        // openChat and expected the warning; openChat does use characters, through ${dynamicRules} and its intros.)
+        let reqFull = await json(await api.get(REST + '/model/olio.llm.chatRequest/' + sid + '/full'), 'chatRequest full');
+        expect(reqFull.promptTemplate && reqFull.promptTemplate.name, 'quick chat session uses memoryChat').toBe('memoryChat');
+        await expect(panel.locator('[data-testid="chat-char-template-warning"]')).toHaveCount(0);
+        let coding = await json(await api.get(REST + '/chat/library/template/coding'), 'coding template');
+        await setSessionTemplate(sid, reqFull.id, coding);
+        panel = await reopenSession(page, 'CharTab-' + stamp);
+        await expect(panel.locator('[data-testid="chat-char-template-warning"]')).toContainText('coding', { timeout: 15000 });
+        console.log('[chars] template warning shown for coding');
+        await setSessionTemplate(sid, reqFull.id, reqFull.promptTemplate);
+        panel = await reopenSession(page, 'CharTab-' + stamp);
+        await expect(panel.locator('[data-testid="chat-char-hint"]')).toContainText('its own copy of');
+        await expect(panel.locator('[data-testid="chat-char-template-warning"]')).toHaveCount(0);
 
         // 1. Set the assistant character → fork, the shared config untouched
         await panel.locator('[data-testid="chat-char-set-system"]').click();

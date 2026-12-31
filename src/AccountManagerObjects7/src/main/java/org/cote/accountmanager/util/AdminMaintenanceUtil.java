@@ -436,11 +436,22 @@ public class AdminMaintenanceUtil {
 	/// organizations:[{id, path, status, created[], exists[], failed[]}]}; the top-level lists concatenate every
 	/// organization's, and status is "error" when any organization could not be seeded or any entry failed.
 	public static Map<String, Object> seedPromptLibrary(BaseRecord user, boolean allOrganizations) {
+		return seedPromptLibrary(user, allOrganizations, false);
+	}
+
+	/// refresh=true (POST /rest/chat/library/prompt/init?refresh=true, 2026-12-30): additionally OVERWRITE every shipped
+	/// prompt config / prompt template already present in each organization's /Library with the shipped resource content
+	/// (ChatLibraryUtil.populatePromptDefaults(admin, true)); entries are reported under refreshed[] (written) and
+	/// unchanged[] (already matching, not written), and exists[] stays empty. Same gate and scope as the create-only seed:
+	/// resolveScope runs first, so a non-administrator is 403 before any organization is touched.
+	public static Map<String, Object> seedPromptLibrary(BaseRecord user, boolean allOrganizations, boolean refresh) {
 		List<BaseRecord> orgs = resolveScope(user, allOrganizations);
 		IOContext ctx = IOSystem.getActiveContext();
 		List<String> created = new ArrayList<>();
 		List<String> exists = new ArrayList<>();
 		List<String> failed = new ArrayList<>();
+		List<String> refreshed = new ArrayList<>();
+		List<String> unchanged = new ArrayList<>();
 		List<Map<String, Object>> rows = new ArrayList<>();
 		boolean anyError = false;
 		for(BaseRecord org : orgs) {
@@ -448,11 +459,22 @@ public class AdminMaintenanceUtil {
 			String path = (org.hasField(FieldNames.FIELD_PATH) ? org.get(FieldNames.FIELD_PATH) : null);
 			OrganizationContext octx = (path != null ? ctx.getOrganizationContext(path, null) : null);
 			BaseRecord admin = (octx != null ? octx.getAdminUser() : null);
-			Map<String, List<String>> seed = (admin != null ? ChatLibraryUtil.populatePromptDefaults(admin) : new LinkedHashMap<>());
+			/// A runtime failure in one organization is reported on its row and the loop goes on, so earlier organizations
+			/// (already written) still get the cache clear and the audit row below (security review H1, 2026-12-30).
+			Map<String, List<String>> seed;
+			try {
+				seed = (admin != null ? ChatLibraryUtil.populatePromptDefaults(admin, refresh) : new LinkedHashMap<>());
+			}
+			catch (RuntimeException ex) {
+				logger.error("Prompt library seed failed for organization " + path + ": " + ex.getMessage());
+				seed = new LinkedHashMap<>();
+			}
 			boolean ran = !seed.isEmpty();
 			List<String> c = ran ? seed.get(ChatLibraryUtil.SEED_CREATED) : new ArrayList<>();
 			List<String> e = ran ? seed.get(ChatLibraryUtil.SEED_EXISTS) : new ArrayList<>();
 			List<String> f = ran ? seed.get(ChatLibraryUtil.SEED_FAILED) : new ArrayList<>();
+			List<String> r = (ran && refresh) ? seed.get(ChatLibraryUtil.SEED_REFRESHED) : new ArrayList<>();
+			List<String> u = (ran && refresh) ? seed.get(ChatLibraryUtil.SEED_UNCHANGED) : new ArrayList<>();
 			boolean bad = !ran || !f.isEmpty();
 			if(!ran) {
 				logger.warn("Prompt library seed could not run for organization " + path + (admin == null ? " (no organization admin)" : ""));
@@ -461,7 +483,13 @@ public class AdminMaintenanceUtil {
 			row.put(ChatLibraryUtil.SEED_CREATED, c);
 			row.put(ChatLibraryUtil.SEED_EXISTS, e);
 			row.put(ChatLibraryUtil.SEED_FAILED, f);
+			if(refresh) {
+				row.put(ChatLibraryUtil.SEED_REFRESHED, r);
+				row.put(ChatLibraryUtil.SEED_UNCHANGED, u);
+			}
 			rows.add(row);
+			refreshed.addAll(r);
+			unchanged.addAll(u);
 			created.addAll(c);
 			exists.addAll(e);
 			failed.addAll(f);
@@ -473,12 +501,20 @@ public class AdminMaintenanceUtil {
 		out.put(ChatLibraryUtil.SEED_CREATED, created);
 		out.put(ChatLibraryUtil.SEED_EXISTS, exists);
 		out.put(ChatLibraryUtil.SEED_FAILED, failed);
+		if(refresh) {
+			out.put("refresh", true);
+			out.put(ChatLibraryUtil.SEED_REFRESHED, refreshed);
+			out.put(ChatLibraryUtil.SEED_UNCHANGED, unchanged);
+		}
 		out.put("organizations", rows);
-		if(!created.isEmpty()) {
+		if(!created.isEmpty() || !refreshed.isEmpty()) {
 			CacheUtil.clearCacheByModel(OlioModelNames.MODEL_PROMPT_TEMPLATE);
 			CacheUtil.clearCacheByModel(OlioModelNames.MODEL_PROMPT_CONFIG);
 		}
-		recordMaintenance(user, ActionEnumType.MODIFY, "Loaded default prompts: " + created.size() + " created, " + exists.size() + " present" + (failed.isEmpty() ? "" : ", " + failed.size() + " failed"), allOrganizations, orgs);
+		String summary = (refresh
+			? "Refreshed default prompts: " + refreshed.size() + " overwritten, " + unchanged.size() + " unchanged, " + created.size() + " created"
+			: "Loaded default prompts: " + created.size() + " created, " + exists.size() + " present");
+		recordMaintenance(user, ActionEnumType.MODIFY, summary + (failed.isEmpty() ? "" : ", " + failed.size() + " failed"), allOrganizations, orgs);
 		return out;
 	}
 
