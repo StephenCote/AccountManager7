@@ -50,13 +50,25 @@ function openRequestModal() {
     m.redraw();
 }
 
-async function searchCertifiers() {
+// KI-120: name-sorted pages of CERTIFIER_PAGE; a full page offers "More…" (appends the next page). A partial page is
+// the last one. No count call: a wildcard system.user count is refused for non-admins like the search itself.
+const CERTIFIER_PAGE = 10;
+
+async function searchCertifiers(more) {
     if (!reqModal) return;
-    if (!reqModal.certifierQuery.trim()) { reqModal.certifierResults = []; m.redraw(); return; }
+    let q = reqModal.certifierQuery.trim();
+    if (!q) { reqModal.certifierResults = []; reqModal.certifierMore = false; m.redraw(); return; }
+    let start = more ? reqModal.certifierResults.length : 0;
     try {
-        let r = await iso42001Client.searchUsers(reqModal.certifierQuery.trim());
-        reqModal.certifierResults = (r && r.results) ? r.results : [];
-    } catch (e) { reqModal.certifierResults = []; }
+        let r = await iso42001Client.searchUsers(q, start, CERTIFIER_PAGE);
+        if (!reqModal || reqModal.certifierQuery.trim() !== q) return; // a newer keystroke superseded this one
+        let rows = (r && r.results) ? r.results : [];
+        reqModal.certifierResults = more ? reqModal.certifierResults.concat(rows) : rows;
+        reqModal.certifierMore = rows.length === CERTIFIER_PAGE;
+    } catch (e) {
+        if (!more) reqModal.certifierResults = [];
+        reqModal.certifierMore = false;
+    }
     m.redraw();
 }
 
@@ -64,6 +76,7 @@ function pickCertifier(u) {
     reqModal.certifierId = u.objectId;
     reqModal.certifierName = u.name;
     reqModal.certifierResults = [];
+    reqModal.certifierMore = false;
     m.redraw();
 }
 
@@ -122,7 +135,13 @@ function requestModal() {
                         key: u.objectId,
                         class: 'px-2 py-1 text-sm cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800',
                         onclick: () => pickCertifier(u)
-                    }, u.name)))
+                    }, u.name)).concat(reqModal.certifierMore
+                        ? [m('div', {
+                            key: '__more',
+                            class: 'px-2 py-1 text-sm cursor-pointer text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800',
+                            onclick: () => searchCertifiers(true)
+                        }, 'More…')]
+                        : []))
                 : null,
             m('div', { class: 'flex justify-end gap-2 pt-2' }, [
                 btn('Cancel', null, () => { reqModal = null; }),

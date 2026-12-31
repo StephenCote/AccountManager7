@@ -63,6 +63,41 @@ export function loadingOrEmpty(loading, isEmpty, emptyText) {
     return null;
 }
 
+/** KI-120 pager state: one page of rows plus the server total for the same conditions. */
+export function newPager(recordCount) {
+    return { startRecord: 0, recordCount: recordCount || 25, totalCount: 0, results: [] };
+}
+
+/** Load the pager's current page through iso42001Client.page(type, opts) and store rows + total. */
+export async function loadPage(client, pager, type, opts) {
+    // Only the latest request may write: a slower earlier page must not land under a later page's label.
+    let seq = pager.seq = (pager.seq || 0) + 1;
+    let r = await client.page(type, Object.assign({}, opts, { startRecord: pager.startRecord, recordCount: pager.recordCount }));
+    if (seq !== pager.seq) return pager;
+    pager.results = r.results;
+    pager.totalCount = r.totalCount;
+    // A delete elsewhere can leave the cursor past the end; step back one page and reload.
+    if (!pager.results.length && pager.startRecord > 0 && pager.startRecord >= pager.totalCount) {
+        pager.startRecord = Math.max(0, pager.startRecord - pager.recordCount);
+        return loadPage(client, pager, type, opts);
+    }
+    return pager;
+}
+
+/** "a–b of N" with Prev / Next. `onPage(newStart)` reloads. Renders nothing while the total fits one page. */
+export function pagerBar(name, pager, onPage) {
+    if (!pager || pager.totalCount <= pager.recordCount && pager.startRecord === 0) return null;
+    let from = pager.totalCount ? pager.startRecord + 1 : 0;
+    let to = Math.min(pager.startRecord + pager.results.length, pager.totalCount);
+    let hasPrev = pager.startRecord > 0;
+    let hasNext = pager.startRecord + pager.recordCount < pager.totalCount;
+    return m('div', { 'data-pager': name, class: 'flex items-center justify-end gap-2 text-sm text-gray-500 dark:text-gray-400 py-2' }, [
+        m('span', from + '–' + to + ' of ' + pager.totalCount),
+        btn('Prev', 'chevron_left', () => onPage(Math.max(0, pager.startRecord - pager.recordCount)), { disabled: !hasPrev }),
+        btn('Next', 'chevron_right', () => onPage(pager.startRecord + pager.recordCount), { disabled: !hasNext })
+    ]);
+}
+
 export function btn(label, icon, onclick, opts) {
     opts = opts || {};
     let base = 'inline-flex items-center gap-1 px-3 py-1.5 rounded text-sm font-medium ';

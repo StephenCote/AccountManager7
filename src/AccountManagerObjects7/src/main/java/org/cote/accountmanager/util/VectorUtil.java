@@ -52,6 +52,7 @@ public class VectorUtil {
 	
 	private static Pattern tablePat = Pattern.compile("\\$\\{tableName\\}");
 	private static Pattern tagFilterPat = Pattern.compile("\\$\\{tagFilter\\}");
+	private static Pattern refScopePat = Pattern.compile("\\$\\{refScope\\}");
 	
 	/// DISTINCT_WRAPPER
 	private static final String DISTINCT_PREFACE = "SELECT distinct on (vectorReference, vectorReferenceType) id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, score, content, chunk FROM(";
@@ -69,7 +70,7 @@ WITH semantic_search AS (
     SELECT T1.id, keyId, vaultId, vaulted, T1.organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY embedding <=> ?) AS rank, content, chunk
     FROM ${tableName} T1
     ${tagFilter}
-    WHERE T1.organizationId = ? AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)
+    WHERE T1.organizationId = ? AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)${refScope}
     ORDER BY embedding <=> ?
     LIMIT ?
 ),
@@ -77,7 +78,7 @@ keyword_search AS (
     SELECT id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC), content, chunk
     FROM (SELECT DISTINCT T2.id, keyId, vaultId, vaulted, T2.organizationId, vectorReference, vectorReferenceType, content, chunk FROM ${tableName} T2 ${tagFilter} WHERE T2.organizationId = ?), plainto_tsquery('english', ?) query
     WHERE to_tsvector('english', content) @@ query
-    AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)
+    AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)${refScope}
     ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC
     LIMIT ?
 )
@@ -177,7 +178,7 @@ LIMIT ?
 		return find(model, new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query);
 	}
 	public List<BaseRecord> find(BaseRecord model, String[] vectorModels, String query){
-		return findByEmbedding(getOrganizationId(model), model, (model != null ? model.getSchema() : null), new BaseRecord[0], vectorModels, query, 10, 60, false);
+		return findByEmbedding(getOrganizationId(model), model, (model != null ? model.getSchema() : null), new BaseRecord[0], vectorModels, query, 10, 60, false, 0L);
 	}
 	public List<BaseRecord> find(BaseRecord model, String query, int limit, double k){
 		return find(model, null, query, limit, k, false);
@@ -189,12 +190,29 @@ LIMIT ?
 		return find(organizationId, model, modelName, new BaseRecord[0], new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query, limit, k, distinct);
 	}
 	public List<BaseRecord> find(BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
-		return findByEmbedding(getOrganizationId(model), model, modelName, tags, vectorModels, query, limit, k, distinct);
+		return findByEmbedding(getOrganizationId(model), model, modelName, tags, vectorModels, query, limit, k, distinct, 0L);
 	}
 	public List<BaseRecord> find(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
-		return findByEmbedding(organizationId, model, modelName, tags, vectorModels, query, limit, k, distinct);
+		return findByEmbedding(organizationId, model, modelName, tags, vectorModels, query, limit, k, distinct, 0L);
 	}
-	private List<BaseRecord> findByEmbedding(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
+	/// KI-119 (2026-12-31): hybrid search over the vectors of `modelName` records that live in ONE group. The group
+	/// condition is inside both the semantic and the keyword CTE (`vectorReference IN (SELECT id FROM <modelName table>
+	/// WHERE groupId = ? AND organizationId = ?)`), so the `limit` window is ranked only among that group's records,
+	/// instead of cutting an org-wide window that the caller then filters. Bound as parameters; nothing caller-supplied
+	/// reaches the SQL text (the table name comes from the trusted model name). It narrows ranking; it does NOT
+	/// authorize: callers still read each hit through AccessPoint. Refused (empty) when `modelName` has no groupId.
+	public List<BaseRecord> findInReferenceGroup(long organizationId, String modelName, long referenceGroupId, String[] vectorModels, String query, int limit, double k){
+		if(modelName == null || referenceGroupId <= 0L) {
+			logger.error("Vector group search refused: no reference model or group");
+			return new ArrayList<>();
+		}
+		if(!RecordFactory.getSchema(modelName).hasField(FieldNames.FIELD_GROUP_ID)) {
+			logger.error("Vector group search refused: " + modelName + " has no groupId");
+			return new ArrayList<>();
+		}
+		return findByEmbedding(organizationId, null, modelName, new BaseRecord[0], vectorModels, query, limit, k, false, referenceGroupId);
+	}
+	private List<BaseRecord> findByEmbedding(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct, long referenceGroupId){
 		List<BaseRecord> content = new ArrayList<>();
 		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
 			/// Backstop: the embedding switch is off, so no query embedding is made. Explicit search entry
@@ -232,10 +250,15 @@ LIMIT ?
 				+ ")"
 			;
 		}
+		String refScope = "";
+		if(referenceGroupId > 0L) {
+			refScope = " AND vectorReference IN (SELECT RS.id FROM " + IOSystem.getActiveContext().getDbUtil().getTableName(modelName) + " RS WHERE RS.groupId = ? AND RS.organizationId = ?)";
+		}
 		for(String tableName : tables) {
 			String selectTemplate = (distinct ? DISTINCT_PREFACE : "") + HYBRID_SQL + (distinct ? DISTINCT_SUFFIX : "");
 			String sql = tablePat.matcher(selectTemplate).replaceAll(tableName);
 			sql = tagFilterPat.matcher(sql).replaceAll(tagFilter);
+			sql = refScopePat.matcher(sql).replaceAll(java.util.regex.Matcher.quoteReplacement(refScope));
 	
 			try (Connection con = IOSystem.getActiveContext().getDbUtil().getDataSource().getConnection(); PreparedStatement stat = con.prepareStatement(sql)){
 		        float[] queryEmbedding = generateEmbeddings(new String[] {query}).get(0);
@@ -251,6 +274,10 @@ LIMIT ?
 		        stat.setLong(p++, id);
 		        stat.setString(p++, refType);
 		        stat.setString(p++, refType);
+		        if(referenceGroupId > 0L) {
+		        	stat.setLong(p++, referenceGroupId);
+		        	stat.setLong(p++, organizationId);
+		        }
 		        stat.setObject(p++, new PGvector(queryEmbedding));
 		        stat.setInt(p++, limit);
 		        stat.setLong(p++, organizationId);
@@ -259,6 +286,10 @@ LIMIT ?
 		        stat.setLong(p++, id);
 		        stat.setString(p++, refType);
 		        stat.setString(p++, refType);
+		        if(referenceGroupId > 0L) {
+		        	stat.setLong(p++, referenceGroupId);
+		        	stat.setLong(p++, organizationId);
+		        }
 		        stat.setInt(p++, limit);
 		        stat.setDouble(p++, k);
 		        stat.setDouble(p++, k);

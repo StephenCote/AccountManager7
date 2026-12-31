@@ -196,6 +196,7 @@
 		{
 			"sectionName": "format",
 			"role": "system",
+			"condition": "systemCharacter||rating==AO||rating==RC",
 			"lines": [
 				"6) Format your response with markdown. Use emojis as appropriate."
 			],

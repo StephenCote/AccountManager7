@@ -156,11 +156,13 @@ public class MemoryUtil {
 	/// 2026-12-26 this searched data.vectorModelStore for vectors referencing the USER record, which no memory
 	/// vector does, so it always returned nothing (and returned vector rows, not memories, had it matched).
 	///
-	/// Authorization follows VectorUtil's rule that you find an embedding only through an object you could
-	/// read. Memories have no single parent object to authorize first (the reference-object / tag gates other
-	/// callers use), so each hit's memory is read through AccessPoint as `user` and dropped when that read is
-	/// refused. The SQL is org-scoped only, so it over-fetches; in an org with many other users' similar
-	/// memories, readable hits can still be crowded out of the over-fetch window.
+	/// KI-119 (Stephen 2026-12-31: "what's the point of looking org-wide if they can't read it?"): the vector window is
+	/// ranked only among the caller's own memory group (`~/Memories`, the group createMemory writes to and the pair /
+	/// person layers query by groupId). Before this the SQL was org-scoped, so other users' closer matches filled the
+	/// window and the caller's own memory was dropped (`readable=0 notReadable=30` in a polluted org). The group is
+	/// resolved find-only: a caller with no memory group has no memories, and a read creates nothing. Each hit's memory
+	/// is still read through AccessPoint as `user` and dropped when that read is refused. Memories the caller can read
+	/// in OTHER groups (shared to them) are not ranked; same scope as Layers 1 and 2.
 	///
 	/// `threshold` is passed to VectorUtil as its `k`, the reciprocal-rank-fusion constant in the score
 	/// (1/(k+rank)); it is not a similarity cutoff.
@@ -175,9 +177,14 @@ public class MemoryUtil {
 			return out;
 		}
 		long orgId = VectorUtil.getOrganizationId(user);
+		BaseRecord group = findMemoryGroup(user, orgId);
+		if (group == null) {
+			logger.info("searchMemories: no memory group for the caller; nothing to search");
+			return out;
+		}
 		int window = Math.max(limit * 5, 25);
-		List<BaseRecord> hits = vu.find(orgId, null, ModelNames.MODEL_MEMORY, new BaseRecord[0],
-			new String[] {ModelNames.MODEL_VECTOR_MEMORY}, query, window, threshold, false);
+		List<BaseRecord> hits = vu.findInReferenceGroup(orgId, ModelNames.MODEL_MEMORY, group.get(FieldNames.FIELD_ID),
+			new String[] {ModelNames.MODEL_VECTOR_MEMORY}, query, window, threshold);
 
 		/// Hits are score-ordered chunks; several chunks can point at one memory.
 		Set<Long> seen = new HashSet<>();
@@ -210,6 +217,17 @@ public class MemoryUtil {
 			return IOSystem.getActiveContext().getAccessPoint().find(user, q);
 		} catch (Exception e) {
 			logger.warn("findReadableMemory " + memoryId + ": " + e.getMessage());
+			return null;
+		}
+	}
+
+	/// Find-only lookup of the caller's memory group (no create, unlike getMemoryGroup); null when it does not exist.
+	private static BaseRecord findMemoryGroup(BaseRecord user, long orgId) {
+		try {
+			return IOSystem.getActiveContext().getPathUtil().findPath(user, ModelNames.MODEL_GROUP, MEMORY_GROUP_PATH,
+				GroupEnumType.DATA.toString(), orgId);
+		} catch (Exception e) {
+			logger.warn("findMemoryGroup: " + e.getMessage());
 			return null;
 		}
 	}

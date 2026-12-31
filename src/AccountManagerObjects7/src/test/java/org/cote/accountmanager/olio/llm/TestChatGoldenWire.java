@@ -539,7 +539,8 @@ public class TestChatGoldenWire extends BaseTest {
 			assertNotNull(MemoryUtil.createMemory(fx.user, f, f, MemoryTypeEnumType.FACT, 3, "am7://test/golden/" + fx.sfx, "golden-" + fx.sfx, fx.sysChar, fx.usrChar));
 		}
 		/// Importance 2 < the fillers' 3: the pair/character layers select importance DESC, id DESC (KI-117), so this is what
-		/// keeps the ledger out of them and reachable only by similarity.
+		/// keeps the ledger out of them and reachable only by similarity. Not the tool.memory default 5: tried 2026-12-31, at
+		/// 5 the ledger takes a pair-layer slot and the recall-note message this fixture exists for disappears.
 		String ledger = "Senna told Stephen the lighthouse keeper's ledger was forged, and that the real ledger is buried "
 			+ "under the third flagstone of the chapel floor, wrapped in oilcloth.";
 		assertNotNull(MemoryUtil.createMemory(fx.user, ledger, ledger.substring(0, 100) + "...", MemoryTypeEnumType.FACT, 2, "am7://test/golden/" + fx.sfx, "golden-" + fx.sfx, fx.sysChar, fx.usrChar));

@@ -220,7 +220,8 @@ public class TestMemoryRecallNote extends BaseTest {
 		}
 		/// Beyond the pair/character layers' limit (memoryBudget 200 => 4 per layer). Those layers select importance DESC,
 		/// id DESC (KI-117), so the ledger is reachable only by similarity because it is LESS important than the eight
-		/// fillers (2 < 3), not because it was created last.
+		/// fillers (2 < 3), not because it was created last. 2, not the tool.memory default 5: tried 2026-12-31, at 5 the
+		/// ledger outranks the fillers, takes a pair-layer slot, and c_ fails "ledger memory must NOT be in the system prompt".
 		assertNotNull("ledger memory", MemoryUtil.createMemory(user, LEDGER, LEDGER.substring(0, 100) + "...",
 			MemoryTypeEnumType.FACT, 2, "am7://test/recall/" + sfx, "recall-" + sfx, sys, usr));
 

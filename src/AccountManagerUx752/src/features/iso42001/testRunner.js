@@ -6,8 +6,10 @@
 import m from 'mithril';
 import { page } from '../../core/pageClient.js';
 import { iso42001Client } from './iso42001Client.js';
-import { isoRoles, statusPill, sectionHeader, loadingOrEmpty, btn } from './iso42001Common.js';
+import { isoRoles, statusPill, sectionHeader, loadingOrEmpty, btn, newPager, loadPage, pagerBar } from './iso42001Common.js';
 
+// KI-120: server-paged, id DESC (newest first). runs aliases the current page's rows.
+let runPager = newPager(50);
 let runs = [];
 let loading = false;
 let showNew = false;
@@ -15,22 +17,25 @@ let campaigns = [];
 let selectedConfigId = '';
 let busy = false;
 
-async function loadRuns() {
-    loading = true; m.redraw();
+async function loadRuns(startRecord) {
+    loading = true;
+    runPager.startRecord = (typeof startRecord === 'number') ? startRecord : 0;
+    m.redraw();
     try {
-        let r = await iso42001Client.list('iso42001.testRun',
-            ['objectId', 'name', 'status', 'modelEndpoint', 'passCount', 'flagCount', 'failCount', 'totalTrials'], 0, 50);
-        runs = (r && r.results) ? r.results : [];
-    } catch (e) { runs = []; }
+        await loadPage(iso42001Client, runPager, 'iso42001.testRun', {
+            fields: ['objectId', 'name', 'status', 'modelEndpoint', 'passCount', 'flagCount', 'failCount', 'totalTrials']
+        });
+        runs = runPager.results;
+    } catch (e) { runs = []; runPager.results = []; runPager.totalCount = 0; }
     loading = false; m.redraw();
 }
 
 async function openNew() {
     showNew = true;
+    // Every campaign, page by page (KI-120: was the first 100, unsorted), newest first.
     try {
-        let r = await iso42001Client.list('iso42001.testConfig',
-            ['objectId', 'name', 'moduleId', 'endpointName'], 0, 100);
-        campaigns = (r && r.results) ? r.results : [];
+        campaigns = await iso42001Client.listAll('iso42001.testConfig',
+            { fields: ['objectId', 'name', 'moduleId', 'endpointName'], recordCount: 100 });
     } catch (e) { campaigns = []; }
     if (!selectedConfigId && campaigns.length) selectedConfigId = campaigns[0].objectId;
     m.redraw();
@@ -102,7 +107,7 @@ function runRow(r) {
 }
 
 export const testRunnerView = {
-    oninit: loadRuns,
+    oninit: () => loadRuns(0),
     view: function () {
         let roles = isoRoles();
         let canRun = roles.tester || roles.admin;
@@ -122,6 +127,7 @@ export const testRunnerView = {
                 ])),
                 m('tbody', runs.map(runRow))
             ]),
+            loading ? null : pagerBar('testRuns', runPager, loadRuns),
             showNew ? newRunModal() : null
         ]);
     }

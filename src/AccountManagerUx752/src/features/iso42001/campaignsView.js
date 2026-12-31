@@ -12,7 +12,7 @@
 import m from 'mithril';
 import { page } from '../../core/pageClient.js';
 import { iso42001Client } from './iso42001Client.js';
-import { isoRoles, statusPill, sectionHeader, loadingOrEmpty, btn } from './iso42001Common.js';
+import { isoRoles, statusPill, sectionHeader, loadingOrEmpty, btn, newPager, loadPage, pagerBar } from './iso42001Common.js';
 // campaignWizard imports blankForm/createCampaignFromForm back from this module. The cycle is safe: all
 // cross-references are used at call time (onclick handlers / view bodies), never at module-init.
 import { campaignWizard } from './campaignWizard.js';
@@ -20,6 +20,9 @@ import { campaignWizard } from './campaignWizard.js';
 const CONFIG_HOME = '~/ISO42001';
 const CONFIG_FIELDS = ['objectId', 'name', 'moduleId', 'endpointName', 'endpointType', 'tier', 'samplesPerGroup'];
 
+// KI-120: both lists are server-paged (count + range, id DESC). campaigns / runs alias the current page's rows.
+let campaignPager = newPager(50);
+let runPager = newPager(25);
 let campaigns = [];
 let current = null;
 let runs = [];
@@ -58,32 +61,45 @@ function blankForm() {
     };
 }
 
-async function loadList() {
-    loading = true; m.redraw();
+async function loadList(startRecord) {
+    loading = true;
+    campaignPager.startRecord = startRecord || 0;
+    m.redraw();
     try {
-        let r = await iso42001Client.list('iso42001.testConfig', CONFIG_FIELDS, 0, 100);
-        campaigns = (r && r.results) ? r.results : [];
-    } catch (e) { campaigns = []; }
+        await loadPage(iso42001Client, campaignPager, 'iso42001.testConfig', { fields: CONFIG_FIELDS });
+        campaigns = campaignPager.results;
+    } catch (e) { campaigns = []; campaignPager.results = []; campaignPager.totalCount = 0; }
     loading = false; m.redraw();
 }
 
 async function loadOne(id) {
-    loading = true; current = null; runs = []; m.redraw();
+    loading = true; current = null; runs = []; runPager = newPager(25); m.redraw();
     try { current = await iso42001Client.getConfig(id); } catch (e) { current = null; }
-    // The campaign's runs: scope the query to the campaign's group so policy can resolve a group (an un-scoped
-    // list of a data.directory type logs "Group could not be found"). Runs launched from this campaign land in
-    // its group. Keep the client-side testConfig filter so a campaign shows only its own runs — campaigns share
-    // the ~/ISO42001 group, so groupId alone would mix runs from sibling campaigns.
-    try {
-        let filters = (current && current.groupId != null)
-            ? [{ name: 'groupId', comparator: 'equals', value: Number(current.groupId) }] : undefined;
-        let r = await iso42001Client.list('iso42001.testRun',
-            ['objectId', 'name', 'status', 'modelEndpoint', 'passCount', 'flagCount', 'failCount', 'testConfig'],
-            0, 100, filters);
-        let all = (r && r.results) ? r.results : [];
-        runs = all.filter(x => x.testConfig && x.testConfig.objectId === id);
-    } catch (e) { runs = []; }
+    await loadRuns(0);
     loading = false; m.redraw();
+}
+
+// The campaign's runs, filtered on the server (KI-120): groupId so policy can resolve a group (an un-scoped list of a
+// data.directory type logs "Group could not be found"; runs launched from this campaign land in its group), AND
+// testConfig = this campaign, because campaigns share the ~/ISO42001 group. The testConfig condition takes the
+// campaign's numeric id over REST (measured 2026-12-31: {id}/{schema,id}/{schema,objectId} all match nothing).
+async function loadRuns(startRecord) {
+    runPager.startRecord = startRecord || 0;
+    if (!current || current.id == null) { runs = []; runPager.results = []; runPager.totalCount = 0; return; }
+    let filters = [{ name: 'testConfig', comparator: 'equals', value: Number(current.id) }];
+    if (current.groupId != null) filters.unshift({ name: 'groupId', comparator: 'equals', value: Number(current.groupId) });
+    try {
+        await loadPage(iso42001Client, runPager, 'iso42001.testRun', {
+            fields: ['objectId', 'name', 'status', 'modelEndpoint', 'passCount', 'flagCount', 'failCount', 'testConfig'],
+            filters: filters
+        });
+        runs = runPager.results;
+    } catch (e) { runs = []; runPager.results = []; runPager.totalCount = 0; }
+}
+
+async function pageRuns(startRecord) {
+    await loadRuns(startRecord);
+    m.redraw();
 }
 
 async function ensureLookups() {
@@ -231,7 +247,7 @@ async function save() {
                 page.toast && page.toast('success', 'Campaign updated.');
                 showEditor = false;
                 await loadOne(editing);
-                await loadList();
+                await loadList(campaignPager.startRecord);
             } else {
                 page.toast && page.toast('error', 'Update failed (need ISO Tester role).');
             }
@@ -260,7 +276,7 @@ async function remove(cfg) {
         if (current && current.objectId === cfg.objectId) {
             m.route.set('/iso42001/campaigns');
         }
-        await loadList();
+        await loadList(campaignPager.startRecord); // loadPage steps back a page if this one is now empty
     } catch (e) {
         page.toast && page.toast('error', 'Delete failed (need ISO Admin role): ' + (e && e.message ? e.message : e));
     }
@@ -441,6 +457,7 @@ function listView() {
             ])),
             m('tbody', campaigns.map(campaignRow))
         ]),
+        loading ? null : pagerBar('campaigns', campaignPager, loadList),
         showEditor ? editorModal() : null,
         // Guided campaign wizard (renders null unless shown). WizardView is a Mithril component like
         // ChatSetupWizard.WizardView — mount it, don't call it.
@@ -513,7 +530,8 @@ function detailView() {
                         m('th', { class: 'px-3 py-2' }, '')
                     ])),
                     m('tbody', runs.map(runRow))
-                ])
+                ]),
+            pagerBar('campaignRuns', runPager, pageRuns)
         ]),
         showEditor ? editorModal() : null
     ]);

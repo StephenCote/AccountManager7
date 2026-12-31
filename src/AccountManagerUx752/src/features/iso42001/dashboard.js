@@ -16,6 +16,7 @@ let libraryStatus = null;
 let summary = null;
 let recentReports = [];
 let pendingRequests = [];
+let pendingTotal = 0;
 let loading = false;
 let listenerRegistered = false;
 
@@ -44,17 +45,25 @@ async function loadAll() {
     m.redraw();
     try { libraryStatus = await LLMConnector.checkLibrary(); } catch (e) { libraryStatus = null; }
     try { summary = await iso42001Client.dashboard(); } catch (e) { summary = null; }
+    // KI-120: "recent" is an explicit id DESC; the 5-row cap is the panel size, not a filter.
     try {
         let r = await iso42001Client.list('iso42001.report',
-            ['objectId', 'name', 'overallVerdict', 'status'], 0, 5);
+            ['objectId', 'name', 'overallVerdict', 'status'], 0, 5, undefined, [['id', 'descending']]);
         recentReports = (r && r.results) ? r.results : [];
     } catch (e) { recentReports = []; }
     if (isoRoles().certifier || isoRoles().admin) {
+        // KI-120: the REQUEST filter runs on the server (it used to keep REQUEST out of an unfiltered first 5), and
+        // the total is shown so the panel says how many are waiting beyond the 5 it lists. The condition value is
+        // the UPPERCASE enum name: measured 2026-12-31, "request" matches nothing and "REQUEST" matches.
         try {
-            let q = await iso42001Client.list('iso42001.certificationRequest',
-                ['objectId', 'name', 'approvalStatus'], 0, 5);
-            pendingRequests = (q && q.results) ? q.results.filter(r => r.approvalStatus === 'REQUEST') : [];
-        } catch (e) { pendingRequests = []; }
+            let q = await iso42001Client.page('iso42001.certificationRequest', {
+                fields: ['objectId', 'name', 'approvalStatus'], startRecord: 0, recordCount: 5,
+                filters: [{ name: 'approvalStatus', comparator: 'equals', value: 'REQUEST' }],
+                sort: [['id', 'descending']]
+            });
+            pendingRequests = q.results;
+            pendingTotal = q.totalCount;
+        } catch (e) { pendingRequests = []; pendingTotal = 0; }
     }
     loading = false;
     m.redraw();
@@ -100,9 +109,15 @@ function renderReports() {
 
 function renderPending() {
     if (pendingRequests.length === 0) {
-        return m('div', { class: 'text-sm text-gray-400 py-2' }, 'No pending certification requests.');
+        return m('div', { class: 'text-sm text-gray-400 py-2', 'data-pending-total': '0' }, 'No pending certification requests.');
     }
-    return m('div', { class: 'flex flex-col gap-1' }, pendingRequests.map(r =>
+    return m('div', { class: 'flex flex-col gap-1', 'data-pending-total': String(pendingTotal) }, [
+        (pendingTotal > pendingRequests.length)
+            ? m('div', { key: '__pendingTotal', class: 'text-xs text-gray-500 dark:text-gray-400' },
+                'Newest ' + pendingRequests.length + ' of ' + pendingTotal + ' pending.')
+            : null
+    // Mithril treats a null child as unkeyed, so drop it rather than mix it with the keyed rows.
+    ].filter(Boolean).concat(pendingRequests.map(r =>
         m('div', {
             key: r.objectId,
             class: 'flex items-center justify-between px-3 py-2 rounded bg-blue-50 dark:bg-blue-900/30 cursor-pointer',
@@ -111,7 +126,7 @@ function renderPending() {
             m('span', { class: 'text-sm text-gray-700 dark:text-gray-300 truncate' }, r.name),
             statusPill(r.approvalStatus)
         ])
-    ));
+    )));
 }
 
 function renderViolations() {
@@ -178,7 +193,7 @@ export const dashboardView = {
                     renderReports()
                 ]),
                 (roles.certifier || roles.admin)
-                    ? m('div', { class: 'space-y-2' }, [sectionHeader('Pending Certification Requests'), renderPending()])
+                    ? m('div', { class: 'space-y-2' }, [sectionHeader('Pending Certification Requests', btn('View All', 'arrow_forward', () => m.route.set('/iso42001/cert'))), renderPending()])
                     : null
             ]),
 

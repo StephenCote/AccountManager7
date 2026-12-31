@@ -343,6 +343,12 @@ that field; a mismatch is caught and logged inside `FieldUtil` and the call site
   ```
   The audit line is the tell: `(workflow = null && organizationId = 7) … No results` versus
   `(workflow = {schema:"olio.pb.workflow",id:1,…} && organizationId = 7)`.
+- **Over REST it is the other way round (measured 2026-12-31, KI-120).** In a `/rest/model/search` or
+  `/search/count` body, a foreign `model` condition matched only with the **bare numeric id**:
+  `{"name":"testConfig","comparator":"equals","value":1}` → 1 row, while `{id:1}`, `{schema,id}` and
+  `{schema,objectId}` all matched 0 (`iso42001.testRun.testConfig`). And an enum condition matched the
+  **UPPERCASE** name (`"approvalStatus":"REQUEST"`), not the lowercase wire form. Probe before relying on
+  either for another model.
 
 `/rest/model/search` is cached by query key — set `cache:false` for views that must see
 just-created/edited/deleted records.

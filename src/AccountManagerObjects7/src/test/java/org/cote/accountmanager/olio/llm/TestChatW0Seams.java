@@ -480,8 +480,11 @@ public class TestChatW0Seams extends BaseTest {
 	/// censor warning blank (rating E) the block must not collapse to a bare header for those sessions. And the header
 	/// itself appears only when a rule follows it (Stephen, G3 hand-back 2026-12-30): episodeRule / soloRule need a system
 	/// character, the censor line needs rating AO or RC, so no system character at rating E means no "RULES:" at all.
+	/// The "6) Format your response…" rule carries the same gate (Stephen, G4 hand-back 2026-12-31): it appears exactly
+	/// when the RULES block does, once, after the header.
 	@Test
 	public void rpgRulesKeepStayInCharacterPerPresence() throws Exception {
+		final String formatRule = "6) Format your response";
 		Fixture f = fixture("W0 Rpg Rules");
 		BaseRecord t = ChatUtil.loadPromptTemplateTemplate("rpg");
 		assertNotNull(t);
@@ -497,10 +500,13 @@ public class TestChatW0Seams extends BaseTest {
 				assertTrue(where + ": stay-in-character rule\n" + text, text.contains("1) Always stay in character"));
 				assertTrue(where + ": the rule follows the header\n" + text, text.indexOf("1) Always stay in character") > text.indexOf("RULES:"));
 				assertEquals(where + ": exactly one stay-in-character rule\n" + text, text.indexOf("1) Always stay in character"), text.lastIndexOf("1) Always stay in character"));
+				assertTrue(where + ": format rule follows the header\n" + text, text.indexOf(formatRule) > text.indexOf("RULES:"));
+				assertEquals(where + ": format rule once\n" + text, text.indexOf(formatRule), text.lastIndexOf(formatRule));
 			}
 			else {
 				assertFalse(where + ": no character to stay in\n" + text, text.contains("Always stay in character"));
 				assertFalse(where + ": no bare RULES header when no rule follows it\n" + text, text.contains("RULES:"));
+				assertFalse(where + ": no format rule without the RULES block\n" + text, text.contains(formatRule));
 			}
 		}
 		/// No system character, AO or RC: the header is followed by the censor warning, once.
@@ -520,6 +526,8 @@ public class TestChatW0Seams extends BaseTest {
 				int cen = text.indexOf(censorHead);
 				assertTrue(where + ": censor warning follows the header\n" + text, cen > hdr);
 				assertEquals(where + ": censor warning once\n" + text, cen, text.lastIndexOf(censorHead));
+				assertTrue(where + ": format rule follows the header\n" + text, text.indexOf(formatRule) > hdr);
+				assertEquals(where + ": format rule once\n" + text, text.indexOf(formatRule), text.lastIndexOf(formatRule));
 			}
 		}
 		/// AO, both characters: G2 order is header, numbered rule, then the censor warning.
