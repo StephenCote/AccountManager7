@@ -699,6 +699,13 @@ public class StatementUtil {
 			return null;
 		}
 		String alias = query.get(FieldNames.FIELD_ALIAS);
+		/// Security review of KI-118 (B1, 2026-12-30): io.query.alias is an ephemeral string that a REST body can set, and
+		/// it is spliced into "FROM table alias", every "alias.column" and the ORDER BY. Only a plain identifier is kept;
+		/// anything else is logged and replaced by a generated alias (the only aliases this code itself produces).
+		if(alias != null && !QUERY_ALIAS_NAME.matcher(alias).matches()) {
+			logger.warn("Rejected query alias for " + model + ": '" + truncateForLog(alias) + "' (not an identifier)");
+			alias = null;
+		}
 		if(alias == null) {
 			try {
 				int count = query.get(FieldNames.FIELD_COUNT);
@@ -1166,9 +1173,10 @@ public class StatementUtil {
 		long startRecord = query.get(FieldNames.FIELD_START_RECORD);
 		int recordCount = query.get(FieldNames.FIELD_RECORD_COUNT);
 
+		/// KI-118: LIMIT no longer depends on an order field being present (a REST body that omitted "order" used to
+		/// get no LIMIT at all, whatever its recordCount).
 		return (
 			query != null
-			&& query.get(FieldNames.FIELD_ORDER) != null
 			&& startRecord >= 0L
 			&& recordCount > 0
 		);
@@ -1187,35 +1195,143 @@ public class StatementUtil {
 		return "";
 	}
 	
-	private static List<String> allowedSortFields = Arrays.asList(new String[] {
-		"random()"
-	});
-	
+	/// KI-118: field types that can be an ORDER BY key. Lists, blobs, flex, vector and models are refused: they have no
+	/// scalar column (or none at all), and a foreign model would sort by an FK id nobody asked for.
+	private static final Set<FieldEnumType> SORTABLE_TYPES = Collections.unmodifiableSet(new java.util.HashSet<>(Arrays.asList(
+		FieldEnumType.BOOLEAN, FieldEnumType.CALENDAR, FieldEnumType.DOUBLE, FieldEnumType.ENUM, FieldEnumType.INT,
+		FieldEnumType.LONG, FieldEnumType.STRING, FieldEnumType.TIMESTAMP, FieldEnumType.ZONETIME
+	)));
+	/// Defence in depth only: the decisive check is the exact schema-field match below. A model field name is an
+	/// identifier, so anything else is refused before the schema is even consulted.
+	private static final Pattern SORT_FIELD_NAME = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,63}$");
+	private static final Pattern QUERY_ALIAS_NAME = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,59}$");
+
+	/// Returns null when the field may be an ORDER BY key of model, otherwise the reason it may not. The input is
+	/// never echoed into SQL; it is only compared against the schema.
+	public static String getSortRejection(String model, String field) {
+		if(field == null || field.length() == 0) {
+			return "empty field";
+		}
+		if(!SORT_FIELD_NAME.matcher(field).matches()) {
+			return "not an identifier";
+		}
+		ModelSchema ms = (model == null ? null : RecordFactory.getSchema(model));
+		if(ms == null) {
+			return "unknown model";
+		}
+		FieldSchema fs = ms.getFieldSchema(field);
+		if(fs == null) {
+			return "not a field of " + model;
+		}
+		if(fs.isEphemeral() || fs.isVirtual() || fs.isReferenced() || fs.isParticipation()) {
+			return "not column-backed";
+		}
+		if(fs.isForeign()) {
+			return "foreign field";
+		}
+		if(fs.isEncrypt()) {
+			return "encrypted field";
+		}
+		FieldEnumType fet = null;
+		try {
+			fet = FieldEnumType.valueOf(fs.getType().toUpperCase());
+		}
+		catch(IllegalArgumentException | NullPointerException e) {
+			return "unknown field type";
+		}
+		if(!SORTABLE_TYPES.contains(fet)) {
+			return "type " + fet.toString().toLowerCase() + " is not sortable";
+		}
+		return null;
+	}
+
+	private static String sortColumn(String alias, String field) {
+		DBUtil util = (IOSystem.getActiveContext() != null ? IOSystem.getActiveContext().getDbUtil() : null);
+		String col = (util != null ? util.getColumnName(field) : field);
+		return (alias != null && alias.length() > 0 ? alias + "." : "") + col;
+	}
+
+	private static String sortDirection(OrderEnumType order) {
+		/// The direction is chosen from the enum, never taken from input text.
+		return (order == OrderEnumType.DESCENDING ? "DESC" : "ASC");
+	}
+
+	/// Caller-supplied text bound for a log line: control characters (CR/LF included) become '?', so a value cannot
+	/// forge a log line, and it is truncated to 80 characters.
+	public static String truncateForLog(String s) {
+		if(s == null) {
+			return "null";
+		}
+		String t = (s.length() > 80 ? s.substring(0, 80) + "..." : s);
+		return t.replaceAll("\\p{Cntrl}", "?");
+	}
+
+	/// At most this many rejected sort entries are logged one by one per query; the rest are only counted.
+	public static final int MAX_LOGGED_SORT_REJECTIONS = 10;
+
+	/// Log the n-th (1-based) rejected sort entry of one query, if it is within MAX_LOGGED_SORT_REJECTIONS.
+	public static void logSortRejection(String type, String field, String reason, int n) {
+		if(n <= MAX_LOGGED_SORT_REJECTIONS) {
+			logger.warn("Rejected sort entry for " + type + ": '" + truncateForLog(field) + "' (" + reason + ")");
+		}
+	}
+
+	/// After a query's sort list was scanned: one summary line when more entries were rejected than were logged.
+	public static void logSortRejectionTotal(String type, int rejected) {
+		if(rejected > MAX_LOGGED_SORT_REJECTIONS) {
+			logger.warn("Rejected sort entry count for " + type + ": " + rejected + " total, first " + MAX_LOGGED_SORT_REJECTIONS + " logged");
+		}
+	}
+
+	/// KI-118: the ORDER BY clause for the query's own sort list (or randomOrder), or "" when it renders nothing.
+	/// Each io.sort entry renders as alias.column ASC|DESC only when getSortRejection(type, field) is null; any other
+	/// entry is logged at WARN and dropped. No text from an entry reaches the SQL except a field name that is an exact
+	/// match for a sortable, column-backed field of the query type, and that is re-rendered through getColumnName.
+	public static String getSortClause(Query query, String alias) {
+		if(query == null) {
+			return "";
+		}
+		if(query.hasField(FieldNames.FIELD_RANDOM_ORDER) && (boolean)query.get(FieldNames.FIELD_RANDOM_ORDER)) {
+			return " ORDER BY random()";
+		}
+		if(!query.hasField(FieldNames.FIELD_SORT)) {
+			return "";
+		}
+		List<BaseRecord> sorts = query.get(FieldNames.FIELD_SORT);
+		if(sorts == null || sorts.isEmpty()) {
+			return "";
+		}
+		String type = query.getType();
+		List<String> keys = new ArrayList<>();
+		Set<String> seen = new java.util.HashSet<>();
+		int rejected = 0;
+		for(BaseRecord s : sorts) {
+			String field = (s != null && s.hasField(FieldNames.FIELD_SORT_ENTRY_FIELD) ? s.get(FieldNames.FIELD_SORT_ENTRY_FIELD) : null);
+			String reason = getSortRejection(type, field);
+			if(reason != null) {
+				logSortRejection(type, field, reason, ++rejected);
+				continue;
+			}
+			if(!seen.add(field)) {
+				continue;
+			}
+			OrderEnumType order = (s.hasField(FieldNames.FIELD_ORDER) ? s.getEnum(FieldNames.FIELD_ORDER) : OrderEnumType.ASCENDING);
+			keys.add(sortColumn(alias, field) + " " + sortDirection(order));
+		}
+		logSortRejectionTotal(type, rejected);
+		if(keys.isEmpty()) {
+			return "";
+		}
+		return " ORDER BY " + String.join(", ", keys);
+	}
+
 	public static String getPaginationSuffix(DBStatementMeta meta, Query query)
 	{
 		long startRecord = query.get(FieldNames.FIELD_START_RECORD);
 		int recordCount = query.get(FieldNames.FIELD_RECORD_COUNT);
-		String order = query.get(FieldNames.FIELD_ORDER);
-		if(order == null || order.equals(OrderEnumType.ASCENDING.toString()) || order.equals(OrderEnumType.UNKNOWN.toString())) {
-			order = "ASC";
-		}
-		else {
-			 order = "DESC";
-		}
 		String alias = getAlias(query);
-		String sort = query.get(FieldNames.FIELD_SORT_FIELD);
-		if(sort != null && !allowedSortFields.contains(sort)) {
+		String orderClause = getSortClause(query, alias);
 
-			if(RecordFactory.getSchema(query.get(FieldNames.FIELD_TYPE)).hasField(sort)) {
-				sort = alias + "." + sort;
-			}
-			else {
-				logger.error("Sort field is not defined on model - " + sort);
-				sort = null;
-			}
-		}
-		String orderClause = (query != null && order != null && sort != null ? " ORDER BY " + sort + " " + order : "");
-		
 		/// Only use the default order clause on select statements
 		if(orderClause.length() == 0 && meta.getStatementType() == DBStatementEnumType.SELECT) {
 			orderClause = getDefaultOrderClause(query.getType(), alias);
@@ -1264,7 +1380,14 @@ public class StatementUtil {
 		String orderClause = "";
 		ModelSchema ms = getModelOrder(model, ConcurrentHashMap.newKeySet());
 		if(ms != null) {
-			orderClause = " ORDER BY " + alias + "." + ms.getSortField() + " " + (ms.getSortOrder() == OrderEnumType.ASCENDING ? "ASC" : "DESC");
+			/// KI-118: the model default is trusted JSON but goes through the same validator as a caller's sort entry.
+			String reason = getSortRejection(model, ms.getSortField());
+			if(reason == null) {
+				orderClause = " ORDER BY " + sortColumn(alias, ms.getSortField()) + " " + sortDirection(ms.getSortOrder());
+			}
+			else {
+				logger.warn("Rejected model default sort for " + model + ": '" + truncateForLog(ms.getSortField()) + "' (" + reason + ")");
+			}
 		}
 		omap.put(key, orderClause);
 		return orderClause;

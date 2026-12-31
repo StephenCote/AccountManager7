@@ -108,8 +108,7 @@ public class TestAccessApproval extends BaseTest {
 			Query q = QueryUtil.createQuery(ModelNames.MODEL_AUDIT);
 			// q.set(FieldNames.FIELD_DEBUG, true);
 			q.setRequestRange(0, 10);
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING.toString());
+			q.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
 			QueryResult qr = ioContext.getSearch().find(q);
 			logger.info("Audit count: " + qr.getCount());
 		}
@@ -618,8 +617,7 @@ public class TestAccessApproval extends BaseTest {
 		BaseRecord[] recs = new BaseRecord[0];
 		try {
 			Query q = QueryUtil.createQuery(ModelNames.MODEL_ACCESS_REQUEST, FieldNames.FIELD_APPROVAL_STATUS, ApprovalResponseEnumType.REQUEST.toString());
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING.toString());
+			q.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
 			q.field(FieldNames.FIELD_REQUESTER_TYPE, requester.getSchema());
 			q.field(FieldNames.FIELD_REQUESTER, requester.copyRecord(new String[] {FieldNames.FIELD_ID}));
 			// q.set(FieldNames.FIELD_DEBUG, true);
@@ -635,7 +633,7 @@ public class TestAccessApproval extends BaseTest {
 				recs = qr.getResults();
 			}
 		}
-		catch(ClassCastException | FieldException | ValueException | ModelNotFoundException e) {
+		catch(ClassCastException e) {
 			logger.error(e);
 			e.printStackTrace();
 		}

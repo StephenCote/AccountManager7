@@ -42,7 +42,6 @@ public class Query extends LooseRecord{
 		this();
 		try {
 			set(FieldNames.FIELD_TYPE, model);
-			set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
 			set(FieldNames.FIELD_COMPARATOR, ComparatorEnumType.GROUP_AND.toString());
 		} catch (FieldException | ValueException | ModelNotFoundException e) {
 			logger.error(e);
@@ -357,6 +356,50 @@ public class Query extends LooseRecord{
 	}
 	public boolean isCache() {
 		return get(FieldNames.FIELD_CACHE);
+	}
+
+	/// KI-118: ORDER BY is a list of io.sort {field, order} entries. Entries are validated against the query type
+	/// when the statement is built (StatementUtil.getSortClause) - an invalid entry is logged and dropped there,
+	/// not here, so a REST-deserialized query and a Java-built query take the same path.
+	public List<BaseRecord> getSort() {
+		return get(FieldNames.FIELD_SORT);
+	}
+
+	/// Append one ORDER BY key. A null order is ASCENDING.
+	public synchronized Query addSort(String fieldName, OrderEnumType order) {
+		try {
+			BaseRecord s = RecordFactory.newInstance(ModelNames.MODEL_SORT);
+			s.set(FieldNames.FIELD_SORT_ENTRY_FIELD, fieldName);
+			s.set(FieldNames.FIELD_ORDER, (order == null ? OrderEnumType.ASCENDING : order));
+			getSort().add(s);
+			releaseKey();
+		} catch (FieldException | ValueException | ModelNotFoundException e) {
+			logger.error(e);
+		}
+		return this;
+	}
+
+	/// Replace the ORDER BY list with one key.
+	public synchronized Query setSort(String fieldName, OrderEnumType order) {
+		clearSort();
+		return addSort(fieldName, order);
+	}
+
+	public synchronized void clearSort() {
+		getSort().clear();
+		releaseKey();
+	}
+
+	public synchronized void setRandomOrder(boolean random) {
+		try {
+			set(FieldNames.FIELD_RANDOM_ORDER, random);
+			releaseKey();
+		} catch (FieldException | ValueException | ModelNotFoundException e) {
+			logger.error(e);
+		}
+	}
+	public boolean isRandomOrder() {
+		return get(FieldNames.FIELD_RANDOM_ORDER);
 	}
 	public String getType() {
 		return get(FieldNames.FIELD_TYPE);

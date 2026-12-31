@@ -166,7 +166,9 @@ public class FieldNames {
 		public static final String FIELD_FIELDS = "fields";
 		public static final String FIELD_REQUEST = "request";
 		public static final String FIELD_ORDER = "order";
-		public static final String FIELD_SORT_FIELD = "sortField";
+		public static final String FIELD_SORT = "sort";
+		public static final String FIELD_RANDOM_ORDER = "randomOrder";
+		public static final String FIELD_SORT_ENTRY_FIELD = "field";
 		public static final String FIELD_RECORD_COUNT = "recordCount";
 		public static final String FIELD_START_RECORD = "startRecord";
 		public static final String FIELD_QUERY_HASH = "queryHash";

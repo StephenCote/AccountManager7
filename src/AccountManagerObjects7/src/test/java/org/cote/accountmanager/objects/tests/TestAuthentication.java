@@ -93,8 +93,7 @@ public class TestAuthentication extends BaseTest {
 		Query query = QueryUtil.createQuery(ModelNames.MODEL_CREDENTIAL, FieldNames.FIELD_REFERENCE_TYPE, testUser1.getSchema());
 		QueryResult res = null;
 		try {
-			query.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-			query.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING);
+			query.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
 			query.field(FieldNames.FIELD_REFERENCE_ID, testUser1.get(FieldNames.FIELD_ID));
 			query.set(FieldNames.FIELD_RECORD_COUNT, 1);
 			res = ioContext.getSearch().find(query);

@@ -55,6 +55,7 @@ import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.model.field.FieldEnumType;
 import org.cote.accountmanager.model.field.FieldType;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.schema.type.OrderEnumType;
 import org.cote.accountmanager.schema.FieldSchema;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.ModelSchema;
@@ -1440,7 +1441,7 @@ public class ChatUtil {
 			Query q = QueryUtil.createQuery(ModelNames.MODEL_VECTOR_MODEL_STORE, FieldNames.FIELD_VECTOR_REFERENCE, ref.copyRecord(new String[] {FieldNames.FIELD_ID}));
 			q.field(FieldNames.FIELD_VECTOR_REFERENCE_TYPE, ref.getSchema());
 			q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_VECTOR_REFERENCE, FieldNames.FIELD_VECTOR_REFERENCE_TYPE, FieldNames.FIELD_CHUNK, FieldNames.FIELD_CHUNK_COUNT, FieldNames.FIELD_CONTENT});
-			q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CHUNK);
+			q.setSort(FieldNames.FIELD_CHUNK, OrderEnumType.ASCENDING);
 			List<BaseRecord> store = new ArrayList<>(Arrays.asList(IOSystem.getActiveContext().getSearch().find(q).getResults()));
 
 			Set<Long> chatIds = new HashSet<>();

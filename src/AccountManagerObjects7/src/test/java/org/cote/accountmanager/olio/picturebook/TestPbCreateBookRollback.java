@@ -254,8 +254,7 @@ public class TestPbCreateBookRollback extends BaseTest {
 		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME,
 			OlioFieldNames.FIELD_PB_SLUG, OlioFieldNames.FIELD_PB_BOOK_TYPE});
 		q.setCache(false);
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		if(excludeChapBooks) {
 			q.field(OlioFieldNames.FIELD_PB_BOOK_TYPE, ComparatorEnumType.NOT_EQUALS, PbBookTypeEnumType.CHAPBOOK.toString());
 		}

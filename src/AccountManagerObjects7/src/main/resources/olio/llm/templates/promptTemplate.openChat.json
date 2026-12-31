@@ -30,7 +30,7 @@
 			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"RULES:",
-				"${dynamicRules}"
+				"${dynamicRules:episode,stayInCharacter,response,nlp,revision,clarification}"
 			],
 			"priority": 30
 		},

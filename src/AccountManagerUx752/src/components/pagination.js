@@ -102,8 +102,7 @@ function newPaginationControl() {
     }
 
     q.range(pages.startRecord, pages.recordCount);
-    q.sort(pages.sort);
-    q.order(pages.order);
+    q.sort(pages.sort, pages.order);
     q.field("organizationId", page.user.organizationId);
 
     if (am7model.hasField(pages.resultType, "tags")) {

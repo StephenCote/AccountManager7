@@ -821,8 +821,7 @@ public class PbBookUtil {
 		}
 		Query q = sceneQuery(book);
 		q.setRequest(sceneRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_SCENE_INDEX);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(OlioFieldNames.FIELD_PB_SCENE_INDEX, OrderEnumType.ASCENDING);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		return (recs != null ? PbGraphUtil.restoreSchema(Arrays.asList(recs), OlioModelNames.MODEL_PB_SCENE)
 			: Collections.emptyList());

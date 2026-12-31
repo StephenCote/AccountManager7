@@ -631,7 +631,7 @@ public class ChatLibraryUtil {
 				logger.error("Failed to refresh library " + model + " '" + name + "': update returned null");
 				return SEED_FAILED;
 			}
-			logger.info("Refreshed library " + model + " '" + name + "' in " + libDir.get(FieldNames.FIELD_GROUP_PATH) + "/" + libDir.get(FieldNames.FIELD_NAME));
+			logger.info("Refreshed library " + model + " '" + name + "' in " + (libDir.hasField(FieldNames.FIELD_PATH) ? libDir.get(FieldNames.FIELD_PATH) : libDir.get(FieldNames.FIELD_NAME)));
 			return SEED_REFRESHED;
 		} catch (FactoryException | FieldException | ValueException | ModelNotFoundException e) {
 			logger.error("Failed to refresh library " + model + " '" + name + "': " + e.getMessage());

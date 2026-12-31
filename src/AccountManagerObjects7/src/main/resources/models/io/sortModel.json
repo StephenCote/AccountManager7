@@ -1,0 +1,19 @@
+{
+"name": "io.sort",
+"ioConstraints": ["unknown"],
+"description": "One ORDER BY key of an io.query. field must name a column-backed field of the query type; StatementUtil.getSortClause renders it through DBUtil.getColumnName and takes the direction only from the order enum. An entry that fails validation is logged and dropped; its text never reaches the SQL (KI-118).",
+"fields": [
+	{
+		"name": "field",
+		"type": "string",
+		"required": true,
+		"maxLength": 64
+	},
+	{
+		"name": "order",
+		"baseClass": "org.cote.accountmanager.schema.type.OrderEnumType",
+		"type": "enum",
+		"default": "ASCENDING",
+		"maxLength": 16
+	}
+]}

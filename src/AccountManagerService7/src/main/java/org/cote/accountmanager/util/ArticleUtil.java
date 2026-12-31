@@ -266,14 +266,13 @@ public class ArticleUtil {
 			try {
 				Query search = QueryUtil.createQuery(ModelNames.MODEL_DATA, FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
 	
-				search.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-				search.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING);
+				search.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
 				search.setRequestRange(startIndex, recordCount);
 	
 				QueryResult qr = IOSystem.getActiveContext().getSearch().find(search);
 				articleData = qr.getResults();
 			}
-			catch(ReaderException | FieldException | ValueException | ModelNotFoundException e) {
+			catch(ReaderException e) {
 				logger.error(e);
 			}
 		

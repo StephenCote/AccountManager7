@@ -793,13 +793,7 @@ public class AdminMaintenanceUtil {
 	}
 
 	private static void setSort(Query q, String field, OrderEnumType order) {
-		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, field);
-			q.set(FieldNames.FIELD_ORDER, order.toString());
-		}
-		catch(FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
-		}
+		q.setSort(field, order);
 	}
 
 	private static long orgId(BaseRecord org) {

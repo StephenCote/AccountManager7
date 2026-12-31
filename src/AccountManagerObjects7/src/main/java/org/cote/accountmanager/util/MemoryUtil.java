@@ -22,6 +22,7 @@ import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.mcp.McpContextBuilder;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.schema.type.OrderEnumType;
 import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.type.GroupEnumType;
 import org.cote.accountmanager.schema.type.MemoryTypeEnumType;
@@ -252,6 +253,24 @@ public class MemoryUtil {
 		return results;
 	}
 
+	/// KI-117 (Stephen 2026-12-30): recall layers select importance DESC, then id DESC (newest first among equals), so the
+	/// same memories come back for the same data on every run. Before this the pair/person queries were LIMIT n with no
+	/// ORDER BY and returned Postgres heap order.
+	private static void sortByRecallOrder(Query q) {
+		q.addSort("importance", OrderEnumType.DESCENDING).addSort(FieldNames.FIELD_ID, OrderEnumType.DESCENDING);
+	}
+
+	private static final java.util.Comparator<BaseRecord> RECALL_ORDER = (a, b) -> {
+		int c = Integer.compare(recallNumber(b, "importance").intValue(), recallNumber(a, "importance").intValue());
+		return (c != 0 ? c : Long.compare(recallNumber(b, FieldNames.FIELD_ID).longValue(), recallNumber(a, FieldNames.FIELD_ID).longValue()));
+	};
+
+	/// Null-safe numeric read for RECALL_ORDER: an absent or null value sorts as 0 (never an NPE mid-sort).
+	private static Number recallNumber(BaseRecord r, String field) {
+		Object v = (r != null && r.hasField(field) ? r.get(field) : null);
+		return (v instanceof Number ? (Number) v : Integer.valueOf(0));
+	}
+
 	/// Search for memories belonging to a specific person pair.
 	/// Person records are canonicalized so the order doesn't matter.
 	public static List<BaseRecord> searchMemoriesByPersonPair(BaseRecord user, BaseRecord person1, BaseRecord person2, int limit) {
@@ -266,6 +285,7 @@ public class MemoryUtil {
 			q.field("person1", canon[0]);
 			q.field("person2", canon[1]);
 			q.planMost(true);
+			sortByRecallOrder(q);
 			q.setRequestRange(0L, limit);
 			BaseRecord[] recs = IOSystem.getActiveContext().getSearch().findRecords(q);
 			if (recs != null) {
@@ -288,6 +308,7 @@ public class MemoryUtil {
 			Query q1 = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_GROUP_ID, group.get(FieldNames.FIELD_ID));
 			q1.field("person1", person);
 			q1.planMost(true);
+			sortByRecallOrder(q1);
 			q1.setRequestRange(0L, limit);
 			BaseRecord[] recs1 = IOSystem.getActiveContext().getSearch().findRecords(q1);
 			if (recs1 != null) {
@@ -297,6 +318,7 @@ public class MemoryUtil {
 			Query q2 = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_GROUP_ID, group.get(FieldNames.FIELD_ID));
 			q2.field("person2", person);
 			q2.planMost(true);
+			sortByRecallOrder(q2);
 			q2.setRequestRange(0L, limit);
 			BaseRecord[] recs2 = IOSystem.getActiveContext().getSearch().findRecords(q2);
 			if (recs2 != null) {
@@ -309,7 +331,8 @@ public class MemoryUtil {
 				}
 			}
 
-			results.sort((a, b) -> Integer.compare((int) b.get("importance"), (int) a.get("importance")));
+			/// Each half above is already its own top-limit in recall order, so the merged top-limit is among them.
+			results.sort(RECALL_ORDER);
 			if (results.size() > limit) {
 				results = new ArrayList<>(results.subList(0, limit));
 			}

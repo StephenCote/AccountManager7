@@ -819,7 +819,7 @@ async function prepareWords(playerNum, isAutoRefresh) {
         q.cache(false);
         q.range(0, 30);
         q.entity.request = ["name", "groupId", "organizationId", "type", "definition"];
-        q.entity.sortField = "random()";
+        q.random(true);
         let l = await page.search(q);
         if (l && l.results) {
             wordDict[wordTypes[typeCode]] = l.results;

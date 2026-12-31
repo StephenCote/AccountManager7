@@ -180,11 +180,7 @@ public class GridSquareLocationInitializationRule extends CommonContextRule impl
 
 		lq.field(FieldNames.FIELD_GEOTYPE, FieldNames.FIELD_FEATURE);
 		lq.setRequestRange(0L, context.getConfig().getBaseLocationCount());
-		try {
-			lq.set(FieldNames.FIELD_SORT_FIELD, "random()");
-		} catch (FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
-		}
+		lq.setRandomOrder(true);
 		recs.addAll(Arrays.asList(IOSystem.getActiveContext().getSearch().findRecords(lq)));
 
 		return recs.toArray(new BaseRecord[0]);

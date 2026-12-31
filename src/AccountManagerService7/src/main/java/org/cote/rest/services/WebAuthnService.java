@@ -408,8 +408,7 @@ public class WebAuthnService {
 			Query q = QueryUtil.createQuery(MODEL_WEBAUTHN_CREDENTIAL, "referenceType", ModelNames.MODEL_USER);
 			q.field("referenceId", (long) user.get(FieldNames.FIELD_ID));
 			q.field(FieldNames.FIELD_ORGANIZATION_ID, (long) user.get(FieldNames.FIELD_ORGANIZATION_ID));
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING);
+			q.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
 			q.planMost(false);
 			// A create never invalidates CacheDBSearch, so a cached list would hide a just-registered passkey
 			// from both this list and the allowCredentials of GET /auth for the cache lifetime.
@@ -420,7 +419,7 @@ public class WebAuthnService {
 					results.add(r);
 				}
 			}
-		} catch (FieldException | ValueException | ModelNotFoundException | ReaderException e) {
+		} catch (ReaderException e) {
 			logger.error(e);
 		}
 		return results;

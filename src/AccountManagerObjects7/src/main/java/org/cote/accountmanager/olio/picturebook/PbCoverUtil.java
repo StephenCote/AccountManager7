@@ -256,8 +256,7 @@ public class PbCoverUtil {
 
 	private static BaseRecord lowestOfPurpose(BaseRecord user, Query q, PbCompositionPurposeEnumType purpose, String label) {
 		q.setRequest(PbComposeUtil.compositionRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		if(recs == null || recs.length == 0) {
@@ -300,8 +299,7 @@ public class PbCoverUtil {
 		q.field(FieldNames.FIELD_GROUP_ID, gid.longValue());
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		q.setRequest(PbComposeUtil.compositionRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		Map<PbCompositionPurposeEnumType, BaseRecord> found = new HashMap<>();

@@ -381,8 +381,7 @@ public class PbSeriesUtil {
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_BOOK, OlioFieldNames.FIELD_PB_SERIES, series);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, OlioFieldNames.FIELD_PB_CHAPTER });
-		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_CHAPTER);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(OlioFieldNames.FIELD_PB_CHAPTER, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] candidates = ioContext.getSearch().findRecords(q);
 		List<BaseRecord> chapters = new ArrayList<>();

@@ -332,8 +332,7 @@ public class PbComposeUtil {
 		q.field(FieldNames.FIELD_GROUP_ID, bookGroupId);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		q.setRequest(compositionRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		if(recs == null || recs.length == 0) {
@@ -382,8 +381,7 @@ public class PbComposeUtil {
 		q.field(FieldNames.FIELD_GROUP_ID, gid);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, PbGraphUtil.orgId(book));
 		q.setRequest(compositionRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		if(recs == null || recs.length == 0) {
@@ -428,8 +426,7 @@ public class PbComposeUtil {
 		q.field(FieldNames.FIELD_GROUP_ID, gid);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, PbGraphUtil.orgId(composition));
 		q.setRequest(request);
-		q.setValue(FieldNames.FIELD_SORT_FIELD, sortField);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(sortField, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		return (recs != null ? PbGraphUtil.restoreSchema(Arrays.asList(recs), model) : Collections.emptyList());
@@ -929,8 +926,7 @@ public class PbComposeUtil {
 				Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAR_PERSON, FieldNames.FIELD_GROUP_ID, (long) grp.get(FieldNames.FIELD_ID));
 				q.field(FieldNames.FIELD_ORGANIZATION_ID, ctx.orgId);
 				q.setRequest(CHAR_REQUEST);
-				q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-				q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+				q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 				q.setRequestRange(0L, MAX_CAST_LIST);
 				q.setCache(false);
 				BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
@@ -1203,8 +1199,7 @@ public class PbComposeUtil {
 		iq.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		iq.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME,
 			FieldNames.FIELD_GROUP_ID, FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_DESCRIPTION });
-		iq.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-		iq.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		iq.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		iq.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, iq).getResults();
 		return (recs != null ? PbGraphUtil.restoreSchema(Arrays.asList(recs), OlioModelNames.MODEL_ITEM) : Collections.emptyList());

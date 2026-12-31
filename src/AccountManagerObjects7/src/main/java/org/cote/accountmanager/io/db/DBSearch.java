@@ -50,7 +50,8 @@ public class DBSearch extends SearchBase {
 		DBStatementMeta sql = null;
 		
 		try (Connection con = reader.getDataSource().getConnection()){
-			query.set(FieldNames.FIELD_SORT_FIELD, null);
+			query.clearSort();
+			query.setRandomOrder(false);
 			stats.add(query);
 			
 			sql = StatementUtil.getCountTemplate(query);
@@ -68,7 +69,7 @@ public class DBSearch extends SearchBase {
 			rset.close();
 			statement.close();
 			
-		} catch (NullPointerException | ModelException | FieldException | DatabaseException | SQLException | ValueException | ModelNotFoundException e) {
+		} catch (NullPointerException | ModelException | FieldException | DatabaseException | SQLException e) {
 			logger.error(e);
 			e.printStackTrace();
 			if(sql != null) {

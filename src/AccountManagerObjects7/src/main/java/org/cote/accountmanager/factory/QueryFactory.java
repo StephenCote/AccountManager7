@@ -23,7 +23,6 @@ public class QueryFactory extends FactoryBase {
 	{
 		Query query = new Query(super.newInstance(contextUser, recordTemplate, parameterList, arguments));
 		try {
-			query.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING);
 			if(arguments.length > 0 && arguments[0] != null) {
 				query.set(FieldNames.FIELD_TYPE, arguments[0].getSchema());
 				QueryUtil.createQueryGroup(query, query, arguments);

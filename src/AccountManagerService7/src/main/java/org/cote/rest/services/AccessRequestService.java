@@ -85,49 +85,42 @@ public class AccessRequestService {
 			return Response.status(401).entity(null).build();
 		}
 
-		try {
-			if(count <= 0) count = 25;
-			if(count > 200) count = 200;
+		if(count <= 0) count = 25;
+		if(count > 200) count = 200;
 
-			Query q = QueryUtil.createQuery(ModelNames.MODEL_ACCESS_REQUEST);
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING.toString());
-			q.setRequestRange(startIndex, count);
+		Query q = QueryUtil.createQuery(ModelNames.MODEL_ACCESS_REQUEST);
+		q.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
+		q.setRequestRange(startIndex, count);
 
-			/// Filter by approval status if provided
-			if(status != null && status.length() > 0) {
-				q.field(FieldNames.FIELD_APPROVAL_STATUS, status.toUpperCase());
-			}
-			else {
-				/// Default: show open requests (REQUEST status)
-				q.field(FieldNames.FIELD_APPROVAL_STATUS, ApprovalResponseEnumType.REQUEST.toString());
-			}
-
-			if("pending".equalsIgnoreCase(view)) {
-				/// Pending my approval — find requests where I am the approver
-				q.field("approverType", ModelNames.MODEL_USER);
-				q.field("approver", user.copyRecord(new String[] {FieldNames.FIELD_ID}));
-			}
-			else if("all".equalsIgnoreCase(view)) {
-				/// Admin view — no additional filtering (authorization handles access)
-			}
-			else {
-				/// Default: my requests
-				q.field(FieldNames.FIELD_REQUESTER_TYPE, ModelNames.MODEL_USER);
-				q.field(FieldNames.FIELD_REQUESTER, user.copyRecord(new String[] {FieldNames.FIELD_ID}));
-			}
-
-			QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
-			if(qr == null) {
-				return Response.status(200).entity("[]").build();
-			}
-
-			return Response.status(200).entity(JSONUtil.exportObject(qr, RecordSerializerConfig.getForeignUnfilteredModule())).build();
-
-		} catch (FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
-			return Response.status(500).entity(null).build();
+		/// Filter by approval status if provided
+		if(status != null && status.length() > 0) {
+			q.field(FieldNames.FIELD_APPROVAL_STATUS, status.toUpperCase());
 		}
+		else {
+			/// Default: show open requests (REQUEST status)
+			q.field(FieldNames.FIELD_APPROVAL_STATUS, ApprovalResponseEnumType.REQUEST.toString());
+		}
+
+		if("pending".equalsIgnoreCase(view)) {
+			/// Pending my approval — find requests where I am the approver
+			q.field("approverType", ModelNames.MODEL_USER);
+			q.field("approver", user.copyRecord(new String[] {FieldNames.FIELD_ID}));
+		}
+		else if("all".equalsIgnoreCase(view)) {
+			/// Admin view — no additional filtering (authorization handles access)
+		}
+		else {
+			/// Default: my requests
+			q.field(FieldNames.FIELD_REQUESTER_TYPE, ModelNames.MODEL_USER);
+			q.field(FieldNames.FIELD_REQUESTER, user.copyRecord(new String[] {FieldNames.FIELD_ID}));
+		}
+
+		QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
+		if(qr == null) {
+			return Response.status(200).entity("[]").build();
+		}
+
+		return Response.status(200).entity(JSONUtil.exportObject(qr, RecordSerializerConfig.getForeignUnfilteredModule())).build();
 	}
 
 	/**
@@ -494,38 +487,31 @@ public class AccessRequestService {
 			return Response.status(401).entity(null).build();
 		}
 
-		try {
-			if(count <= 0) count = 25;
-			if(count > 200) count = 200;
+		if(count <= 0) count = 25;
+		if(count > 200) count = 200;
 
-			String modelType;
-			if("group".equalsIgnoreCase(type)) {
-				modelType = ModelNames.MODEL_GROUP;
-			}
-			else if("permission".equalsIgnoreCase(type)) {
-				modelType = ModelNames.MODEL_PERMISSION;
-			}
-			else {
-				/// Default to roles
-				modelType = ModelNames.MODEL_ROLE;
-			}
-
-			Query q = QueryUtil.createQuery(modelType);
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
-			q.setRequestRange(startIndex, count);
-
-			QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
-			if(qr == null) {
-				return Response.status(200).entity("[]").build();
-			}
-
-			return Response.status(200).entity(JSONUtil.exportObject(qr, RecordSerializerConfig.getForeignUnfilteredModule())).build();
-
-		} catch (FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
-			return Response.status(500).entity(null).build();
+		String modelType;
+		if("group".equalsIgnoreCase(type)) {
+			modelType = ModelNames.MODEL_GROUP;
 		}
+		else if("permission".equalsIgnoreCase(type)) {
+			modelType = ModelNames.MODEL_PERMISSION;
+		}
+		else {
+			/// Default to roles
+			modelType = ModelNames.MODEL_ROLE;
+		}
+
+		Query q = QueryUtil.createQuery(modelType);
+		q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
+		q.setRequestRange(startIndex, count);
+
+		QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
+		if(qr == null) {
+			return Response.status(200).entity("[]").build();
+		}
+
+		return Response.status(200).entity(JSONUtil.exportObject(qr, RecordSerializerConfig.getForeignUnfilteredModule())).build();
 	}
 
 	/**

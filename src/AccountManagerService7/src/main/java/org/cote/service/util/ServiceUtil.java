@@ -41,13 +41,8 @@ public class ServiceUtil {
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
 		Query q = QueryUtil.buildQuery(user, type, objectId, name, startIndex, recordCount);
 		ModelSchema ms = RecordFactory.getSchema(type);
-		if(ms.hasField(FieldNames.FIELD_NAME)) {
-			try {
-				q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-				q.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING);
-			} catch (FieldException | ValueException | ModelNotFoundException e) {
-				logger.error(e);
-			}
+		if(q != null && ms.hasField(FieldNames.FIELD_NAME)) {
+			q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		}
 		if(q == null) {
 			logger.error("Invalid query object for " + type + " " + objectId);

@@ -90,8 +90,7 @@ test.describe('KI-35 world-group picker (real backend)', () => {
             bq.field('organizationId', orgId);
             bq.field('createdByObjectId', princ.objectId);
             bq.entity.request = ['id', 'objectId', 'name', 'slug', 'world'];
-            bq.sort('id');
-            bq.order('descending');
+            bq.sort('id', 'descending');
             bq.cache(false);
             // All of the user's books, not the newest 50: the fixture books the §24 suites create share a
             // handful of worlds (the full gate's 50 newest resolved to three worlds, none holding apparel —

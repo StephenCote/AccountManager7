@@ -67,12 +67,7 @@ public class EventUtil {
 		q.setRequestRange(0L, 100);
 		// q.setCache(false);
 
-		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_EVENT_START);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING);
-		} catch (FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
-		}
+		q.setSort(OlioFieldNames.FIELD_EVENT_START, OrderEnumType.ASCENDING);
 		return IOSystem.getActiveContext().getSearch().findRecords(q);
 	}
 
@@ -85,13 +80,7 @@ public class EventUtil {
 		QueryUtil.filterParticipant(q, OlioModelNames.MODEL_EVENT, fieldNames, person, null);
 		q.setRequestRange(0L, 100);
 
-		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_EVENT_START);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING);
-
-		} catch (FieldException | ValueException | ModelNotFoundException e) {
-			logger.error(e);
-		}
+		q.setSort(OlioFieldNames.FIELD_EVENT_START, OrderEnumType.ASCENDING);
 
 		return IOSystem.getActiveContext().getSearch().findRecords(q);
 	}
@@ -193,16 +182,10 @@ public class EventUtil {
 			q.field(FieldNames.FIELD_TYPE, eventType);
 		}
 		BaseRecord lastEvt = null;
-		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_EVENT_START);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING);
-			q.getRequest().addAll(Arrays.asList(EVENT_QUERY_FIELDS));
-			q.setRequestRange(0L, 1);
-			lastEvt = IOSystem.getActiveContext().getSearch().findRecord(q);
-		}
-		catch(ModelNotFoundException | FieldException | ValueException e) {
-			logger.error(e);
-		}
+		q.setSort(OlioFieldNames.FIELD_EVENT_START, OrderEnumType.DESCENDING);
+		q.getRequest().addAll(Arrays.asList(EVENT_QUERY_FIELDS));
+		q.setRequestRange(0L, 1);
+		lastEvt = IOSystem.getActiveContext().getSearch().findRecord(q);
 		return lastEvt;
 	}
 	public static BaseRecord getLastEpochEvent(OlioContext ctx) {
@@ -212,17 +195,11 @@ public class EventUtil {
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_EVENT, FieldNames.FIELD_GROUP_ID, world.get(OlioFieldNames.FIELD_EVENTS_ID));
 		q.field(OlioFieldNames.FIELD_EPOCH, true);
 		BaseRecord epoch = null;
-		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_EVENT_START);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING);
-			q.requestCommonFields();
-			q.getRequest().addAll(Arrays.asList(EVENT_QUERY_FIELDS));
-			q.setRequestRange(0L, 1);
-			epoch = IOSystem.getActiveContext().getSearch().findRecord(q);
-		}
-		catch(ModelNotFoundException | FieldException | ValueException e) {
-			logger.error(e);
-		}
+		q.setSort(OlioFieldNames.FIELD_EVENT_START, OrderEnumType.DESCENDING);
+		q.requestCommonFields();
+		q.getRequest().addAll(Arrays.asList(EVENT_QUERY_FIELDS));
+		q.setRequestRange(0L, 1);
+		epoch = IOSystem.getActiveContext().getSearch().findRecord(q);
 		return epoch;
 	}
 	public static void addProgressMS(BaseRecord event, long ms) {

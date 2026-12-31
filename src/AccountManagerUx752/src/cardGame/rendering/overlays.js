@@ -196,8 +196,7 @@ export async function openGalleryPicker(card) {
             let q = client.newQuery("data.data");
             q.field("groupId", groupId);
             q.range(0, 100);
-            q.sort("createdDate");
-            q.order("descending");
+            q.sort("createdDate", "descending");
             let qr = await page.search(q);
             if (qr && qr.results) {
                 return qr.results.filter(r => r.contentType && r.contentType.match(/^image\//i));

@@ -182,8 +182,7 @@ const LLMConnector = {
             let q = am7client.newQuery("system.connection");
             q.entity.request = CONNECTION_FIELDS.slice();
             q.field("groupId", dir.id);
-            q.sort("id");
-            q.order("ascending");
+            q.sort("id", "ascending");
             q.range(0, 50);
             q.cache(false);
             let qr = await page.search(q);

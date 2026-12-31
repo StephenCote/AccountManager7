@@ -91,7 +91,8 @@ Always `"schema":"io.query"` — the bare `"schema":"query"` fails model lookup 
 | `startRecord` | Pagination offset (0-based) |
 | `recordCount` | Page size |
 | `fields` | Array of field conditions (filters) |
-| `order` | Sort order specification |
+| `sort` | ORDER BY keys: list of `{field, order}` (`io.sort`); invalid entries are logged and dropped — see `model-api.md` "Query sort" |
+| `randomOrder` | `true` for ORDER BY random() (replaces the old `sortField:"random()"`) |
 
 **Field Condition Properties**:
 

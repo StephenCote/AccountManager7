@@ -253,8 +253,7 @@ public final class PbRetentionUtil {
 		/// read is counted and named, never swept blind.
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_BOOK, FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, OlioFieldNames.FIELD_PB_SLUG});
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		q.setRequestRange(0, ORG_BOOK_CAP);
 		q.setCache(false);
 		BaseRecord[] rows = null;
@@ -331,8 +330,7 @@ public final class PbRetentionUtil {
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_ARTIFACT, OlioFieldNames.FIELD_PB_PRODUCED_BY_NODE, node);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, PbGraphUtil.orgId(node));
 		q.setRequest(PbArtifactUtil.artifactRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_REVISION);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(OlioFieldNames.FIELD_PB_REVISION, OrderEnumType.ASCENDING);
 		q.setCache(false);
 		BaseRecord[] recs = IOSystem.getActiveContext().getAccessPoint().list(user, q).getResults();
 		return (recs != null ? PbGraphUtil.restoreSchema(new ArrayList<>(Arrays.asList(recs)), OlioModelNames.MODEL_PB_ARTIFACT)

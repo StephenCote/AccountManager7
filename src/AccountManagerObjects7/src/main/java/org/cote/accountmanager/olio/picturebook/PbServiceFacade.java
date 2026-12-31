@@ -2501,8 +2501,7 @@ public class PbServiceFacade {
 		q.field(OlioFieldNames.FIELD_PB_CREATED_BY_OBJECT_ID, userObjectId);
 		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID });
 		q.setCache(false);
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		/// "NOT bookType = 'CHAPBOOK'" also drops a SQL-NULL bookType (IS_NULL is not implemented by StatementUtil).
 		/// Measured 2026-10-18 on am7db and the Docker stack DB: no NULL rows; rows from before the column existed
 		/// hold the literal UNKNOWN. A NULL row would be missing from this list, not mis-typed.
@@ -3389,8 +3388,7 @@ public class PbServiceFacade {
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_PB_BOOK, OlioFieldNames.FIELD_PB_SERIES, series);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, OlioFieldNames.FIELD_PB_CHAPTER });
-		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_CHAPTER);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(OlioFieldNames.FIELD_PB_CHAPTER, OrderEnumType.ASCENDING);
 		if(cap > 0) {
 			q.setRequestRange(0L, cap + 1);
 		}

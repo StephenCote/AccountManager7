@@ -194,11 +194,15 @@ test.describe('Chat conversation labels do not bleed between sessions', () => {
             await page.waitForTimeout(800);
         }
 
-        // Open the sessions sidebar
-        let sessionsBtn = page.locator('button[title="Sessions"]');
-        await expect(sessionsBtn).toBeVisible({ timeout: 10000 });
-        await sessionsBtn.click();
-        await page.waitForTimeout(800);
+        // The sessions sidebar is open by default since the 2026-12-23 chat UX update (chat.js `sessionsOpen = true`;
+        // the toggle reads "Hide sessions" while open, "Sessions" while collapsed). Open it only if it is collapsed.
+        let sessionsToggle = page.locator('[data-testid="chat-sessions-toggle"]');
+        await expect(sessionsToggle).toBeVisible({ timeout: 10000 });
+        if ((await sessionsToggle.getAttribute('title')) === 'Sessions') {
+            await sessionsToggle.click();
+            await page.waitForTimeout(800);
+        }
+        await expect(page.locator('input[placeholder="Filter sessions..."]')).toBeVisible({ timeout: 10000 });
 
         // Helper: click a session by its name in the sidebar
         async function clickSession(name) {
@@ -210,7 +214,8 @@ test.describe('Chat conversation labels do not bleed between sessions', () => {
 
         // Helper: send a chat message and wait for the response to stream in
         async function sendMessage(text) {
-            let input = page.locator('input[name="chatmessage"]');
+            // A textarea since the 2026-12-23 chat UX update (chat.js renders m("textarea", {name: "chatmessage"})).
+            let input = page.locator('textarea[name="chatmessage"]');
             await expect(input).toBeVisible({ timeout: 5000 });
             await input.fill(text);
             await input.press('Enter');
@@ -247,6 +252,9 @@ test.describe('Chat conversation labels do not bleed between sessions', () => {
         console.log('Session A (revisit): ', JSON.stringify(labelsA_after));
 
         // ── Assertions
+        // Guard against a vacuous pass: with no labels found, the bleed check below would pass trivially.
+        expect(labelsA_after.length, 'session A bubble labels found after revisiting').toBeGreaterThan(0);
+        expect(labelsB.length, 'session B bubble labels found').toBeGreaterThan(0);
         // sessA should NEVER show Sarah/Jane (those belong to sessB's config)
         let sarahJaneInA = labelsA_after.some(l => /Sarah|Jane/.test(l));
         expect(sarahJaneInA, 'Session A must not show Session B character names').toBe(false);

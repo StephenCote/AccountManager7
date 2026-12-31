@@ -451,8 +451,7 @@ async function selectReferenceImage(inst, cinst, isCharPerson) {
             q.field('groupId', portrait.groupId);
             q.entity.request.push('id', 'objectId', 'name', 'groupId', 'groupPath', 'contentType');
             q.range(0, 100);
-            q.sort('createdDate');
-            q.order('descending');
+            q.sort('createdDate', 'descending');
             let qr = await page.search(q);
             if (qr && qr.results) {
                 galleryImages = qr.results.filter(function (r) { return r.contentType && r.contentType.match(/^image\//i); });
@@ -463,8 +462,7 @@ async function selectReferenceImage(inst, cinst, isCharPerson) {
         q.field('groupId', inst.entity.groupId);
         q.entity.request.push('id', 'objectId', 'name', 'groupId', 'groupPath', 'contentType');
         q.range(0, 100);
-        q.sort('createdDate');
-        q.order('descending');
+        q.sort('createdDate', 'descending');
         let qr = await page.search(q);
         if (qr && qr.results) {
             galleryImages = qr.results.filter(function (r) { return r.contentType && r.contentType.match(/^image\//i); });

@@ -265,6 +265,64 @@ BaseRecord person = IOSystem.getActiveContext().getSearch().findRecord(q);
   minimal projection) and need full data. It builds a query from the record's id/objectId/urn,
   applies `OlioUtil.planMost(query)`, and returns a new fully-populated record.
 
+## Query sort: a list of `io.sort` entries (KI-118, 2026-12-30)
+
+`io.query.sortField` and `io.query.order` are **gone**. A query's ORDER BY is `io.query.sort`, a list of `io.sort`
+`{field, order}` entries rendered in list order, plus `io.query.randomOrder` (boolean, takes precedence). The old
+single caller-supplied string was concatenated into SQL; the list is validated entry by entry.
+
+```java
+q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);          // replace the list with one key
+q.addSort("importance", OrderEnumType.DESCENDING)                  // append keys: importance DESC, id DESC
+ .addSort(FieldNames.FIELD_ID, OrderEnumType.DESCENDING);
+q.setRandomOrder(true);                                             // was sortField "random()"
+```
+```json
+POST /rest/model/search
+{ "schema":"io.query", "type":"data.data", "startRecord":0, "recordCount":25,
+  "sort":[{"field":"description","order":"ascending"},{"field":"name","order":"descending"}],
+  "fields":[{"name":"groupId","comparator":"equals","value":42}] }
+```
+Ux752: `q.sort(field, order)` replaces, `q.addSort(field, order)` appends, `q.random(true)`; `q.order()` no longer exists.
+
+**What renders** (`StatementUtil.getSortClause` / `getSortRejection`): an entry is emitted as `alias.<getColumnName(field)>
+ASC|DESC` only if the field is an identifier, an exact field of the query type, not ephemeral / virtual / referenced /
+participation / foreign / encrypted, and of a scalar type (string, enum, int, long, double, boolean, timestamp, zonetime,
+calendar). The direction comes from the enum, never from text. Anything else is logged at WARN
+(`Rejected sort entry for <type>: '<field>' (<reason>)`) and **dropped** — the query still runs, falling back to the
+model's default order (`ModelSchema.sortField`, which goes through the same validator) or no ORDER BY. A wrong field
+name therefore gives you an unsorted (or default-sorted) result, not an error: check the log.
+
+Other consequences:
+- **LIMIT no longer needs `order`.** `startRecord >= 0 && recordCount > 0` is enough. (Before, a REST body without
+  `order` got no LIMIT at all.)
+- **The cache key carries the whole list** (`QueryUtil.sortKey`: `field:asc|field:desc`, `rand`, or `*`).
+  `addSort` / `setSort` release a query's memoized key.
+- **`FileSearch` sorts on every entry, with direction.** `FieldUtil.compareTo(c, f)` compares `f` against `c` (the
+  reverse of `Comparable`; `RuleUtil` depends on it), so the pre-KI-118 single-key FileSearch "ascending" sort was in
+  fact descending. `FileSearch.sortRecords` swaps the operands.
+- **A stale client sending `sortField`/`order`** gets `Invalid field: io.query.sortField` from the deserializer and an
+  unsorted/default-sorted result; the text never reaches SQL (`TestModelSearchSortRest.legacySortFieldAndOrderAreIgnored`).
+
+- **Rejection logging is bounded and sanitized.** At most 10 rejected entries per query are logged one by one
+  (`StatementUtil.MAX_LOGGED_SORT_REJECTIONS`), then one `Rejected sort entry count for <type>: N total` line; the echoed
+  text has control characters replaced by `?` (`truncateForLog`), so an entry cannot forge a log line.
+- **The cache key escapes entry text** (`\ : | !`; a null field is `!`, a null entry `!!`), so one entry's text cannot
+  reproduce another list's key. `setRandomOrder` releases the memoized key like `addSort`/`setSort`/`clearSort`.
+- `FileSearch` sorts a missing field or null value as the smallest value (first ascending), keeping the comparator total.
+
+**`io.query.alias` is client-settable — only an identifier is kept (security review of KI-118, 2026-12-30).** The field
+is `ephemeral`, but *ephemeral does not mean server-only*: the deserializer accepts it from a `/rest/model/search` body,
+and `StatementUtil.getAlias` used to return it raw into `FROM <table> <alias>`, every `alias.column` and the ORDER BY.
+Measured before the fix: `"alias":"dada1, (select pg_sleep(5)) zz"` produced `… FROM A7_data_data_0_1 dada1, (select
+pg_sleep(5)) zz WHERE …` as a non-admin user. Now a supplied alias must match `^[A-Za-z][A-Za-z0-9_]{0,59}$` or it is
+logged (`Rejected query alias for <type>`) and replaced by a generated one (the only aliases the code itself produces).
+**General rule: no `io.query` field may reach SQL text except through a validator** — check any new one (or any loosened
+check) against this.
+
+Tests: `TestQuerySort` (Objects7; asserts on the generated SQL, incl. `clientAliasIsNeverSplicedIntoSql`),
+`TestModelSearchSortRest` (Service7, incl. `hostileAliasIsReplacedNotInjected`), `querySort.test.js` (Ux752).
+
 ## Typed query field values
 
 **The rule is general: a query condition's value must match the field's `FieldEnumType`, or the

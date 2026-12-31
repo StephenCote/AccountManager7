@@ -123,8 +123,7 @@ public class TestPbMigrationSweep extends BaseTest {
 		Query q = QueryUtil.createQuery(ModelNames.MODEL_GROUP, FieldNames.FIELD_PARENT_ID, pbDirId);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING.toString());
+			q.setSort(FieldNames.FIELD_ID, OrderEnumType.DESCENDING);
 		} catch (Exception e) {
 			logger.warn("Could not set sort order on PB1 book group query: " + e.getMessage());
 		}

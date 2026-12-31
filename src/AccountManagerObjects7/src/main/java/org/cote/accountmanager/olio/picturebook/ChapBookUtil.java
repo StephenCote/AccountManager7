@@ -25,6 +25,7 @@ import org.cote.accountmanager.olio.picturebook.PictureBookProgressNotifier;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.schema.type.OrderEnumType;
 import org.cote.accountmanager.schema.type.PbCompositionSourceEnumType;
 import org.cote.accountmanager.schema.type.PbNodeStatusEnumType;
 import org.cote.accountmanager.schema.type.PbNodeTypeEnumType;
@@ -1202,8 +1203,7 @@ public class ChapBookUtil {
 			OlioFieldNames.FIELD_PB_BOOK
 		});
 		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-			q.set(FieldNames.FIELD_ORDER, "ASCENDING");
+			q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		} catch (Exception ignored) {}
 
 		org.cote.accountmanager.io.QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
@@ -1237,8 +1237,7 @@ public class ChapBookUtil {
 		q.setRequest(req.toArray(new String[0]));
 		q.setCache(false);
 		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-			q.set(FieldNames.FIELD_ORDER, "ASCENDING");
+			q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		} catch (Exception ignored) {}
 		org.cote.accountmanager.io.QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
 		BaseRecord[] results = (qr != null) ? qr.getResults() : null;

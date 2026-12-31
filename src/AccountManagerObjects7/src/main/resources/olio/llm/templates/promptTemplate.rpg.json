@@ -65,6 +65,7 @@
 		{
 			"sectionName": "rules",
 			"role": "system",
+			"condition": "systemCharacter||rating==AO||rating==RC",
 			"lines": [
 				"RULES:"
 			],

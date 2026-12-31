@@ -448,8 +448,7 @@ public final class PbStyleResolver {
 		q.field(OlioFieldNames.FIELD_PB_SCOPE, PbStyleScopeEnumType.LIBRARY.toString());
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
 		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME});
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		q.setRequestRange(0L, 1);
 		q.setCache(false);
 		QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);

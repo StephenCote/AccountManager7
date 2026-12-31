@@ -235,8 +235,7 @@ public final class PbGenderUtil {
 	private static int scanGenderRows(Query q, String token, int limit) throws org.cote.accountmanager.exceptions.ReaderException {
 		q.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_NAME, FieldNames.FIELD_GENDER });
 		q.setRequestRange(0, limit);
-		q.setValue(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 		QueryResult qr = IOSystem.getActiveContext().getSearch().find(q);
 		if (qr == null || qr.getResults() == null) return 0;
 		int flags = 0;

@@ -3148,9 +3148,15 @@
           "maxLength": 16
         },
         {
-          "name": "sortField",
-          "type": "string",
-          "maxLength": 32
+          "name": "sort",
+          "type": "list",
+          "baseType": "model",
+          "baseModel": "io.sort"
+        },
+        {
+          "name": "randomOrder",
+          "type": "boolean",
+          "default": false
         },
         {
           "name": "startRecord",
@@ -3159,12 +3165,6 @@
         {
           "name": "recordCount",
           "type": "int"
-        },
-        {
-          "name": "order",
-          "baseClass": "org.cote.accountmanager.schema.type.OrderEnumType",
-          "type": "enum",
-          "maxLength": 16
         },
         {
           "name": "queryKey",
@@ -3269,6 +3269,27 @@
           "type": "boolean",
           "ephemeral": true,
           "description": "For some reason, inheriting from 'debug' leads to a stackover flow, likely due to how query is used to initially lookup models loaded into the system"
+        }
+      ]
+    },
+    {
+      "name": "io.sort",
+      "ioConstraints": [
+        "unknown"
+      ],
+      "fields": [
+        {
+          "name": "field",
+          "type": "string",
+          "required": true,
+          "maxLength": 64
+        },
+        {
+          "name": "order",
+          "baseClass": "org.cote.accountmanager.schema.type.OrderEnumType",
+          "type": "enum",
+          "default": "ASCENDING",
+          "maxLength": 16
         }
       ]
     },

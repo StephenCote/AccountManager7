@@ -45,9 +45,17 @@
 		"maxLength": 16
 	},
 	{
-		"name": "sortField",
-		"type": "string",
-		"maxLength": 32
+		"name": "sort",
+		"type": "list",
+		"baseType": "model",
+		"baseModel": "io.sort",
+		"description": "ORDER BY keys, in order. Each entry is validated against the query type; invalid entries are dropped (KI-118)."
+	},
+	{
+		"name": "randomOrder",
+		"type": "boolean",
+		"default": false,
+		"description": "ORDER BY random(). Takes precedence over sort."
 	},
 	{
 		"name": "startRecord",
@@ -56,12 +64,6 @@
 	{
 		"name": "recordCount",
 		"type": "int"
-	},
-	{
-		"name": "order",
-		"baseClass": "org.cote.accountmanager.schema.type.OrderEnumType",
-		"type": "enum",
-		"maxLength": 16
 	},
 	{
 		"name": "queryKey",

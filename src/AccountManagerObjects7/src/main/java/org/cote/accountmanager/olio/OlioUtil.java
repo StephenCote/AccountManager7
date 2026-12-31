@@ -275,8 +275,7 @@ public class OlioUtil {
 		try {
 			query.setRequestRange(0, count);
 			query.set(FieldNames.FIELD_CACHE, false);
-			query.set(FieldNames.FIELD_SORT_FIELD, "random()");
-			query.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING);
+			query.setRandomOrder(true);
 			qr = IOSystem.getActiveContext().getSearch().find(query);
 		} catch (ReaderException | FieldException | ValueException | ModelNotFoundException e) {
 			logger.error(e);

@@ -20,6 +20,7 @@ import org.cote.accountmanager.model.field.FieldType;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.schema.type.OrderEnumType;
 
 public class FileSearch extends SearchBase {
 	public static final Logger logger = LogManager.getLogger(FileSearch.class);
@@ -48,23 +49,7 @@ public class FileSearch extends SearchBase {
 			logger.error(e);
 		}
 
-		if(query.hasField(FieldNames.FIELD_SORT_FIELD)) {
-			String sortField = query.get(FieldNames.FIELD_SORT_FIELD);
-			if(sortField != null) {
-				List<BaseRecord> qrecs = Arrays.asList(recs);
-				qrecs.sort((f1, f2) -> {
-					int comp = 0;
-					if(f1.hasField(sortField) && f2.hasField(sortField)) {
-						FieldType ft1 = f1.getField(sortField);
-						FieldType ft2 = f2.getField(sortField);
-						comp = ft1.compareTo(ft2);
-					}
-
-					return comp;
-				});
-				recs = qrecs.toArray(new BaseRecord[0]);
-			}
-		}
+		recs = sortRecords(query, recs);
 		
 		long startRecord = query.get(FieldNames.FIELD_START_RECORD);
 		int istart = Math.toIntExact(startRecord);
@@ -99,6 +84,66 @@ public class FileSearch extends SearchBase {
 		return res;
 	}
 	
+	/// KI-118: multi-key, direction-aware in-memory sort over the same validated entries the SQL path renders
+	/// (StatementUtil.getSortRejection). randomOrder shuffles. Previously a single key that ignored the order.
+	public static BaseRecord[] sortRecords(Query query, BaseRecord[] recs) {
+		if(recs.length < 2) {
+			return recs;
+		}
+		List<BaseRecord> qrecs = new ArrayList<>(Arrays.asList(recs));
+		if(query.hasField(FieldNames.FIELD_RANDOM_ORDER) && (boolean)query.get(FieldNames.FIELD_RANDOM_ORDER)) {
+			java.util.Collections.shuffle(qrecs);
+			return qrecs.toArray(new BaseRecord[0]);
+		}
+		if(!query.hasField(FieldNames.FIELD_SORT)) {
+			return recs;
+		}
+		List<BaseRecord> sorts = query.get(FieldNames.FIELD_SORT);
+		List<String> fields = new ArrayList<>();
+		List<Boolean> desc = new ArrayList<>();
+		int rejected = 0;
+		for(BaseRecord s : sorts) {
+			String f = (s != null && s.hasField(FieldNames.FIELD_SORT_ENTRY_FIELD) ? s.get(FieldNames.FIELD_SORT_ENTRY_FIELD) : null);
+			String reason = org.cote.accountmanager.io.db.StatementUtil.getSortRejection(query.getType(), f);
+			if(reason != null) {
+				org.cote.accountmanager.io.db.StatementUtil.logSortRejection(query.getType(), f, reason, ++rejected);
+				continue;
+			}
+			fields.add(f);
+			desc.add(s.hasField(FieldNames.FIELD_ORDER) && s.getEnum(FieldNames.FIELD_ORDER) == OrderEnumType.DESCENDING);
+		}
+		org.cote.accountmanager.io.db.StatementUtil.logSortRejectionTotal(query.getType(), rejected);
+		if(fields.isEmpty()) {
+			return recs;
+		}
+		qrecs.sort((f1, f2) -> {
+			for(int i = 0; i < fields.size(); i++) {
+				String sf = fields.get(i);
+				int comp = 0;
+				/// A missing field or a null value sorts as the smallest value (first ascending, last descending), so the
+				/// comparator stays a total order; returning 0 for "missing" broke transitivity (TimSort may throw).
+				Object v1 = (f1.hasField(sf) ? f1.get(sf) : null);
+				Object v2 = (f2.hasField(sf) ? f2.get(sf) : null);
+				if(v1 == null || v2 == null) {
+					comp = (v1 == null ? (v2 == null ? 0 : -1) : 1);
+				}
+				else {
+					FieldType ft1 = f1.getField(sf);
+					FieldType ft2 = f2.getField(sf);
+					/// FieldUtil.compareTo(c, f) compares f against c - the reverse of Comparable's convention - and
+					/// RuleUtil depends on that, so swap the operands here rather than change FieldUtil. Before KI-118
+					/// this comparator used ft1.compareTo(ft2) and its "ascending" sort was in fact descending.
+					comp = ft2.compareTo(ft1);
+				}
+				if(comp != 0) {
+					return (desc.get(i) ? -comp : comp);
+				}
+			}
+			return 0;
+		});
+		return qrecs.toArray(new BaseRecord[0]);
+	}
+
 	protected BaseRecord[] findByIndex(IndexEntry[] entries) throws ReaderException {
 		List<BaseRecord> records = new ArrayList<>();
 		if(entries.length == 0) {

@@ -95,7 +95,7 @@ async function pickerPage1Names(ctx, dir) {
                 { comparator: 'equals', name: 'organizationId', value: dir.organizationId },
                 { comparator: 'equals', name: 'groupId', value: dir.id }
             ],
-            order: 'ascending', comparator: 'group_and', recordCount: 10, startRecord: 0, sortField: 'name',
+            comparator: 'group_and', recordCount: 10, startRecord: 0, sort: [{ field: 'name', order: 'ascending' }],
             cache: true,
             request: ['contentType', 'organizationId', 'groupId', 'groupPath', 'organizationId', 'groupId', 'name',
                 'id', 'urn', 'objectId', 'ownerId', 'id', 'objectId', 'ownerId', 'organizationId', 'organizationId',

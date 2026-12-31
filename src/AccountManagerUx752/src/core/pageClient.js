@@ -1044,8 +1044,7 @@ const page = {
             let q = am7client.newQuery('data.data');
             q.field('groupId', galleryGroupId);
             q.range(start, pageSize);
-            q.sort('modifiedDate');
-            q.order('descending');
+            q.sort('modifiedDate', 'descending');
             q.cache(false);
             let qr = await pageSearch(q);
             loading = false;

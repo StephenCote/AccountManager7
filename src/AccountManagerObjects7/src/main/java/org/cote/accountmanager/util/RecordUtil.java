@@ -900,8 +900,7 @@ public class RecordUtil {
     public Query getLatestReferenceQuery(BaseRecord ref, String modelName) {
 		Query query = QueryUtil.createQuery(modelName, FieldNames.FIELD_REFERENCE_TYPE, ref.getSchema());
 		try {
-			query.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_CREATED_DATE);
-			query.set(FieldNames.FIELD_ORDER, OrderEnumType.DESCENDING);
+			query.setSort(FieldNames.FIELD_CREATED_DATE, OrderEnumType.DESCENDING);
 			query.field(FieldNames.FIELD_REFERENCE_ID, ref.get(FieldNames.FIELD_ID));
 			query.set(FieldNames.FIELD_RECORD_COUNT, 1);
 		} catch (FieldException | ValueException | ModelNotFoundException e) {

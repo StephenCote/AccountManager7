@@ -538,9 +538,11 @@ public class TestChatGoldenWire extends BaseTest {
 		for (String f : fillers) {
 			assertNotNull(MemoryUtil.createMemory(fx.user, f, f, MemoryTypeEnumType.FACT, 3, "am7://test/golden/" + fx.sfx, "golden-" + fx.sfx, fx.sysChar, fx.usrChar));
 		}
+		/// Importance 2 < the fillers' 3: the pair/character layers select importance DESC, id DESC (KI-117), so this is what
+		/// keeps the ledger out of them and reachable only by similarity.
 		String ledger = "Senna told Stephen the lighthouse keeper's ledger was forged, and that the real ledger is buried "
 			+ "under the third flagstone of the chapel floor, wrapped in oilcloth.";
-		assertNotNull(MemoryUtil.createMemory(fx.user, ledger, ledger.substring(0, 100) + "...", MemoryTypeEnumType.FACT, 9, "am7://test/golden/" + fx.sfx, "golden-" + fx.sfx, fx.sysChar, fx.usrChar));
+		assertNotNull(MemoryUtil.createMemory(fx.user, ledger, ledger.substring(0, 100) + "...", MemoryTypeEnumType.FACT, 2, "am7://test/golden/" + fx.sfx, "golden-" + fx.sfx, fx.sysChar, fx.usrChar));
 		fx.config(c -> {
 			c.setValue("memoryBudget", 200);
 			c.setValue("memoryInjectionStyle", "systemSection");

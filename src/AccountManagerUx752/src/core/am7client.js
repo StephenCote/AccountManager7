@@ -319,7 +319,7 @@ import { requestErrorText } from './requestError.js';
 				schema: "io.query",
 				type: m,
 				fields: [],
-				order: 'ascending',
+				sort: [],
 				comparator: "group_and",
 				recordCount: 10,
 				cache: true,
@@ -341,17 +341,31 @@ import { requestErrorText } from './requestError.js';
 			q.entity.recordCount = parseInt(c);
 		};
 
-		q.sort = function(s){
-			if(s != undefined){
-				q.entity.sortField = s;
+		// KI-118: io.query.sort is a list of io.sort {field, order}. The server validates every entry against the
+		// model and drops anything that is not a sortable column, so these only shape the request.
+		// sort(field, order) replaces the list with one key; addSort appends another key.
+		q.sort = function(field, order){
+			if(field != undefined && field !== ''){
+				q.entity.sort = [{ field, order: (order || 'ascending') }];
 			}
-			return s;
-		}
-		q.order = function(o){
-			if(o != undefined){
-				q.entity.order = o;
+			return q.entity.sort;
+		};
+		q.addSort = function(field, order){
+			if(!Array.isArray(q.entity.sort)) q.entity.sort = [];
+			if(field != undefined && field !== ''){
+				q.entity.sort.push({ field, order: (order || 'ascending') });
 			}
-			return q.entity.order;
+			return q.entity.sort;
+		};
+		q.random = function(b){
+			q.entity.randomOrder = (b !== false);
+		};
+		q.sortKey = function(){
+			if(q.entity.randomOrder) return 'rand';
+			// Field text escaped (\ : | !) like the server's QueryUtil.sortKey, so one entry cannot reproduce another list's key.
+			let esc = f => (f == null ? '!' : String(f).replace(/[\\:|!]/g, c => '\\' + c));
+			let s = (q.entity.sort || []).map(e => (e ? esc(e.field) + ':' + (e.order || 'ascending') : '!!')).join('|');
+			return s.length ? s : '*';
 		};
 		q.field = function(name, value){
 			let fld = {
@@ -371,9 +385,8 @@ import { requestErrorText } from './requestError.js';
 			if(!r.length) r = "*";
 			let k = [
 				q.entity.type,
-				q.entity.order,
 				q.entity.limit || false,
-				q.entity.sortField || "id",
+				q.sortKey(),
 				q.entity.startRecord || 0,
 				q.entity.recordCount || 10,
 				am7model._page?.user?.objectId || "000",

@@ -1245,8 +1245,7 @@ public final class SystemCheckUtil {
 
 	private static void setSort(Query q) {
 		try {
-			q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
-			q.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+			q.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 		}
 		catch(Exception e) {
 			logger.error(e);

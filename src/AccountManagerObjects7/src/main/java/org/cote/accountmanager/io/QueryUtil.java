@@ -78,12 +78,7 @@ public class QueryUtil {
 
 	public synchronized static String key(BaseRecord query) {
 		String type = query.get(FieldNames.FIELD_TYPE);
-		String order = query.get(FieldNames.FIELD_ORDER);
-
-		String sortBy = query.get(FieldNames.FIELD_SORT_FIELD);
-		if(sortBy == null) {
-			sortBy = FieldNames.FIELD_ID;
-		}
+		String sortBy = sortKey(query);
 		String actorId = query.get(FieldNames.FIELD_CONTEXT_USER_OBJECT_ID);
 
 		if(actorId == null) {
@@ -114,7 +109,36 @@ public class QueryUtil {
 		String hcF = (havingClause != null ? havingClause : "*");
 		String pF = planKey(query);
 
-		return (actorId + "-" + type + "-" + "-" + sortBy + "-" + order.toLowerCase().substring(0, 3) + "-" + startIndex + "-" + count + " [" + jF + "] [" + reqF + "] [" + gcF + "] [" + hcF + "]" + (pF.length() > 0 ? " {" + pF + "}" : "") + " " + fieldKey(query));
+		return (actorId + "-" + type + "-" + "-" + sortBy + "-" + startIndex + "-" + count + " [" + jF + "] [" + reqF + "] [" + gcF + "] [" + hcF + "]" + (pF.length() > 0 ? " {" + pF + "}" : "") + " " + fieldKey(query));
+	}
+
+	/// KI-118: every sort entry, in order, as field:asc|field:desc (an entry's raw text is only ever a cache-key
+	/// component, never SQL), or "rand" for randomOrder, or "*" for none. The field text is escaped ('\' ':' '|' '!'), a null
+	/// field is "!" and a null entry is "!!", so entry text cannot reproduce another list's key (security review F1);
+	/// an equal list always yields the same key.
+	public static String sortKey(BaseRecord query) {
+		if(query.hasField(FieldNames.FIELD_RANDOM_ORDER) && (boolean)query.get(FieldNames.FIELD_RANDOM_ORDER)) {
+			return "rand";
+		}
+		if(!query.hasField(FieldNames.FIELD_SORT)) {
+			return "*";
+		}
+		List<BaseRecord> sorts = query.get(FieldNames.FIELD_SORT);
+		if(sorts == null || sorts.isEmpty()) {
+			return "*";
+		}
+		List<String> keys = new ArrayList<>();
+		for(BaseRecord s : sorts) {
+			if(s == null) {
+				keys.add("!!");
+				continue;
+			}
+			String f = (s.hasField(FieldNames.FIELD_SORT_ENTRY_FIELD) ? s.get(FieldNames.FIELD_SORT_ENTRY_FIELD) : null);
+			OrderEnumType o = (s.hasField(FieldNames.FIELD_ORDER) ? s.getEnum(FieldNames.FIELD_ORDER) : null);
+			String ef = (f == null ? "!" : f.replace("\\", "\\\\").replace(":", "\\:").replace("|", "\\|").replace("!", "\\!"));
+			keys.add(ef + ":" + (o == OrderEnumType.DESCENDING ? "desc" : "asc"));
+		}
+		return String.join("|", keys);
 	}
 
 	/// Sub-plans change what a nested foreign model projects without changing the top-level request list,
@@ -229,7 +253,6 @@ public class QueryUtil {
 		try {
 			query = new Query(IOSystem.getActiveContext().getFactory().newInstance(ModelNames.MODEL_QUERY));
 			query.set(FieldNames.FIELD_TYPE, records[0].getSchema());
-			query.set(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING);
 			createQueryGroup(query, query, records);
 			
 		} catch (FactoryException | FieldException | ValueException | ModelNotFoundException e) {
@@ -275,10 +298,10 @@ public class QueryUtil {
 			part.set(FieldNames.FIELD_JOIN_KEY, FieldNames.FIELD_PARTICIPATION_ID);
 			query.field(FieldNames.FIELD_ORGANIZATION_ID, actor.get(FieldNames.FIELD_ORGANIZATION_ID));
 			if(ms.hasField(FieldNames.FIELD_NAME)) {
-				query.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
+				query.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 			}
 			else if(ms.hasField(FieldNames.FIELD_ID)) {
-				query.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
+				query.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 			}
 		} catch (FieldException | ValueException | ModelNotFoundException e) {
 			logger.error(e);
@@ -299,10 +322,10 @@ public class QueryUtil {
 				query.field(FieldNames.FIELD_ORGANIZATION_ID, object.get(FieldNames.FIELD_ORGANIZATION_ID));
 			}
 			if(ms.hasField(FieldNames.FIELD_NAME)) {
-				query.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
+				query.setSort(FieldNames.FIELD_NAME, OrderEnumType.ASCENDING);
 			}
 			else if(ms.hasField(FieldNames.FIELD_ID)) {
-				query.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_ID);
+				query.setSort(FieldNames.FIELD_ID, OrderEnumType.ASCENDING);
 			}
 		} catch (FieldException | ValueException | ModelNotFoundException e) {
 			logger.error(e);

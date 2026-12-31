@@ -218,9 +218,11 @@ public class TestMemoryRecallNote extends BaseTest {
 			assertNotNull("filler memory", MemoryUtil.createMemory(user, f, f, MemoryTypeEnumType.FACT, 3,
 				"am7://test/recall/" + sfx, "recall-" + sfx, sys, usr));
 		}
-		/// Created last: beyond the pair/character layers' limit (memoryBudget 200 => 4 per layer).
+		/// Beyond the pair/character layers' limit (memoryBudget 200 => 4 per layer). Those layers select importance DESC,
+		/// id DESC (KI-117), so the ledger is reachable only by similarity because it is LESS important than the eight
+		/// fillers (2 < 3), not because it was created last.
 		assertNotNull("ledger memory", MemoryUtil.createMemory(user, LEDGER, LEDGER.substring(0, 100) + "...",
-			MemoryTypeEnumType.FACT, 9, "am7://test/recall/" + sfx, "recall-" + sfx, sys, usr));
+			MemoryTypeEnumType.FACT, 2, "am7://test/recall/" + sfx, "recall-" + sfx, sys, usr));
 
 		BaseRecord cfg = OlioTestUtil.getOllamaOpenAIConfig(user, "Recall Cfg " + sfx, testProperties);
 		assertNotNull("chatConfig could not be created on the resolved route", cfg);

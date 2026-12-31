@@ -106,16 +106,13 @@ public class ScimGroupService {
 			long amStartIndex = startIndex - 1;
 			q.setRequestRange(amStartIndex, count);
 
-			try {
-				if (sortBy != null) {
-					String mappedField = new ScimFilterParser(ModelNames.MODEL_GROUP).mapScimAttribute(sortBy);
-					q.set(FieldNames.FIELD_SORT_FIELD, mappedField);
-				} else {
-					q.set(FieldNames.FIELD_SORT_FIELD, FieldNames.FIELD_NAME);
-				}
-				q.set(FieldNames.FIELD_ORDER, "descending".equalsIgnoreCase(sortOrder) ? OrderEnumType.DESCENDING : OrderEnumType.ASCENDING);
-			} catch (FieldException | ValueException | ModelNotFoundException e) {
-				logger.warn("Sort configuration error: " + e.getMessage());
+			/// KI-118: one io.sort entry. The mapped attribute is validated against the model when the statement is built;
+			/// an unmapped or non-column attribute is logged and dropped there, never spliced into SQL.
+			OrderEnumType scimOrder = ("descending".equalsIgnoreCase(sortOrder) ? OrderEnumType.DESCENDING : OrderEnumType.ASCENDING);
+			if (sortBy != null) {
+				q.setSort(new ScimFilterParser(ModelNames.MODEL_GROUP).mapScimAttribute(sortBy), scimOrder);
+			} else {
+				q.setSort(FieldNames.FIELD_NAME, scimOrder);
 			}
 
 			QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(contextUser, q);

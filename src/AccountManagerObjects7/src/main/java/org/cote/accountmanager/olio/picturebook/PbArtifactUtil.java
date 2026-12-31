@@ -1067,8 +1067,7 @@ public class PbArtifactUtil {
 		q.field(OlioFieldNames.FIELD_PB_ROLE, ComparatorEnumType.EQUALS, role);
 		q.field(FieldNames.FIELD_ORGANIZATION_ID, PbGraphUtil.orgId(node));
 		q.setRequest(artifactRequest());
-		q.setValue(FieldNames.FIELD_SORT_FIELD, OlioFieldNames.FIELD_PB_REVISION);
-		q.setValue(FieldNames.FIELD_ORDER, OrderEnumType.ASCENDING.toString());
+		q.setSort(OlioFieldNames.FIELD_PB_REVISION, OrderEnumType.ASCENDING);
 		/// Uncached: setSelected re-reads immediately after writing, and every revision decision must see
 		/// the rows just created.
 		q.setCache(false);
