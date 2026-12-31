@@ -1443,10 +1443,9 @@ function renderCharactersTab() {
                     MemoryPanel.isFixing() ? "Customizing…" : "Customize"))
             ]));
         }
-    } else if (!chatCfg.system || !chatCfg.user) {
-        notes.push(m("div", { class: "text-xs rounded-md px-2 py-1.5 mb-3 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200", "data-testid": "chat-char-pair-warning" },
-            "Characters are only used when both are set — the " + (chatCfg.system ? "assistant" : "user") + " character is skipped until the " + (chatCfg.system ? "user" : "assistant") + " character is set too."));
     }
+    /// No "only used when both are set" note: since 2026-12-30 each character is used on its own, and the prompt
+    /// template's section conditions decide which character text appears (ChatWorkflowDesign.md §3.3).
     if (templateUsesCharacters() === false) {
         notes.push(m("div", { class: "text-xs rounded-md px-2 py-1.5 mb-3 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200", "data-testid": "chat-char-template-warning" },
             "This chat's prompt template" + (chatCfg.template.name ? " (\u201C" + chatCfg.template.name + "\u201D)" : "") + " doesn't use character fields, so characters have no effect on replies. Pick a template that does (e.g. memoryChat or rpg) in Settings."));

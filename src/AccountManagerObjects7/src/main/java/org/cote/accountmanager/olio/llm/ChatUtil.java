@@ -1897,6 +1897,8 @@ public class ChatUtil {
 	/// that user; and, when `character` is given (an attached olio.charPerson), only hits whose history row names
 	/// that character as its system or user character. A character's history across the user's own conversations
 	/// (and any shared with them) still comes through; another user's private conversation does not.
+	/// KI-116: the shared-grant case and the tag-only branch are untested; the per-candidate raw reads are the cost
+	/// hot spot (cache hints there).
 	static List<BaseRecord> authorizeChatHistoryHits(BaseRecord user, List<BaseRecord> hits, BaseRecord character, int limit) {
 		List<BaseRecord> out = new ArrayList<>();
 		Map<String, Boolean> readable = new HashMap<>();

@@ -4,7 +4,7 @@
 	"description": "Simple open chat template without character roleplay or episodes",
 	"templateVersion": 1,
 	"role": "system",
-	"sectionOrder": ["intro", "memory", "rules"],
+	"sectionOrder": ["intro", "memory", "rules", "generalRules"],
 	"sections": [
 		{
 			"sectionName": "intro",
@@ -27,6 +27,7 @@
 		{
 			"sectionName": "rules",
 			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"RULES:",
 				"${dynamicRules}"
@@ -34,23 +35,49 @@
 			"priority": 30
 		},
 		{
+			"sectionName": "generalRules",
+			"role": "system",
+			"condition": "!systemCharacter||!userCharacter",
+			"lines": [
+				"RULES:",
+				"${dynamicRules:censor,clarification}"
+			],
+			"priority": 35
+		},
+		{
 			"sectionName": "userIntro",
 			"role": "user",
+			"condition": "userCharacter",
 			"lines": [
-				"My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}.",
-				"${user.consent}"
+				"My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}."
 			],
 			"priority": 10
 		},
 		{
+			"sectionName": "userConsent",
+			"role": "user",
+			"lines": [
+				"${user.consent}"
+			],
+			"priority": 15
+		},
+		{
 			"sectionName": "assistantIntro",
 			"role": "assistant",
+			"condition": "systemCharacter",
 			"lines": [
-				"My name is ${system.firstName}, and I am a ${system.asg}.",
+				"My name is ${system.firstName}, and I am a ${system.asg}."
+			],
+			"priority": 10
+		},
+		{
+			"sectionName": "assistantIntroCommon",
+			"role": "assistant",
+			"lines": [
 				"${assistCensorWarn}",
 				"${firstSecondWho}"
 			],
-			"priority": 10
+			"priority": 15
 		}
 	]
 }

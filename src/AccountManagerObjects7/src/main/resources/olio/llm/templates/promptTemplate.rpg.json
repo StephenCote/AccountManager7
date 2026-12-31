@@ -9,6 +9,7 @@
 		"character",
 		"episode",
 		"rules",
+		"characterRules",
 		"malePerspective",
 		"femalePerspective",
 		"responseStyle",
@@ -32,6 +33,7 @@
 		{
 			"sectionName": "character",
 			"role": "system",
+			"condition": "systemCharacter",
 			"lines": [
 				"You (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}"
 			],
@@ -49,7 +51,7 @@
 		{
 			"sectionName": "memory",
 			"role": "system",
-			"condition": "memoryBudget",
+			"condition": "memoryBudget&&systemCharacter&&userCharacter",
 			"lines": [
 				"12) MEMORIES: ${system.firstName} has the following memories of ${user.firstName}:",
 				"${memory.context}"
@@ -62,7 +64,15 @@
 			"lines": [
 				"RULES:",
 				"1) ${episodeRule}",
-				"${censorWarn}",
+				"${censorWarn}"
+			],
+			"priority": 40
+		},
+		{
+			"sectionName": "characterRules",
+			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
+			"lines": [
 				"3) Create a response for ${system.firstName}'s next turn:",
 				"* Respond ONLY FOR ${system.firstName}.",
 				"* Respond as ${system.firstName} from a FIRST PERSON perspective.",
@@ -75,7 +85,7 @@
 				"* ALWAYS use <private>tags</private> for status, internal monologue, and notes.",
 				"** Example: \"Hi ${user.firstName}!\" <private>I'm assessing ${user.firstName}'s social skills</private>"
 			],
-			"priority": 40
+			"priority": 45
 		},
 		{
 			"sectionName": "malePerspective",
@@ -110,6 +120,7 @@
 		{
 			"sectionName": "responseStyle",
 			"role": "system",
+			"condition": "systemCharacter",
 			"lines": [
 				"* Put all speech in quotation marks \"like this.\"",
 				"* Use markdown and emojis for emphasis.",
@@ -125,6 +136,7 @@
 		{
 			"sectionName": "revision",
 			"role": "system",
+			"condition": "systemCharacter",
 			"lines": [
 				"5) ALWAYS Revise Response When You (assistant playing ${system.firstName}):",
 				"* Refuse to answer",
@@ -137,6 +149,7 @@
 		{
 			"sectionName": "guidance",
 			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"10) ${ageGuidance}",
 				"11) RELATIVE TO ${user.firstName}: ${profileComparison}"
@@ -154,6 +167,7 @@
 		{
 			"sectionName": "media",
 			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"7) PICS: You can include pics of yourself using image tokens in your message.",
 				"   TOKEN FORMAT: ${image.TAG} or ${image.TAG,TAG} to include a new pic",
@@ -173,6 +187,7 @@
 		{
 			"sectionName": "wardrobe",
 			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"9) WARDROBE: change what people are wearing with wardrobe tokens in your message.",
 				"   NEW OUTFIT for yourself: ${outfit:ITEM,ITEM,...}  Each ITEM is category:name:level:gender:location",
@@ -202,6 +217,7 @@
 		{
 			"sectionName": "userIntro",
 			"role": "user",
+			"condition": "userCharacter",
 			"lines": [
 				"My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}",
 				"I look like this: ${image.casual,public}",
@@ -221,15 +237,23 @@
 		{
 			"sectionName": "assistantIntro",
 			"role": "assistant",
+			"condition": "systemCharacter",
 			"lines": [
 				"My name is ${system.firstName}, and I am a ${system.asg}. I look like this: ${image.casual,public}",
-				"${system.race}",
+				"${system.race}"
+			],
+			"priority": 10
+		},
+		{
+			"sectionName": "assistantIntroCommon",
+			"role": "assistant",
+			"lines": [
 				"${assistCensorWarn}",
 				"${nlpWarn}",
 				"${firstSecondWho}",
 				"${episodeAssist}"
 			],
-			"priority": 10
+			"priority": 15
 		}
 	]
 }

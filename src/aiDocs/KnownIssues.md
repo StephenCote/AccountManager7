@@ -2,7 +2,7 @@
 
 Running list of known issues and out-of-scope refactors surfaced during development. Add entries with date + context. This is a tracker, not a commitment — scheduled work moves into the relevant phase/plan.
 
-Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-116**.
+Numbering is global and never reused. Closed entries with no inbound citations were moved 2026-10-25 to `archive/KnownIssues-closed.md` (one-line stubs stay here so `KI-NN` greps still hit). Next free number: **KI-118**.
 
 > **Evidence note 2026-12-21:** entries that cite logs under `scratch/post10-3/`, `scratch/p10-*` or `scratch/cleanup/` (notably KI-93…KI-98) now point at deleted files — those directories are gone (date and actor unknown; see `ArtifactInventory.md` and ledger §6.C 318). The `log:line` quotations in these entries and in the PB ledger are the only remaining evidence.
 
@@ -4437,3 +4437,22 @@ note instead of replacing it; (2) the badge is **per user** — another user's s
 Separately, `ChatUtil.getSummary` → `DocumentUtil.getRecord` → `PathUtil.makePath` **creates** `~/Notes/Summaries` as a
 side effect of a read (architecture.md "Read paths must not create"); `ContentIndexUtil` uses `findPath` instead and
 `TestContentIndexStatus.testStatusReadDoesNotCreateSummaryFolder` pins that. `getSummary` itself is unchanged.
+
+### KI-116. KI-112 follow-ups: chat-history citation authorization has two untested paths and costs up to 30 raw lookups per turn — OPEN (low; found 2026-12-30 by the W0 follow-up verifier; Stephen 2026-12-30: record as KI and/or cache hints)
+
+`ChatUtil.authorizeChatHistoryHits` (KI-112 fix) keeps a chat-history hit only if the hit names the attached character and the caller can `AccessPoint.find` the source conversation. Three gaps remain:
+
+1. **The tag-only branch has no test of its own.** This is the `getDataCitations` path with no attached character, fetching 20 × `CHAT_HISTORY_OVERFETCH` and keeping 20. `TestChatHistoryCitationAuthz` covers only the attached-character branch.
+2. **The "shared with them" claim in the javadoc is untested.** The per-source read is a groupless `find` by `id + organizationId`. On a `data.directory`-derived source without a `groupId`, that falls to field/role checks (`troubleshooting.md`: "AUDIT DENY … could not be authorized" can also mean a miss). So a reader holding only a shared grant on another user's conversation may be denied. That would be over-restrictive, not a leak. It needs a two-user test with an explicit grant.
+3. **Cost.** Each candidate gets one raw `vectorChatHistory` read (the character check, `setCache(false)`), plus one `AccessPoint.find` per distinct source. With the character branch at 3 × 10 candidates, that is up to 30 raw reads per turn before the read checks. The read checks are cached per source within the call only.
+
+**Cache hints (not implemented):**
+- Memoize the per-source decision for the turn, or for the session keyed by `(userId, sourceId)`. It must be invalidated by any grant change; the `PbStaleUtil` epoch pattern in `architecture.md` applies.
+- Fetch the history rows for all candidates in one `IN (…)` query instead of one row per candidate. The candidate row data is derived and only ever removes hits, so batching it changes nothing about the authorization.
+- Lower `CHAT_HISTORY_OVERFETCH` once (1) and (2) are tested.
+
+### KI-117. Golden fixture `f03_memoryRecallRest` selects a different memory set from run to run — OPEN (found 2026-12-30 during the template-driven character change; reproduced on unmodified G1 code)
+
+`TestChatGoldenWire#f03_memoryRecallRest` failed in five consecutive runs on 2026-12-30, with the mismatch moving each time. Two runs were on G1 code with the character-template change stashed (`scratch/char-template/golden-f03-head-{1,2}.log`), so the template change is not the cause. The character text matched the golden byte for byte. What moved was the memory selection: the golden has 4 FACT memories and a separate recall-note message carrying the ledger memory. One run on G1 code returned 7 memories (ledger included, recall note absent), and another returned the recall note at a different message index (`golden-f03-1.log` line 13 vs `golden-f03-2.log` line 10). `[LLM-GATE] route=direct tier=remote` (`.42`; LiteLLM and the local Ollama container were down that week).
+
+Suspected, not verified: the semantic recall sits on the 0.6 threshold, which the fixture's own comment already records for one filler. If the golden was captured against another embedding endpoint, scores close to the threshold would land differently on `.42`'s `nomic-embed-text`. The baseline note on `TestMemoryRecallNote.c_*` (a pair-memory query with no explicit order) may be the same root cause. **Not re-baselined**: a fixture that is non-deterministic would just bake in one draw. Next step: log the recall scores per memory for one run on each embedding tier, then either give the query an explicit order, move the fillers clear of the threshold, or pin the embedding tier for the golden run.

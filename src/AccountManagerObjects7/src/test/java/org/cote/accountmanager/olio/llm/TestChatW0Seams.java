@@ -170,34 +170,173 @@ public class TestChatW0Seams extends BaseTest {
 		assertFalse(label + " left an unreplaced token: " + (m.find() ? m.group() : ""), TOKEN.matcher(text).find());
 	}
 
-	/// Latent defect fixed 2026-12-30: a session without a character pair used to be composed with a null chatConfig,
-	/// which skipped every replacement stage, so ${rating}, ${episode}, ${memory.context}, ${dynamicRules}, ${user.*}
-	/// and the rest reached the model raw (goldens f01/f04/f05/f08/f12 recorded them). Characters are used only as a
-	/// pair (PromptBuilderContext); without one the character tokens resolve to neutral values and every other stage
-	/// still runs. Covers both "no characters" and "only the system character".
-	@Test
-	public void promptResolvesEveryTokenWithoutACharacterPair() throws Exception {
-		BaseRecord user = getCreateUser("w0seams" + UUID.randomUUID().toString().substring(0, 8));
-		assertNotNull(user);
+	/// A real persisted character (populate + ProfileUtil run on it once it reaches PromptBuilderContext).
+	private static BaseRecord savedPerson(BaseRecord owner, String first, String gender) throws Exception {
+		org.cote.accountmanager.io.ParameterList plist = org.cote.accountmanager.io.ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Characters");
+		plist.parameter(FieldNames.FIELD_NAME, first + "-" + UUID.randomUUID().toString().substring(0, 6));
+		BaseRecord p = org.cote.accountmanager.io.IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_CHAR_PERSON, owner, null, plist);
+		p.set(FieldNames.FIELD_FIRST_NAME, first);
+		p.set(FieldNames.FIELD_GENDER, gender);
+		BaseRecord created = org.cote.accountmanager.io.IOSystem.getActiveContext().getAccessPoint().create(owner, p);
+		assertNotNull("create person " + first, created);
+		return OlioUtil.getFullRecord(created, false);
+	}
+
+	private static final class Fixture {
+		BaseRecord cfg;
+		BaseRecord pcfg;
+		BaseRecord sys;
+		BaseRecord usr;
+		BaseRecord with(boolean system, boolean user) {
+			BaseRecord c = cfg.copyRecord();
+			c.setValue("systemCharacter", system ? sys : null);
+			c.setValue("userCharacter", user ? usr : null);
+			return c;
+		}
+	}
+
+	private Fixture fixture(String label) throws Exception {
+		BaseRecord owner = getCreateUser("w0seams" + UUID.randomUUID().toString().substring(0, 8));
+		assertNotNull(owner);
 		OlioTestUtil.ConnectionTarget target = new OlioTestUtil.ConnectionTarget("emulator://w0seams", null, ConnectionDialectEnumType.EMULATOR, null, 60);
-		BaseRecord cfg = OlioUtil.getFullRecord(OlioTestUtil.getCreateChatConfig(user, "W0 Tokens", target, "w0-model", 60, false));
-		assertNotNull("chatConfig", cfg);
-		BaseRecord pcfg = OlioUtil.getFullRecord(OlioTestUtil.getPromptConfig(user, "W0 Tokens Prompt"));
-		assertNotNull("promptConfig", pcfg);
-		assertNull("fixture: no system character", cfg.get("systemCharacter"));
-		assertNull("fixture: no user character", cfg.get("userCharacter"));
+		Fixture f = new Fixture();
+		f.cfg = OlioUtil.getFullRecord(OlioTestUtil.getCreateChatConfig(owner, label, target, "w0-model", 60, false));
+		assertNotNull("chatConfig", f.cfg);
+		f.pcfg = OlioUtil.getFullRecord(OlioTestUtil.getPromptConfig(owner, label + " Prompt"));
+		assertNotNull("promptConfig", f.pcfg);
+		assertNull("fixture: no system character", f.cfg.get("systemCharacter"));
+		assertNull("fixture: no user character", f.cfg.get("userCharacter"));
+		f.sys = savedPerson(owner, "Wren", "female");
+		f.usr = savedPerson(owner, "Ashby", "male");
+		return f;
+	}
 
-		assertNoTokens("system (no characters)", PromptUtil.getSystemChatPromptTemplate(pcfg, cfg));
-		assertNoTokens("assistant (no characters)", PromptUtil.getAssistChatPromptTemplate(pcfg, cfg));
-		assertNoTokens("user (no characters)", PromptUtil.getUserChatPromptTemplate(pcfg, cfg));
-		assertTrue("the system prompt names the neutral role", PromptUtil.getSystemChatPromptTemplate(pcfg, cfg).contains(PromptUtil.NO_SYSTEM_NAME));
+	/// Character references are template driven (Stephen, 2026-12-30). The code never decides whether character text
+	/// appears: each side loads on its own (no pair rule), and a token for an absent character resolves to BLANK, with
+	/// no neutral filler ("the assistant" / "the user"). A session that used to be composed with a null chatConfig
+	/// shipped ${rating}, ${memory.context}, ${user.*}... raw (goldens f01/f04/f05/f08/f12); every stage still runs.
+	/// This covers the legacy promptConfig path, which has no conditions, so its bare tokens simply go blank.
+	@Test
+	public void legacyPromptConfigResolvesAbsentCharacterTokensBlank() throws Exception {
+		Fixture f = fixture("W0 Legacy");
+		BaseRecord none = f.with(false, false);
+		String sys = PromptUtil.getSystemChatPromptTemplate(f.pcfg, none);
+		assertNoTokens("system (no characters)", sys);
+		assertNoTokens("assistant (no characters)", PromptUtil.getAssistChatPromptTemplate(f.pcfg, none));
+		assertNoTokens("user (no characters)", PromptUtil.getUserChatPromptTemplate(f.pcfg, none));
+		assertFalse("no neutral filler name", sys.contains("the assistant"));
 
-		BaseRecord one = cfg.copyRecord();
-		one.set("systemCharacter", person("Solo"));
-		String sys = PromptUtil.getSystemChatPromptTemplate(pcfg, one);
-		assertNoTokens("system (system character only)", sys);
-		assertNoTokens("user (system character only)", PromptUtil.getUserChatPromptTemplate(pcfg, one));
-		assertFalse("a lone character is not used: the pair rule applies", sys.contains("Solo"));
+		BaseRecord one = f.with(true, false);
+		String sysOne = PromptUtil.getSystemChatPromptTemplate(f.pcfg, one);
+		assertNoTokens("system (system character only)", sysOne);
+		assertNoTokens("user (system character only)", PromptUtil.getUserChatPromptTemplate(f.pcfg, one));
+		assertTrue("a lone system character is used: there is no pair rule", sysOne.contains("Wren"));
+		assertFalse("the absent user character contributes nothing", sysOne.contains("Ashby"));
+	}
+
+	/// Shipped chat templates gate every character-bearing section on a condition naming the side(s) it uses.
+	@Test
+	public void templateConditionsDecideCharacterText() throws Exception {
+		Fixture f = fixture("W0 Conditions");
+		BaseRecord open = ChatUtil.loadPromptTemplateTemplate("openChat");
+		BaseRecord rpg = ChatUtil.loadPromptTemplateTemplate("rpg");
+		assertNotNull("openChat", open);
+		assertNotNull("rpg", rpg);
+
+		BaseRecord none = f.with(false, false);
+		BaseRecord sysOnly = f.with(true, false);
+		BaseRecord usrOnly = f.with(false, true);
+		BaseRecord both = f.with(true, true);
+		BaseRecord mem = ChatUtil.loadPromptTemplateTemplate("memoryChat");
+		assertNotNull("memoryChat", mem);
+
+		for (BaseRecord c : new BaseRecord[] { none, sysOnly, usrOnly, both }) {
+			for (BaseRecord t : new BaseRecord[] { open, rpg, mem }) {
+				for (String role : new String[] { "system", "user", "assistant" }) {
+					/// Runtime tokens (${image.*}, ${audio.*}, wardrobe) resolve per message, not at composition.
+					String text = PromptTemplateComposer.compose(t, f.pcfg, c, role);
+					assertNotNull(text);
+					assertEquals(t.get(FieldNames.FIELD_NAME) + "/" + role + " unreplaced tokens", "[]", PromptTemplateComposer.findUnreplacedTokens(text).toString());
+				}
+			}
+		}
+
+		/// openChat: intros carry the character line only when that character is set; the common lines always ship.
+		String noneUser = PromptTemplateComposer.composeUser(open, f.pcfg, none);
+		String noneAssist = PromptTemplateComposer.composeAssistant(open, f.pcfg, none);
+		assertFalse("openChat user intro: no character, no name line", noneUser.contains("My name is"));
+		assertFalse("openChat assistant intro: no character, no name line", noneAssist.contains("My name is"));
+		for (String filler : new String[] { "the assistant", "the user", "They ", "their " }) {
+			assertFalse("no neutral filler \"" + filler + "\" in the user intro", noneUser.contains(filler));
+			assertFalse("no neutral filler \"" + filler + "\" in the assistant intro", noneAssist.contains(filler));
+		}
+		assertFalse("the common assistant lines still ship without characters", noneAssist.isBlank());
+		String sysAssist = PromptTemplateComposer.composeAssistant(open, f.pcfg, sysOnly);
+		assertTrue("openChat assistant intro names the system character: " + sysAssist, sysAssist.contains("My name is Wren"));
+		assertFalse("openChat user intro: user character absent", PromptTemplateComposer.composeUser(open, f.pcfg, sysOnly).contains("My name is"));
+		assertTrue("openChat user intro names the user character", PromptTemplateComposer.composeUser(open, f.pcfg, both).contains("My name is Ashby"));
+		assertTrue("openChat user intro, user character only", PromptTemplateComposer.composeUser(open, f.pcfg, usrOnly).contains("My name is Ashby"));
+		assertFalse("openChat assistant intro, user character only: no system name line", PromptTemplateComposer.composeAssistant(open, f.pcfg, usrOnly).contains("My name is"));
+
+		/// memoryChat: same shape as openChat for the intros; the character section needs the system character.
+		assertFalse("memoryChat: no character section without a system character", PromptTemplateComposer.composeSystem(mem, f.pcfg, usrOnly).contains("You (the LLM) control"));
+		assertTrue("memoryChat: user intro with the user character", PromptTemplateComposer.composeUser(mem, f.pcfg, usrOnly).contains("My name is Ashby"));
+		assertFalse("memoryChat: no user intro without the user character", PromptTemplateComposer.composeUser(mem, f.pcfg, sysOnly).contains("My name is"));
+		assertTrue("memoryChat: assistant intro with the system character", PromptTemplateComposer.composeAssistant(mem, f.pcfg, sysOnly).contains("My name is Wren"));
+
+		/// rpg: the character section needs the system character; the rules and wardrobe need both.
+		String rNone = PromptTemplateComposer.composeSystem(rpg, f.pcfg, none);
+		assertFalse("rpg: no character section without a system character", rNone.contains("You (the LLM) control"));
+		assertFalse("rpg: no character rules without the pair", rNone.contains("Create a response for"));
+		assertTrue("rpg: the general rules header still ships", rNone.contains("RULES:"));
+		String rSys = PromptTemplateComposer.composeSystem(rpg, f.pcfg, sysOnly);
+		assertTrue("rpg: character section with the system character", rSys.contains("You (the LLM) control Wren"));
+		assertFalse("rpg: character rules reference the user character, so they wait for it", rSys.contains("Create a response for"));
+		assertFalse("rpg: wardrobe waits for both", rSys.contains("WARDROBE"));
+		String rBoth = PromptTemplateComposer.composeSystem(rpg, f.pcfg, both);
+		assertTrue("rpg: character rules with both characters", rBoth.contains("Create a response for Wren"));
+		assertFalse("rpg: user character only: no system character section", PromptTemplateComposer.composeSystem(rpg, f.pcfg, usrOnly).contains("You (the LLM) control"));
+		assertTrue("rpg: wardrobe with both characters", rBoth.contains("WARDROBE"));
+		assertTrue("rpg: the user character is named", rBoth.contains("Ashby"));
+	}
+
+	/// ${dynamicRules} is built in code, so a template cannot condition its parts unless it can select them:
+	/// ${dynamicRules:part,...} (PromptUtil.DYNAMIC_RULE_PARTS). openChat / memoryChat ship the full list only with both
+	/// characters and the character-free parts otherwise. sms keeps an assistant intro without a user character so
+	/// Chat.getMessageOffset's assist-mode layout holds.
+	@Test
+	public void dynamicRulePartsAreTemplateSelectable() throws Exception {
+		Fixture f = fixture("W0 Rules");
+		BaseRecord none = f.with(false, false);
+		BaseRecord both = f.with(true, true);
+
+		String all = String.join(",", PromptUtil.DYNAMIC_RULE_PARTS);
+		for (BaseRecord c : new BaseRecord[] { none, both }) {
+			assertEquals("${dynamicRules} is the full default part list, unchanged",
+				PromptUtil.getChatPromptTemplate(f.pcfg, c, "${dynamicRules}"),
+				PromptUtil.getChatPromptTemplate(f.pcfg, c, "${dynamicRules:" + all + "}"));
+		}
+		String sel = PromptUtil.getChatPromptTemplate(f.pcfg, both, "${dynamicRules:clarification,response}");
+		assertTrue("a selection is numbered from 1 in the order given: " + sel, sel.startsWith("1. ADD QUESTIONS"));
+		assertTrue("second part numbered 2", sel.contains("2. Create a response for Wren"));
+		assertFalse("unselected parts are absent", sel.contains("Always stay in character"));
+
+		for (String name : new String[] { "openChat", "memoryChat" }) {
+			BaseRecord t = ChatUtil.loadPromptTemplateTemplate(name);
+			String sNone = PromptTemplateComposer.composeSystem(t, f.pcfg, none);
+			assertTrue(name + ": rules header without characters", sNone.contains("RULES:"));
+			assertTrue(name + ": character-free rule without characters", sNone.contains("ADD QUESTIONS"));
+			assertFalse(name + ": no character-bearing response rules without characters: " + sNone, sNone.contains("Respond ONLY FOR"));
+			assertFalse(name + ": no stay-in-character rule without characters", sNone.contains("Always stay in character"));
+			String sBoth = PromptTemplateComposer.composeSystem(t, f.pcfg, both);
+			assertTrue(name + ": full rules with both characters", sBoth.contains("Respond ONLY FOR Wren") && sBoth.contains("1. Always stay in character."));
+			assertEquals(name + ": exactly one RULES header with both characters", sBoth.indexOf("RULES:"), sBoth.lastIndexOf("RULES:"));
+		}
+
+		BaseRecord sms = ChatUtil.loadPromptTemplateTemplate("sms");
+		String aNone = PromptTemplateComposer.composeAssistant(sms, f.pcfg, none);
+		assertEquals("sms keeps an assistant intro without a user character", "Hey! What's up?", aNone);
+		assertEquals("sms names the user character when set", "Hey Ashby! What's up?", PromptTemplateComposer.composeAssistant(sms, f.pcfg, both));
 	}
 
 	private static ChatTurnRunner.StreamTransport noopTransport() {

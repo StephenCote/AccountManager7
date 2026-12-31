@@ -1620,22 +1620,22 @@ public class Chat {
 		String userTemp = null;
 
 		if (effectivePromptTemplate != null) {
-			/// The chatConfig always goes to the composer: without a character pair it resolves the character tokens
-			/// to neutral values (PromptBuilderContext). Passing null instead skipped every replacement stage, so
-			/// rating, episode, memory and rule tokens reached the wire raw.
+			/// The chatConfig always goes to the composer. Which character text appears is decided by the template's
+			/// section conditions; tokens for an absent character resolve blank (PromptBuilderContext). Passing null
+			/// instead skipped every replacement stage, so rating, episode, memory and rule tokens reached the wire raw.
 			injectMemoryThreadLocals(memoryCtx);
 			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig);
 			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
 				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig);
+				warnEmptyAssistantIntro(effectivePromptTemplate, assistTemp);
 				injectMemoryThreadLocals(memoryCtx);
 				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig);
 			}
 		} else if (promptConfig != null) {
-			boolean hasPair = (systemChar != null && userChar != null);
 			injectMemoryThreadLocals(memoryCtx);
 			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
-			if (useAssist || !hasPair) {
+			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
 				assistTemp = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
 				injectMemoryThreadLocals(memoryCtx);
@@ -1667,6 +1667,16 @@ public class Chat {
 			if (userTemp != null && !userTemp.isEmpty()) {
 				msgs.get(1).setValue("content", userTemp.trim());
 			}
+		}
+	}
+
+	/// With assist on, getMessageOffset(req) assumes the preamble ends with an assistant intro. A template whose
+	/// assistant sections all sit behind conditions that are false for this session composes none, so the first real
+	/// turn would be read as the intro. Templates decide character text, so this is the template author's to fix; say so.
+	private void warnEmptyAssistantIntro(BaseRecord template, String assistantIntro) {
+		if (assistantIntro == null || assistantIntro.isBlank()) {
+			logger.warn("Prompt template '" + (template != null ? template.get(FieldNames.FIELD_NAME) : null) + "' composed an empty assistant intro"
+				+ " with assist enabled; give it an unconditioned assistant section or a fallback, or the message offset will be wrong");
 		}
 	}
 
@@ -6182,23 +6192,22 @@ public class Chat {
 
 		if (effectivePromptTemplate != null) {
 			/// Use structured template format via PromptTemplateComposer
-			/// The chatConfig always goes to the composer (see refreshSystemPrompt): without a character pair it
-			/// resolves the character tokens to neutral values instead of skipping every replacement stage.
+			/// The chatConfig always goes to the composer (see refreshSystemPrompt); templates decide character text.
 			/// System template first — inject memory thread-locals before each call
 			injectMemoryThreadLocals(memoryCtx);
 			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig);
 			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
 				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig);
+				warnEmptyAssistantIntro(effectivePromptTemplate, assist);
 				injectMemoryThreadLocals(memoryCtx);
 				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig);
 			}
 		} else if (promptConfig != null) {
-			boolean hasPair = (systemChar != null && userChar != null);
 			/// System template FIRST so ${memory.context} resolves before thread-local is consumed
 			injectMemoryThreadLocals(memoryCtx);
 			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
-			if (useAssist || !hasPair) {
+			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
 				assist = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
 				injectMemoryThreadLocals(memoryCtx);

@@ -517,53 +517,62 @@ public class PromptUtil {
 
 	}
 	
-	private static void addRuleIfPresent(List<String> rules, BaseRecord promptConfig, String fieldName) {
-		List<String> field = promptConfig.get(fieldName);
-		if(field != null && !field.isEmpty()) {
-			rules.add(composeTemplate(field));
+	/// The parts ${dynamicRules} is built from, in its default order. A template selects and orders parts itself with
+	/// ${dynamicRules:part,part,...} (numbered 1..n within that token), so a section behind a condition such as
+	/// "systemCharacter" can carry the character-bearing parts while an unconditioned section carries the rest. Which
+	/// parts name a character depends on the promptConfig (the default config's responseRules do, the coding config's
+	/// do not), so the code never classifies them; the template does. "episode" and "stayInCharacter" are mutually
+	/// exclusive (episode sessions get the episode rule, others the stay-in-character rule), exactly as before.
+	public static final String[] DYNAMIC_RULE_PARTS = {"episode", "stayInCharacter", "censor", "response", "nlp", "revision", "clarification"};
+	private static final java.util.regex.Pattern DYNAMIC_RULES_SELECT = java.util.regex.Pattern.compile("\\$\\{dynamicRules:([A-Za-z]+(?:,[A-Za-z]+)*)\\}");
+
+	public static boolean isDynamicRulePart(String part) {
+		return Arrays.asList(DYNAMIC_RULE_PARTS).contains(part);
+	}
+
+	/// One part's text, or null when the part does not apply to this session (rating, NLP, episode, absent field).
+	private static String dynamicRulePart(PromptBuilderContext ctx, String part, boolean useNLP) {
+		switch(part) {
+			case "episode": return (ctx.episode && ctx.promptConfig != null) ? ruleText(ctx.promptConfig, "episodeRule") : null;
+			case "stayInCharacter": return ctx.episode ? null : "Always stay in character.";
+			case "censor": return (ctx.promptConfig != null && (ctx.rating == ESRBEnumType.AO || ctx.rating == ESRBEnumType.RC)) ? ruleText(ctx.promptConfig, "systemCensorWarning") : null;
+			case "response": return ctx.promptConfig != null ? ruleText(ctx.promptConfig, "responseRules") : null;
+			case "nlp": return (useNLP && ctx.promptConfig != null) ? ruleText(ctx.promptConfig, "systemNlp") : null;
+			case "revision": return ctx.promptConfig != null ? ruleText(ctx.promptConfig, "revisionRules") : null;
+			case "clarification": return ctx.promptConfig != null ? ruleText(ctx.promptConfig, "clarificationRules") : null;
+			default:
+				logger.warn("Unknown dynamicRules part '" + part + "'");
+				return null;
 		}
 	}
 
-	private static void buildDynamicRulesReplacement(PromptBuilderContext ctx) {
-		List<String> rules = new ArrayList<>();
-		boolean useNLP = ctx.chatConfig.get("useNLP");
-
-		// Episode rules (conditional) or default "stay in character"
-		if(ctx.episode && ctx.promptConfig != null) {
-			addRuleIfPresent(rules, ctx.promptConfig, "episodeRule");
-		}
-		else {
-			rules.add("Always stay in character.");
-		}
-
-		if (ctx.promptConfig != null) {
-			// Censor warning (conditional on AO/RC rating)
-			if(ctx.rating == ESRBEnumType.AO || ctx.rating == ESRBEnumType.RC) {
-				addRuleIfPresent(rules, ctx.promptConfig, "systemCensorWarning");
-			}
-
-			// Response rules (always present when defined)
-			addRuleIfPresent(rules, ctx.promptConfig, "responseRules");
-
-			// NLP rules (conditional on useNLP)
-			if(useNLP) {
-				addRuleIfPresent(rules, ctx.promptConfig, "systemNlp");
-			}
-
-			// Revision rules (always present when defined)
-			addRuleIfPresent(rules, ctx.promptConfig, "revisionRules");
-
-			// Clarification rules (always present when defined)
-			addRuleIfPresent(rules, ctx.promptConfig, "clarificationRules");
-		}
-
-		// Number dynamically
+	private static String numberedRules(PromptBuilderContext ctx, String[] parts, boolean useNLP) {
 		StringBuilder sb = new StringBuilder();
-		for(int i = 0; i < rules.size(); i++) {
-			if(i > 0) sb.append(System.lineSeparator());
-			sb.append((i + 1) + ". " + rules.get(i));
+		int n = 0;
+		for(String part : parts) {
+			String rule = dynamicRulePart(ctx, part.trim(), useNLP);
+			if(rule == null) continue;
+			if(n > 0) sb.append(System.lineSeparator());
+			sb.append((++n) + ". " + rule);
 		}
-		ctx.replace(TemplatePatternEnumType.DYNAMIC_RULES, sb.toString());
+		return sb.toString();
+	}
+
+	private static void buildDynamicRulesReplacement(PromptBuilderContext ctx) {
+		boolean useNLP = ctx.chatConfig.get("useNLP");
+		java.util.regex.Matcher m = DYNAMIC_RULES_SELECT.matcher(ctx.template);
+		StringBuilder out = new StringBuilder();
+		while(m.find()) {
+			m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(numberedRules(ctx, m.group(1).split(","), useNLP)));
+		}
+		m.appendTail(out);
+		ctx.template = out.toString();
+		ctx.replace(TemplatePatternEnumType.DYNAMIC_RULES, numberedRules(ctx, DYNAMIC_RULE_PARTS, useNLP));
+	}
+
+	private static String ruleText(BaseRecord promptConfig, String fieldName) {
+		List<String> field = promptConfig.get(fieldName);
+		return (field != null && !field.isEmpty()) ? composeTemplate(field) : null;
 	}
 
 	/// OI-15: Re-apply ${nlp.command} replacement after Stage 7 (buildDynamicRulesReplacement).
@@ -695,105 +704,70 @@ public class PromptUtil {
 	}
 	
 	private static void buildPronounAgeTradeReplacements(PromptBuilderContext ctx) {
-		if(ctx.userChar == null || ctx.systemChar == null) {
-			/// No character pair: the point-of-view tokens do not depend on a character, the rest go neutral.
-			String who = "I'll start" + (ctx.episode ? " the episode" : "") + ":";
-			if(!"system".equals(ctx.chatConfig.get("startMode"))) {
-				who = "You start" + (ctx.episode ? " the episode" : "") + ".";
-			}
-			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_POSSESSIVE, ctx.firstPerson ? "my" : "your");
-			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_WHO, who);
-			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_TO_BE, ctx.firstPerson ? "I am" : "You are");
-			ctx.replace(TemplatePatternEnumType.FIRST_SECOND_NAME, ctx.firstPerson ? NO_SYSTEM_NAME : NO_USER_NAME);
-			ctx.replace(TemplatePatternEnumType.PERSPECTIVE, "");
-			ctx.replace(TemplatePatternEnumType.AGE_GUIDANCE, "");
-			replaceMissingCharacter(ctx, true);
-			replaceMissingCharacter(ctx, false);
-			return;
-		}
-
-		String ugen = NarrativeUtil.promptGender(ctx.userChar);
-		String sgen = NarrativeUtil.promptGender(ctx.systemChar);
-		String ucppro = "His";
-		String uppro = "his";
-		String ucpro = "He";
-		String upro = "he";
-
-		if(ugen.equals("female")) {
-			ucppro = "Her";
-			ucpro = "She";
-			uppro = "her";
-			upro = "she";
-		}
-		
-		String scppro = "His";
-		String sppro = "his";
-		String scpro = "He";
-		String spro = "he";
-
-		if(sgen.equals("female")) {
-			scppro = "Her";
-			scpro = "She";
-			sppro = "her";
-			spro = "she";
-		}
-
-		String ujobDesc = "";
-		List<String> utrades = ctx.userChar.get(OlioFieldNames.FIELD_TRADES);
-		if(utrades.size() > 0) {
-			ujobDesc =" " + utrades.get(0).toLowerCase();
-		}
-		
-		String sjobDesc = "";
-		List<String> strades = ctx.systemChar.get(OlioFieldNames.FIELD_TRADES);
-		if(strades.size() > 0) {
-			sjobDesc =" " + strades.get(0).toLowerCase();
-		}		
-		int sage = NarrativeUtil.promptAge(ctx.systemChar.get(FieldNames.FIELD_AGE));
-		int uage = NarrativeUtil.promptAge(ctx.userChar.get(FieldNames.FIELD_AGE));
-
-		String sper = "";
-		if((sgen.equals("male") || sgen.equals("female")) && ctx.promptConfig != null) {
-			List<String> per = ctx.promptConfig.get(sgen + "Perspective");
-			if(per != null && per.size() > 0) {
-				// Matcher.quoteReplacement(
-				sper = per.stream().collect(Collectors.joining(System.lineSeparator()));
-			}
-		}
-
-		
+		/// Point-of-view tokens do not depend on a character.
 		String whoStart = "I'll start" + (ctx.episode ? " the episode" : "") + ":";
 		if(!"system".equals(ctx.chatConfig.get("startMode"))) {
 			whoStart = "You start" + (ctx.episode ? " the episode" : "") + ".";
 		}
-
 		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_POSSESSIVE, ctx.firstPerson ? "my" : "your");
 		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_WHO, whoStart);
 		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_TO_BE, ctx.firstPerson ? "I am" : "You are");
-		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_NAME, NarrativeUtil.promptFirstName(ctx.firstPerson ? ctx.systemChar : ctx.userChar));
-		ctx.replace(TemplatePatternEnumType.USER_GENDER, ugen);
-		ctx.replace(TemplatePatternEnumType.SYSTEM_GENDER, sgen);
+		BaseRecord fsChar = ctx.firstPerson ? ctx.systemChar : ctx.userChar;
+		ctx.replace(TemplatePatternEnumType.FIRST_SECOND_NAME, fsChar != null ? NarrativeUtil.promptFirstName(fsChar) : "");
 
-		ctx.replace(TemplatePatternEnumType.PERSPECTIVE, sper);
-		ctx.replace(TemplatePatternEnumType.SYSTEM_ASG, sage + " year old " + sgen + sjobDesc);
-		ctx.replace(TemplatePatternEnumType.USER_ASG, uage + " year old " + ugen + ujobDesc);
+		/// Each character side resolves on its own. A side whose character is absent resolves to blank: whether
+		/// character text appears is decided by the template (section conditions such as "systemCharacter"),
+		/// never here; an unconditioned token for an absent character is a template authoring error.
+		if(ctx.userChar != null) {
+			String ugen = NarrativeUtil.promptGender(ctx.userChar);
+			boolean ufem = ugen.equals("female");
+			String ujobDesc = jobDescription(ctx.userChar);
+			int uage = NarrativeUtil.promptAge(ctx.userChar.get(FieldNames.FIELD_AGE));
+			ctx.replace(TemplatePatternEnumType.USER_GENDER, ugen);
+			ctx.replace(TemplatePatternEnumType.USER_ASG, uage + " year old " + ugen + ujobDesc);
+			ctx.replace(TemplatePatternEnumType.USER_CAPITAL_PRONOUN, ufem ? "She" : "He");
+			ctx.replace(TemplatePatternEnumType.USER_PRONOUN, ufem ? "she" : "he");
+			ctx.replace(TemplatePatternEnumType.USER_POSSESSIVE_PRONOUN, ufem ? "her" : "his");
+			ctx.replace(TemplatePatternEnumType.USER_CAPITAL_POSSESSIVE_PRONOUN, ufem ? "Her" : "His");
+			ctx.replace(TemplatePatternEnumType.USER_TRADE, (ujobDesc.length() > 0 ? ujobDesc : "unemployed"));
+		}
+		else {
+			replaceMissingCharacter(ctx, false);
+		}
 
-		ctx.replace(TemplatePatternEnumType.USER_CAPITAL_PRONOUN, ucpro);
-		ctx.replace(TemplatePatternEnumType.USER_PRONOUN, upro);
-		ctx.replace(TemplatePatternEnumType.USER_POSSESSIVE_PRONOUN, uppro);
-		ctx.replace(TemplatePatternEnumType.USER_CAPITAL_POSSESSIVE_PRONOUN, ucppro);
+		if(ctx.systemChar != null) {
+			String sgen = NarrativeUtil.promptGender(ctx.systemChar);
+			boolean sfem = sgen.equals("female");
+			String sjobDesc = jobDescription(ctx.systemChar);
+			int sage = NarrativeUtil.promptAge(ctx.systemChar.get(FieldNames.FIELD_AGE));
+			String sper = "";
+			if((sgen.equals("male") || sfem) && ctx.promptConfig != null) {
+				List<String> per = ctx.promptConfig.get(sgen + "Perspective");
+				if(per != null && per.size() > 0) {
+					sper = per.stream().collect(Collectors.joining(System.lineSeparator()));
+				}
+			}
+			ctx.replace(TemplatePatternEnumType.SYSTEM_GENDER, sgen);
+			ctx.replace(TemplatePatternEnumType.PERSPECTIVE, sper);
+			ctx.replace(TemplatePatternEnumType.SYSTEM_ASG, sage + " year old " + sgen + sjobDesc);
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_PRONOUN, sfem ? "She" : "He");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_PRONOUN, sfem ? "she" : "he");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_POSSESSIVE_PRONOUN, sfem ? "her" : "his");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_POSSESSIVE_PRONOUN, sfem ? "Her" : "His");
+			ctx.replace(TemplatePatternEnumType.SYSTEM_TRADE, (sjobDesc.length() > 0 ? sjobDesc : "unemployed"));
+			/// Phase 13g: ${ageGuidance} — explicit age-appropriate behavior guidance for system character
+			ctx.replace(TemplatePatternEnumType.AGE_GUIDANCE, buildAgeGuidance(sage, NarrativeUtil.promptFirstName(ctx.systemChar), sgen));
+		}
+		else {
+			ctx.replace(TemplatePatternEnumType.PERSPECTIVE, "");
+			ctx.replace(TemplatePatternEnumType.AGE_GUIDANCE, "");
+			replaceMissingCharacter(ctx, true);
+		}
+	}
 
-		ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_PRONOUN, scpro);
-		ctx.replace(TemplatePatternEnumType.SYSTEM_PRONOUN, spro);
-		ctx.replace(TemplatePatternEnumType.SYSTEM_POSSESSIVE_PRONOUN, sppro);
-		ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_POSSESSIVE_PRONOUN, scppro);
-		
-		ctx.replace(TemplatePatternEnumType.SYSTEM_TRADE, (sjobDesc.length() > 0 ? sjobDesc : "unemployed"));
-		ctx.replace(TemplatePatternEnumType.USER_TRADE, (ujobDesc.length() > 0 ? ujobDesc : "unemployed"));
-
-		/// Phase 13g: ${ageGuidance} — explicit age-appropriate behavior guidance for system character
-		String sname = NarrativeUtil.promptFirstName(ctx.systemChar);
-		ctx.replace(TemplatePatternEnumType.AGE_GUIDANCE, buildAgeGuidance(sage, sname, sgen));
+	private static String jobDescription(BaseRecord character) {
+		List<String> trades = character.get(OlioFieldNames.FIELD_TRADES);
+		return (trades != null && trades.size() > 0) ? " " + trades.get(0).toLowerCase() : "";
 	}
 
 	/// Phase 13g: Generate age-appropriate behavior guidance for the system character.
@@ -857,45 +831,31 @@ public class PromptUtil {
 		}
 	}
 
-	/// Names used for a missing character pair, so a template sentence such as "You are ${system.firstName}" still
-	/// reads as English instead of shipping the raw token.
-	static final String NO_SYSTEM_NAME = "the assistant";
-	static final String NO_USER_NAME = "the user";
-
-	/// Neutral values for every token of one character side when the session has no character pair (see
-	/// PromptBuilderContext): names become the role, pronouns become they/their, descriptive tokens become empty.
+	/// Blank values for every token of one character side when that character is absent. Whether character text
+	/// appears at all is the template's decision (section conditions, PromptConditionEvaluator); a token used outside a
+	/// condition for an absent character is a template authoring error and simply resolves to nothing.
 	static void replaceMissingCharacter(PromptBuilderContext ctx, boolean system) {
-		if(system) {
-			ctx.replace(TemplatePatternEnumType.SYSTEM_FIRST_NAME, NO_SYSTEM_NAME);
-			ctx.replace(TemplatePatternEnumType.SYSTEM_FULL_NAME, NO_SYSTEM_NAME);
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_PUBLIC, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_LIGHT, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_GENDER, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_ASG, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_RACE, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_TRADE, "");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_PRONOUN, "They");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_PRONOUN, "they");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_POSSESSIVE_PRONOUN, "their");
-			ctx.replace(TemplatePatternEnumType.SYSTEM_CAPITAL_POSSESSIVE_PRONOUN, "Their");
-		}
-		else {
-			ctx.replace(TemplatePatternEnumType.USER_FIRST_NAME, NO_USER_NAME);
-			ctx.replace(TemplatePatternEnumType.USER_FULL_NAME, NO_USER_NAME);
-			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION, "");
-			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_PUBLIC, "");
-			ctx.replace(TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_LIGHT, "");
-			ctx.replace(TemplatePatternEnumType.USER_GENDER, "");
-			ctx.replace(TemplatePatternEnumType.USER_ASG, "");
-			ctx.replace(TemplatePatternEnumType.USER_RACE, "");
-			ctx.replace(TemplatePatternEnumType.USER_TRADE, "");
-			ctx.replace(TemplatePatternEnumType.USER_CAPITAL_PRONOUN, "They");
-			ctx.replace(TemplatePatternEnumType.USER_PRONOUN, "they");
-			ctx.replace(TemplatePatternEnumType.USER_POSSESSIVE_PRONOUN, "their");
-			ctx.replace(TemplatePatternEnumType.USER_CAPITAL_POSSESSIVE_PRONOUN, "Their");
+		for(TemplatePatternEnumType t : (system ? SYSTEM_CHARACTER_TOKENS : USER_CHARACTER_TOKENS)) {
+			ctx.replace(t, "");
 		}
 	}
 
-	
+	private static final TemplatePatternEnumType[] SYSTEM_CHARACTER_TOKENS = new TemplatePatternEnumType[] {
+		TemplatePatternEnumType.SYSTEM_FIRST_NAME, TemplatePatternEnumType.SYSTEM_FULL_NAME,
+		TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION, TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_PUBLIC,
+		TemplatePatternEnumType.SYSTEM_CHARACTER_DESCRIPTION_LIGHT, TemplatePatternEnumType.SYSTEM_GENDER,
+		TemplatePatternEnumType.SYSTEM_ASG, TemplatePatternEnumType.SYSTEM_RACE, TemplatePatternEnumType.SYSTEM_TRADE,
+		TemplatePatternEnumType.SYSTEM_CAPITAL_PRONOUN, TemplatePatternEnumType.SYSTEM_PRONOUN,
+		TemplatePatternEnumType.SYSTEM_POSSESSIVE_PRONOUN, TemplatePatternEnumType.SYSTEM_CAPITAL_POSSESSIVE_PRONOUN
+	};
+
+	private static final TemplatePatternEnumType[] USER_CHARACTER_TOKENS = new TemplatePatternEnumType[] {
+		TemplatePatternEnumType.USER_FIRST_NAME, TemplatePatternEnumType.USER_FULL_NAME,
+		TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION, TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_PUBLIC,
+		TemplatePatternEnumType.USER_CHARACTER_DESCRIPTION_LIGHT, TemplatePatternEnumType.USER_GENDER,
+		TemplatePatternEnumType.USER_ASG, TemplatePatternEnumType.USER_RACE, TemplatePatternEnumType.USER_TRADE,
+		TemplatePatternEnumType.USER_CAPITAL_PRONOUN, TemplatePatternEnumType.USER_PRONOUN,
+		TemplatePatternEnumType.USER_POSSESSIVE_PRONOUN, TemplatePatternEnumType.USER_CAPITAL_POSSESSIVE_PRONOUN
+	};
+
 }

@@ -4,7 +4,7 @@
 	"description": "Chat template with full memory injection support for cross-session continuity",
 	"templateVersion": 1,
 	"role": "system",
-	"sectionOrder": ["intro", "character", "memoryContext", "memoryDetails", "rules"],
+	"sectionOrder": ["intro", "character", "memoryContext", "memoryDetails", "rules", "generalRules"],
 	"sections": [
 		{
 			"sectionName": "intro",
@@ -17,6 +17,7 @@
 		{
 			"sectionName": "character",
 			"role": "system",
+			"condition": "systemCharacter",
 			"lines": [
 				"You (the LLM) control ${system.fullName}. ${system.race} ${system.characterDesc}"
 			],
@@ -46,6 +47,7 @@
 		{
 			"sectionName": "rules",
 			"role": "system",
+			"condition": "systemCharacter&&userCharacter",
 			"lines": [
 				"RULES:",
 				"${dynamicRules}"
@@ -53,8 +55,19 @@
 			"priority": 40
 		},
 		{
+			"sectionName": "generalRules",
+			"role": "system",
+			"condition": "!systemCharacter||!userCharacter",
+			"lines": [
+				"RULES:",
+				"${dynamicRules:censor,clarification}"
+			],
+			"priority": 45
+		},
+		{
 			"sectionName": "userIntro",
 			"role": "user",
+			"condition": "userCharacter",
 			"lines": [
 				"My name is ${user.firstName}. ${user.fullName}. I am a ${user.asg}. ${user.race}",
 				"Here is some information about me: ${user.characterDescPublic}"
@@ -64,13 +77,21 @@
 		{
 			"sectionName": "assistantIntro",
 			"role": "assistant",
+			"condition": "systemCharacter",
 			"lines": [
 				"My name is ${system.firstName}, and I am a ${system.asg}.",
-				"${system.race}",
+				"${system.race}"
+			],
+			"priority": 10
+		},
+		{
+			"sectionName": "assistantIntroCommon",
+			"role": "assistant",
+			"lines": [
 				"${assistCensorWarn}",
 				"${firstSecondWho}"
 			],
-			"priority": 10
+			"priority": 15
 		}
 	]
 }

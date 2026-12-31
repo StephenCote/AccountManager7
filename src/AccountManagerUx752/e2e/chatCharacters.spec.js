@@ -164,10 +164,9 @@ test.describe('Chat characters', () => {
         expect(await configChars(sharedOid), 'shared config unchanged').toEqual(sharedBefore);
         await expect(panel.locator('[data-testid="chat-char-hint"]')).toContainText('has its own copy');
 
-        // 2. Only one character set → warning (unless the shared config already carried a user character)
-        if (!forkChars.user) {
-            await expect(panel.locator('[data-testid="chat-char-pair-warning"]')).toContainText('assistant character is skipped');
-        }
+        // 2. Only one character set → no pair warning: each character is used on its own and the template's
+        //    section conditions decide which character text appears (2026-12-30)
+        await expect(panel.locator('[data-testid="chat-char-pair-warning"]')).toHaveCount(0);
 
         // 3. Set the user character → pair complete, no warning, still the same fork (no second copy)
         await panel.locator('[data-testid="chat-char-set-user"]').click();
@@ -210,10 +209,10 @@ test.describe('Chat characters', () => {
             console.log('[chars] E2E_LLM_LIVE not set — per-turn prompt rebuild NOT exercised');
         }
 
-        // 5. Clear the assistant → warning names the skipped user character; server cleared it
+        // 5. Clear the assistant → the user character alone is still used, so no pair warning; server cleared it
         await panel.locator('[data-testid="chat-char-clear-system"]').click();
         await expect(panel.locator('[data-testid="chat-char-empty-system"]')).toBeVisible({ timeout: 15000 });
-        await expect(panel.locator('[data-testid="chat-char-pair-warning"]')).toContainText('user character is skipped');
+        await expect(panel.locator('[data-testid="chat-char-pair-warning"]')).toHaveCount(0);
         expect(await configChars(fork)).toMatchObject({ system: null, user: june.objectId });
         expect(await configChars(sharedOid), 'shared config still unchanged').toEqual(sharedBefore);
 
