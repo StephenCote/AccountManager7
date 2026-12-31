@@ -94,6 +94,22 @@ public class Chat {
 	
 	protected IOContext ioContext = null;
 	public static final Logger logger = LogManager.getLogger(Chat.class);
+
+	/// Recommended Layer 3 cosine-similarity cutoff (2026-12-31), used when chatConfig.memoryRecallMinSimilarity is
+	/// unset or 0. A column added by the boot DDL patch reads 0 on pre-existing rows (DOUBLE DDL default), so 0 has to
+	/// mean "recommended default" or every existing config would silently run with no cutoff.
+	public static final double DEFAULT_RECALL_MIN_SIMILARITY = 0.45;
+
+	public static double getRecallMinSimilarity(BaseRecord chatConfig) {
+		double v = 0.0;
+		try {
+			if (chatConfig != null && chatConfig.hasField("memoryRecallMinSimilarity")) {
+				Object o = chatConfig.get("memoryRecallMinSimilarity");
+				if (o instanceof Number) v = ((Number) o).doubleValue();
+			}
+		} catch (Exception ignore) { /* default */ }
+		return (v > 0.0 ? Math.min(v, 1.0) : DEFAULT_RECALL_MIN_SIMILARITY);
+	}
 	private BaseRecord promptConfig = null;
 	private BaseRecord promptTemplate = null;
 	private BaseRecord chatConfig = null;
@@ -5520,14 +5536,15 @@ public class Chat {
 				String lastMsg = pendingUserMessage;
 				if (lastMsg != null && !lastMsg.isEmpty() && VectorUtil.isEmbeddingEnabled()) {
 					int semanticLimit = Math.max(2, maxPerLayer / 3);
-					semanticMemories = MemoryUtil.searchMemoriesByPersonAndQuery(user, lastMsg, sysId, semanticLimit, 0.6);
+					double recallMinSim = getRecallMinSimilarity(chatConfig);
+					semanticMemories = MemoryUtil.searchMemoriesByPersonAndQuery(user, lastMsg, sysId, semanticLimit, 0.6, recallMinSim);
 					/// Deduplicate against Layer 1 + Layer 2
 					java.util.Set<Long> existingIds = new java.util.HashSet<>(pairIds);
 					for (BaseRecord cm : charMemories) {
 						existingIds.add((long) cm.get(FieldNames.FIELD_ID));
 					}
 					semanticMemories.removeIf(m -> existingIds.contains((long) m.get(FieldNames.FIELD_ID)));
-					logger.info("retrieveRelevantMemories: semanticMemories=" + semanticMemories.size()
+					logger.info("retrieveRelevantMemories: semanticMemories=" + semanticMemories.size() + " minSimilarity=" + recallMinSim
 						+ " (query: " + lastMsg.substring(0, Math.min(50, lastMsg.length())) + ")");
 				}
 			} catch (Exception e) {

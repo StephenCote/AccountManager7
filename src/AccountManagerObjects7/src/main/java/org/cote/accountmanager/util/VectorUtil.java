@@ -42,6 +42,8 @@ import com.pgvector.PGvector;
 
 public class VectorUtil {
 	public static final Logger logger = LogManager.getLogger(VectorUtil.class);
+	/// Ephemeral field on each search hit: cosine similarity (1 - pgvector cosine distance) of the hit to the query.
+	public static final String FIELD_SIMILARITY = "similarity";
 	
 	public enum ChunkEnumType {
 		UNKNOWN,
@@ -53,9 +55,11 @@ public class VectorUtil {
 	private static Pattern tablePat = Pattern.compile("\\$\\{tableName\\}");
 	private static Pattern tagFilterPat = Pattern.compile("\\$\\{tagFilter\\}");
 	private static Pattern refScopePat = Pattern.compile("\\$\\{refScope\\}");
+	private static Pattern simScopeSemPat = Pattern.compile("\\$\\{simScopeSem\\}");
+	private static Pattern simScopeKwPat = Pattern.compile("\\$\\{simScopeKw\\}");
 	
 	/// DISTINCT_WRAPPER
-	private static final String DISTINCT_PREFACE = "SELECT distinct on (vectorReference, vectorReferenceType) id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, score, content, chunk FROM(";
+	private static final String DISTINCT_PREFACE = "SELECT distinct on (vectorReference, vectorReferenceType) id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, score, content, chunk, similarity FROM(";
 	private static final String DISTINCT_SUFFIX = """
 )
 WHERE score >= ?
@@ -67,18 +71,18 @@ LIMIT ?
 	///
 	private static final String HYBRID_SQL = """
 WITH semantic_search AS (
-    SELECT T1.id, keyId, vaultId, vaulted, T1.organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY embedding <=> ?) AS rank, content, chunk
+    SELECT T1.id, keyId, vaultId, vaulted, T1.organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY embedding <=> ?) AS rank, content, chunk, 1 - (embedding <=> ?) AS similarity
     FROM ${tableName} T1
     ${tagFilter}
-    WHERE T1.organizationId = ? AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)${refScope}
+    WHERE T1.organizationId = ? AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)${refScope}${simScopeSem}
     ORDER BY embedding <=> ?
     LIMIT ?
 ),
 keyword_search AS (
-    SELECT id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC), content, chunk
-    FROM (SELECT DISTINCT T2.id, keyId, vaultId, vaulted, T2.organizationId, vectorReference, vectorReferenceType, content, chunk FROM ${tableName} T2 ${tagFilter} WHERE T2.organizationId = ?), plainto_tsquery('english', ?) query
+    SELECT id, keyId, vaultId, vaulted, organizationId, vectorReference, vectorReferenceType, RANK () OVER (ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC), content, chunk, (SELECT 1 - (E.embedding <=> ?) FROM ${tableName} E WHERE E.id = S.id) AS similarity
+    FROM (SELECT DISTINCT T2.id, keyId, vaultId, vaulted, T2.organizationId, vectorReference, vectorReferenceType, content, chunk FROM ${tableName} T2 ${tagFilter} WHERE T2.organizationId = ?) S, plainto_tsquery('english', ?) query
     WHERE to_tsvector('english', content) @@ query
-    AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)${refScope}
+    AND (vectorReference = ? or ? = 0) and (vectorReferenceType = ? or ? IS NULL)${refScope}${simScopeKw}
     ORDER BY ts_rank_cd(to_tsvector('english', content), query) DESC
     LIMIT ?
 )
@@ -93,7 +97,8 @@ SELECT
     COALESCE(1.0 / (? + semantic_search.rank), 0.0) +
     COALESCE(1.0 / (? + keyword_search.rank), 0.0) AS score,
     COALESCE(semantic_search.content, keyword_search.content) as content,
-    COALESCE(semantic_search.chunk, keyword_search.chunk) as chunk
+    COALESCE(semantic_search.chunk, keyword_search.chunk) as chunk,
+    COALESCE(semantic_search.similarity, keyword_search.similarity) as similarity
 FROM semantic_search
 FULL OUTER JOIN keyword_search ON semantic_search.id = keyword_search.id
 ORDER BY score DESC
@@ -178,7 +183,7 @@ LIMIT ?
 		return find(model, new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query);
 	}
 	public List<BaseRecord> find(BaseRecord model, String[] vectorModels, String query){
-		return findByEmbedding(getOrganizationId(model), model, (model != null ? model.getSchema() : null), new BaseRecord[0], vectorModels, query, 10, 60, false, 0L);
+		return findByEmbedding(getOrganizationId(model), model, (model != null ? model.getSchema() : null), new BaseRecord[0], vectorModels, query, 10, 60, false, 0L, 0.0);
 	}
 	public List<BaseRecord> find(BaseRecord model, String query, int limit, double k){
 		return find(model, null, query, limit, k, false);
@@ -190,10 +195,10 @@ LIMIT ?
 		return find(organizationId, model, modelName, new BaseRecord[0], new String[] {ModelNames.MODEL_VECTOR_MODEL_STORE}, query, limit, k, distinct);
 	}
 	public List<BaseRecord> find(BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
-		return findByEmbedding(getOrganizationId(model), model, modelName, tags, vectorModels, query, limit, k, distinct, 0L);
+		return findByEmbedding(getOrganizationId(model), model, modelName, tags, vectorModels, query, limit, k, distinct, 0L, 0.0);
 	}
 	public List<BaseRecord> find(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct){
-		return findByEmbedding(organizationId, model, modelName, tags, vectorModels, query, limit, k, distinct, 0L);
+		return findByEmbedding(organizationId, model, modelName, tags, vectorModels, query, limit, k, distinct, 0L, 0.0);
 	}
 	/// KI-119 (2026-12-31): hybrid search over the vectors of `modelName` records that live in ONE group. The group
 	/// condition is inside both the semantic and the keyword CTE (`vectorReference IN (SELECT id FROM <modelName table>
@@ -202,6 +207,12 @@ LIMIT ?
 	/// reaches the SQL text (the table name comes from the trusted model name). It narrows ranking; it does NOT
 	/// authorize: callers still read each hit through AccessPoint. Refused (empty) when `modelName` has no groupId.
 	public List<BaseRecord> findInReferenceGroup(long organizationId, String modelName, long referenceGroupId, String[] vectorModels, String query, int limit, double k){
+		return findInReferenceGroup(organizationId, modelName, referenceGroupId, vectorModels, query, limit, k, 0.0);
+	}
+	/// As above, keeping only hits whose cosine similarity to the query (1 - pgvector cosine distance, the `similarity`
+	/// field on each hit) is >= minSimilarity, in BOTH the semantic and the keyword CTE, so the window is filled only
+	/// with hits that clear it. minSimilarity <= 0 applies no cutoff. Bound as a parameter.
+	public List<BaseRecord> findInReferenceGroup(long organizationId, String modelName, long referenceGroupId, String[] vectorModels, String query, int limit, double k, double minSimilarity){
 		if(modelName == null || referenceGroupId <= 0L) {
 			logger.error("Vector group search refused: no reference model or group");
 			return new ArrayList<>();
@@ -210,9 +221,9 @@ LIMIT ?
 			logger.error("Vector group search refused: " + modelName + " has no groupId");
 			return new ArrayList<>();
 		}
-		return findByEmbedding(organizationId, null, modelName, new BaseRecord[0], vectorModels, query, limit, k, false, referenceGroupId);
+		return findByEmbedding(organizationId, null, modelName, new BaseRecord[0], vectorModels, query, limit, k, false, referenceGroupId, minSimilarity);
 	}
-	private List<BaseRecord> findByEmbedding(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct, long referenceGroupId){
+	private List<BaseRecord> findByEmbedding(long organizationId, BaseRecord model, String modelName, BaseRecord[] tags, String[] vectorModels, String query, int limit, double k, boolean distinct, long referenceGroupId, double minSimilarity){
 		List<BaseRecord> content = new ArrayList<>();
 		if(!ServerConfigUtil.isEnabled(ServerConfigUtil.SERVER_EMBEDDING)) {
 			/// Backstop: the embedding switch is off, so no query embedding is made. Explicit search entry
@@ -254,11 +265,20 @@ LIMIT ?
 		if(referenceGroupId > 0L) {
 			refScope = " AND vectorReference IN (SELECT RS.id FROM " + IOSystem.getActiveContext().getDbUtil().getTableName(modelName) + " RS WHERE RS.groupId = ? AND RS.organizationId = ?)";
 		}
+		boolean simCut = minSimilarity > 0.0;
+		/// The cutoff compares the cosine DISTANCE (<= 1 - minSimilarity), not 1 - distance >= minSimilarity: a zero-norm
+		/// vector gives a NaN distance, Postgres orders NaN above every number, so NaN <= x is false and such rows are
+		/// excluded (NaN >= x would have let every one through). The keyword CTE computes the distance only for rows that
+		/// already matched the tsquery (correlated subquery on id), not for every vector row in the organization.
+		String simScopeSem = (simCut ? " AND (embedding <=> ?) <= ?" : "");
 		for(String tableName : tables) {
 			String selectTemplate = (distinct ? DISTINCT_PREFACE : "") + HYBRID_SQL + (distinct ? DISTINCT_SUFFIX : "");
 			String sql = tablePat.matcher(selectTemplate).replaceAll(tableName);
 			sql = tagFilterPat.matcher(sql).replaceAll(tagFilter);
 			sql = refScopePat.matcher(sql).replaceAll(java.util.regex.Matcher.quoteReplacement(refScope));
+			sql = simScopeSemPat.matcher(sql).replaceAll(java.util.regex.Matcher.quoteReplacement(simScopeSem));
+			String simScopeKw = (simCut ? " AND (SELECT E.embedding <=> ? FROM " + tableName + " E WHERE E.id = S.id) <= ?" : "");
+			sql = simScopeKwPat.matcher(sql).replaceAll(java.util.regex.Matcher.quoteReplacement(simScopeKw));
 	
 			try (Connection con = IOSystem.getActiveContext().getDbUtil().getDataSource().getConnection(); PreparedStatement stat = con.prepareStatement(sql)){
 		        float[] queryEmbedding = generateEmbeddings(new String[] {query}).get(0);
@@ -269,6 +289,7 @@ LIMIT ?
 
 		        int p = 1;
 		        stat.setObject(p++, new PGvector(queryEmbedding));
+		        stat.setObject(p++, new PGvector(queryEmbedding));
 		        stat.setLong(p++, organizationId);
 		        stat.setLong(p++, id);
 		        stat.setLong(p++, id);
@@ -278,8 +299,13 @@ LIMIT ?
 		        	stat.setLong(p++, referenceGroupId);
 		        	stat.setLong(p++, organizationId);
 		        }
+		        if(simCut) {
+		        	stat.setObject(p++, new PGvector(queryEmbedding));
+		        	stat.setDouble(p++, 1.0 - minSimilarity);
+		        }
 		        stat.setObject(p++, new PGvector(queryEmbedding));
 		        stat.setInt(p++, limit);
+		        stat.setObject(p++, new PGvector(queryEmbedding));
 		        stat.setLong(p++, organizationId);
 		        stat.setString(p++, query);
 		        stat.setLong(p++, id);
@@ -289,6 +315,10 @@ LIMIT ?
 		        if(referenceGroupId > 0L) {
 		        	stat.setLong(p++, referenceGroupId);
 		        	stat.setLong(p++, organizationId);
+		        }
+		        if(simCut) {
+		        	stat.setObject(p++, new PGvector(queryEmbedding));
+		        	stat.setDouble(p++, 1.0 - minSimilarity);
 		        }
 		        stat.setInt(p++, limit);
 		        stat.setDouble(p++, k);
@@ -304,6 +334,10 @@ LIMIT ?
 		        MemoryReader mem = new MemoryReader();
 		        while (rs.next()) {
 		        	BaseRecord vs = newVectorStore(rs.getLong("id"),  rs.getString("keyId"), rs.getString("vaultId"), rs.getBoolean("vaulted"), rs.getLong("organizationId"), rs.getLong("vectorReference"), rs.getString("vectorReferenceType"), rs.getDouble("score"), rs.getInt("chunk"), rs.getString("content"));
+		        	double sim = rs.getDouble("similarity");
+		        	if(!rs.wasNull()) {
+		        		vs.setValue(FIELD_SIMILARITY, sim);
+		        	}
 		        	mem.read(vs);
 		        	content.add(vs);
 		        }

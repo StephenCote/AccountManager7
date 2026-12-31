@@ -5757,6 +5757,11 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
                 label: "Memory Dedup Similarity",
                 hint: "Drop memories more similar than this to an already-kept one. 1.0=off."
             },
+            memoryRecallMinSimilarity: {
+                layout: "one",
+                label: "Memory Recall Min Similarity",
+                hint: "Recall by message only above this cosine similarity (default 0.45; 0=default; 0.01 ≈ no cutoff)."
+            },
 
             // ConversationQualityPlan Phase 4 — injection style
             memoryInjectionStyle: {

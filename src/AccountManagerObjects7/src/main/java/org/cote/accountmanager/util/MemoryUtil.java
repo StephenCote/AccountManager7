@@ -165,8 +165,14 @@ public class MemoryUtil {
 	/// in OTHER groups (shared to them) are not ranked; same scope as Layers 1 and 2.
 	///
 	/// `threshold` is passed to VectorUtil as its `k`, the reciprocal-rank-fusion constant in the score
-	/// (1/(k+rank)); it is not a similarity cutoff.
+	/// (1/(k+rank)); it is not a similarity cutoff. The cutoff is `minSimilarity` on the overload below.
 	public static List<BaseRecord> searchMemories(BaseRecord user, String query, int limit, double threshold) {
+		return searchMemories(user, query, limit, threshold, 0.0);
+	}
+
+	/// As above, ranking only memories whose cosine similarity to `query` is >= `minSimilarity` (<= 0: no cutoff).
+	/// Without a cutoff the window is always filled, with unrelated memories when nothing relevant exists.
+	public static List<BaseRecord> searchMemories(BaseRecord user, String query, int limit, double threshold, double minSimilarity) {
 		List<BaseRecord> out = new ArrayList<>();
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
 		if (vu == null || !VectorUtil.isEmbeddingEnabled()) {
@@ -184,7 +190,7 @@ public class MemoryUtil {
 		}
 		int window = Math.max(limit * 5, 25);
 		List<BaseRecord> hits = vu.findInReferenceGroup(orgId, ModelNames.MODEL_MEMORY, group.get(FieldNames.FIELD_ID),
-			new String[] {ModelNames.MODEL_VECTOR_MEMORY}, query, window, threshold);
+			new String[] {ModelNames.MODEL_VECTOR_MEMORY}, query, window, threshold, minSimilarity);
 
 		/// Hits are score-ordered chunks; several chunks can point at one memory.
 		Set<Long> seen = new HashSet<>();
@@ -203,7 +209,8 @@ public class MemoryUtil {
 			if (out.size() >= limit) break;
 		}
 		logger.info("searchMemories: hits=" + hits.size() + " memories=" + seen.size() + " readable=" + out.size()
-			+ " notReadable=" + denied);
+			+ " notReadable=" + denied + " minSimilarity=" + minSimilarity
+			+ " similarities=" + hits.stream().limit(10).map(h -> h.hasField(VectorUtil.FIELD_SIMILARITY) && h.get(VectorUtil.FIELD_SIMILARITY) != null ? String.format("%.3f", (double) h.get(VectorUtil.FIELD_SIMILARITY)) : "-").collect(java.util.stream.Collectors.joining(",")));
 		return out;
 	}
 
@@ -364,13 +371,18 @@ public class MemoryUtil {
 	/// Combines person-filtered retrieval with vector similarity matching.
 	/// Returns memories where person matches AND vector similarity > threshold.
 	public static List<BaseRecord> searchMemoriesByPersonAndQuery(BaseRecord user, String queryText, long personId, int limit, double threshold) {
+		return searchMemoriesByPersonAndQuery(user, queryText, personId, limit, threshold, 0.0);
+	}
+
+	/// As above with a cosine-similarity cutoff (see searchMemories(user, query, limit, threshold, minSimilarity)).
+	public static List<BaseRecord> searchMemoriesByPersonAndQuery(BaseRecord user, String queryText, long personId, int limit, double threshold, double minSimilarity) {
 		List<BaseRecord> results = new ArrayList<>();
 		if (queryText == null || queryText.isEmpty()) {
 			return results;
 		}
 		try {
 			/// First get vector-similar memories
-			List<BaseRecord> vectorResults = searchMemories(user, queryText, limit * 3, threshold);
+			List<BaseRecord> vectorResults = searchMemories(user, queryText, limit * 3, threshold, minSimilarity);
 			if (vectorResults.isEmpty()) {
 				return results;
 			}
@@ -611,29 +623,45 @@ public class MemoryUtil {
 		}
 	}
 
+	/// Cosine similarity at or above which a new memory is treated as a duplicate of an existing one (vector branch).
+	/// 0.94 (2026-12-31; the Phase 14 design said 0.92 but the branch never ran): measured with the stack embedder, real
+	/// duplicates scored 0.988 / 0.985 / 0.956 while the same sentence with ONE key detail changed scored 0.921 and with
+	/// two 0.911. A merge keeps the stored content, so a false positive loses the new fact; 0.92 would have merged it.
+	public static final double DEDUP_VECTOR_SIMILARITY = 0.94;
+
 	/// Phase 14d: Find a semantically duplicate memory from the existing list.
 	/// Uses vector similarity search if available, falls back to text-based Jaccard similarity.
-	/// Threshold: 0.92 cosine similarity (vector) or 0.85 Jaccard (text fallback).
+	/// Threshold: DEDUP_VECTOR_SIMILARITY (0.94) cosine similarity (vector) or 0.85 Jaccard (text fallback).
 	public static BaseRecord findSemanticDuplicate(BaseRecord user, String newContent, List<BaseRecord> existingMemories) {
 		if (existingMemories == null || existingMemories.isEmpty() || newContent == null) {
 			return null;
 		}
 
-		/// Try vector-based similarity first
+		/// Vector-based similarity first: the caller's own memory vectors (tool.vectorMemory over ~/Memories) whose cosine
+		/// similarity to the new content is >= DEDUP_VECTOR_SIMILARITY, restricted to the candidate list (same person pair).
+		/// Until 2026-12-31 this called vu.find(org, user, "tool.vectorMemory", ..., 1, 0.92, true), an overload that
+		/// searches data.vectorModelStore for vectors referencing the USER record and uses 0.92 as the RRF constant, so it
+		/// could never return a memory vector: dedup only ever ran on the Jaccard fallback (since Phase 14, b397b042).
 		VectorUtil vu = IOSystem.getActiveContext().getVectorUtil();
 		if (vu != null && VectorUtil.isEmbeddingEnabled()) {
 			try {
-				List<BaseRecord> similar = vu.find(VectorUtil.getOrganizationId(user), user, "tool.vectorMemory", newContent, 1, 0.92, true);
-				if (similar != null && !similar.isEmpty()) {
-					/// Verify the match is in our existing memory set (same person pair)
-					BaseRecord match = similar.get(0);
-					BaseRecord vectorRef = match.hasField(FieldNames.FIELD_VECTOR_REFERENCE) ? match.get(FieldNames.FIELD_VECTOR_REFERENCE) : null;
-					if (vectorRef != null) {
-						long refId = vectorRef.get(FieldNames.FIELD_ID);
-						for (BaseRecord existing : existingMemories) {
-							if ((long) existing.get(FieldNames.FIELD_ID) == refId) {
-								return existing;
-							}
+				long orgId = VectorUtil.getOrganizationId(user);
+				BaseRecord group = findMemoryGroup(user, orgId);
+				if (group != null) {
+					java.util.Map<Long, BaseRecord> byId = new java.util.HashMap<>();
+					for (BaseRecord existing : existingMemories) {
+						byId.put((long) existing.get(FieldNames.FIELD_ID), existing);
+					}
+					List<BaseRecord> similar = vu.findInReferenceGroup(orgId, ModelNames.MODEL_MEMORY, group.get(FieldNames.FIELD_ID),
+						new String[] {ModelNames.MODEL_VECTOR_MEMORY}, newContent, 10, 60, DEDUP_VECTOR_SIMILARITY);
+					for (BaseRecord match : similar) {
+						BaseRecord vectorRef = match.get(FieldNames.FIELD_VECTOR_REFERENCE);
+						if (vectorRef == null) continue;
+						BaseRecord existing = byId.get((long) vectorRef.get(FieldNames.FIELD_ID));
+						if (existing != null) {
+							logger.info("findSemanticDuplicate: vector match memory id=" + vectorRef.get(FieldNames.FIELD_ID)
+								+ " similarity=" + match.get(VectorUtil.FIELD_SIMILARITY));
+							return existing;
 						}
 					}
 				}

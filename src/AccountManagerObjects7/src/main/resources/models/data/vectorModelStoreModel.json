@@ -26,5 +26,11 @@
 		"name": "score",
 		"type": "double",
 		"ephemeral": true
+	},
+	{
+		"name": "similarity",
+		"type": "double",
+		"ephemeral": true,
+		"description": "Cosine similarity of a vector search hit to the query (1 - cosine distance). Set by VectorUtil search; not persisted."
 	}
 ]}

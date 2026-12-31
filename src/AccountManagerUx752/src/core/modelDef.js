@@ -9312,6 +9312,14 @@
           "description": "After MMR rerank, drop any memory whose content shingle-Jaccard to an already-kept memory exceeds this threshold. 1.0 = disabled (only exact-content matches drop)."
         },
         {
+          "name": "memoryRecallMinSimilarity",
+          "type": "double",
+          "default": 0.45,
+          "minValue": 0.0,
+          "maxValue": 1.0,
+          "description": "Layer 3 (semantic recall by the latest user message): only memories whose cosine similarity to the message is >= this are recalled. 0.45 (default, recommended 2026-12-31) keeps related memories and drops unrelated ones that otherwise fill the slots. 0 or unset = the recommended default; to turn the cutoff off use a tiny value such as 0.01. 1.0 = recall nothing by similarity."
+        },
+        {
           "name": "memoryInjectionStyle",
           "type": "string",
           "default": "systemSection",
