@@ -95,21 +95,20 @@ public class Chat {
 	protected IOContext ioContext = null;
 	public static final Logger logger = LogManager.getLogger(Chat.class);
 
-	/// Recommended Layer 3 cosine-similarity cutoff (2026-12-31), used when chatConfig.memoryRecallMinSimilarity is
-	/// unset or 0. A column added by the boot DDL patch reads 0 on pre-existing rows (DOUBLE DDL default), so 0 has to
-	/// mean "recommended default" or every existing config would silently run with no cutoff.
-	public static final double DEFAULT_RECALL_MIN_SIMILARITY = 0.45;
+	/// Recommended Layer 3 cosine-similarity cutoff; see ChatMemoryParams (memory.recall step param, 0 = this value).
+	public static final double DEFAULT_RECALL_MIN_SIMILARITY = ChatMemoryParams.DEFAULT_RECALL_MIN_SIMILARITY;
 
-	public static double getRecallMinSimilarity(BaseRecord chatConfig) {
-		double v = 0.0;
-		try {
-			if (chatConfig != null && chatConfig.hasField("memoryRecallMinSimilarity")) {
-				Object o = chatConfig.get("memoryRecallMinSimilarity");
-				if (o instanceof Number) v = ((Number) o).doubleValue();
-			}
-		} catch (Exception ignore) { /* default */ }
-		return (v > 0.0 ? Math.min(v, 1.0) : DEFAULT_RECALL_MIN_SIMILARITY);
-	}
+	/// Memory recall / extraction settings for this Chat (formerly chatConfig memory* fields). A workflow turn sets them
+	/// from its memory.recall / memory.extract step params; otherwise they are the old model defaults.
+	private ChatMemoryParams memoryParams = ChatMemoryParams.defaults();
+	/// Where the memory-extraction cadence marker lives (formerly chatConfig.lastMemoryExtractionAt). A workflow turn
+	/// binds it to the session's olio.llm.workflowInstance state; a bare Chat keeps it in memory for its own lifetime.
+	private MemoryMarkerStore memoryMarkerStore = new MemoryMarkerStore.InMemory();
+
+	public ChatMemoryParams getMemoryParams() { return memoryParams; }
+	public void setMemoryParams(ChatMemoryParams memoryParams) { this.memoryParams = (memoryParams != null ? memoryParams : ChatMemoryParams.defaults()); }
+	public MemoryMarkerStore getMemoryMarkerStore() { return memoryMarkerStore; }
+	public void setMemoryMarkerStore(MemoryMarkerStore store) { this.memoryMarkerStore = (store != null ? store : new MemoryMarkerStore.InMemory()); }
 	private BaseRecord promptConfig = null;
 	private BaseRecord promptTemplate = null;
 	private BaseRecord chatConfig = null;
@@ -555,7 +554,7 @@ public class Chat {
 	/// MemoryKeyframeDecouplingPlan: independent memory extraction cadence.
 	/// Mirrors the keyframe deferral pattern but runs on its own per-message
 	/// cadence (memoryExtractionEvery, default 5) — NOT tied to keyframeEvery.
-	private int memoryExtractionEvery = 0;
+	/// (memoryExtractionEvery now lives in memoryParams.)
 	private volatile List<OpenAIMessage> pendingMemorySnapshot = null;
 	private volatile int pendingMemoryStartIdx = 0;
 	private volatile boolean asyncMemoryInProgress = false;
@@ -662,6 +661,10 @@ public class Chat {
 
 	public BaseRecord getChatConfig() {
 		return chatConfig;
+	}
+
+	public BaseRecord getUser() {
+		return user;
 	}
 
 	public IChatListener getListener() {
@@ -801,13 +804,6 @@ public class Chat {
 				interactionEvery = chatConfig.get("interactionEvery");
 			}
 
-			/// MemoryKeyframeDecouplingPlan: memory extraction runs on its own
-			/// cadence independent of keyframes. Read memoryExtractionEvery
-			/// directly from chatConfig; no auto-coupling to keyframeEvery.
-			/// The old OI-5/OI-83 force-upgrade ("extractMemories=true with
-			/// keyframeEvery=0 → bump keyframeEvery to 5") is intentionally
-			/// removed — memory creation no longer requires keyframes to fire.
-			memoryExtractionEvery = chatConfig.get("memoryExtractionEvery");
 		}
 	}
 
@@ -946,8 +942,33 @@ public class Chat {
 			checkRemote(req, message, true);
 			return;
 		}
+		/// Chat Workflow (2026-12-31): every conversational turn runs through the workflow engine. A direct call (Console,
+		/// ChatOperation, tests) runs the shipped standard workflow definition with this Chat's own memory params; the
+		/// REST / WebSocket turn (ChatTurnRunner) runs the session's resolved workflow instead.
+		org.cote.accountmanager.olio.llm.workflow.WorkflowEngine.runDirect(this, req, message);
+	}
 
-		OpenAIResponse lastRep = null;
+	// ------------------------------------------------------------------------------------------------------------
+	// Workflow turn stages (ChatWorkflowDesign §4.4). Each is code continueChat used to run inline, called by the step
+	// classes in org.cote.accountmanager.olio.llm.workflow in the order the workflow schedules them. Per-turn state
+	// stays on this (per-turn) Chat instance; nothing here is static or thread-local.
+	// ------------------------------------------------------------------------------------------------------------
+
+	/// Memory recall computed by the memory.recall step for this turn (null when the step did not run).
+	private String turnRecallCtx = null;
+	private boolean turnRecallDone = false;
+	/// Dry run (POST /chat/workflow/{oid}/dryrun): newMessage must not move cadence markers or snapshot work.
+	private boolean suppressTriggers = false;
+	/// The engine's POST phase for a streamed turn, run by the transport's listener when the stream completes.
+	private volatile java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> turnCompletion = null;
+
+	public void setSuppressTriggers(boolean suppressTriggers) { this.suppressTriggers = suppressTriggers; }
+	public void setTurnCompletion(java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> completion) { this.turnCompletion = completion; }
+	public java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> getTurnCompletion() { return turnCompletion; }
+
+	/// input.command: slash commands (/save, /analyze, /narrate, ...). Returns false when the command consumed the turn
+	/// (the old BREAK / CONTINUE / SAVE_AND_CONTINUE early return), true to proceed with the turn.
+	public boolean turnCommand(OpenAIRequest req, String message) {
 		LineAction act = checkAction(req, message);
 		if (act == LineAction.BREAK || act == LineAction.CONTINUE || act == LineAction.SAVE_AND_CONTINUE) {
 			if (act == LineAction.SAVE_AND_CONTINUE) {
@@ -958,135 +979,165 @@ public class Chat {
 				createNarrativeVector(user, req);
 			}
 			logger.info("Continue...");
-			return;
+			return false;
 		}
+		return true;
+	}
 
-		/// Stash the incoming message for Layer 3 semantic recall (used in retrieveRelevantMemories)
+	/// memory.recall: Layer 1-3 memory recall for the character pair, against this turn's user message, with
+	/// memoryParams (the step's params). Sets the ${memory.*} token values for prompt.compose and the wire-only recall
+	/// note. Must run on the same thread as prompt.compose (the token values are PromptUtil thread-locals consumed on
+	/// read), which is why the step is thread-affine.
+	public String turnRecall(String message) {
 		pendingUserMessage = message;
+		turnRecallDone = true;
+		turnRecallCtx = null;
+		if (chatConfig == null) {
+			return "";
+		}
+		turnRecallCtx = retrieveRelevantMemories(ChatParticipants.of(chatConfig).systemCharacter(), ChatParticipants.of(chatConfig).userCharacter());
+		return turnRecallCtx;
+	}
 
+	/// Options of the prompt.compose step (its params). Defaults reproduce the pre-workflow pipeline exactly.
+	public static final class PromptOptions {
+		/// Rebuild the system prompt and intros from the template every turn.
+		public boolean refresh = true;
+		/// Feed recalled memories into ${memory.*} tokens and memoryBudget-conditioned sections.
+		public boolean memoryTokens = true;
+		/// Apply ${outfit...} / ${dress...} / ${give...} wardrobe tokens in the user's message.
+		public boolean wardrobeTokens = true;
+		/// Enrich image tokens in the user's message with MCP context (description + tags).
+		public boolean imageTokens = true;
+		/// Template used instead of the session's (the step's promptTemplateRef), or null.
+		public BaseRecord template = null;
+		/// Extra ${name} -> value replacements applied to the composed system prompt and intros.
+		public Map<String, String> extraTokens = new java.util.LinkedHashMap<>();
+	}
+
+	/// prompt.compose: wardrobe tokens, system prompt / intro refresh, image context, and appending the user message
+	/// (newMessage also runs reminders, pruning and the cadence triggers).
+	public void turnCompose(OpenAIRequest req, String message, PromptOptions opts) {
+		PromptOptions o = (opts != null ? opts : new PromptOptions());
+		if (pendingUserMessage == null) {
+			pendingUserMessage = message;
+		}
 		/// Wardrobe tokens in the user's message (${outfit...}, ${dress...}, ${give...}) are applied on receipt,
 		/// BEFORE the prompt is rebuilt, so this turn's character descriptions already show the change.
 		/// aiDocs/ChatWardrobeTokensDesign.md §3.2.
-		message = applyWardrobeTokens(message, true);
-		/// What the assistant's tokens did to the user character lands in the user's own message
-		if (message != null && message.length() > 0) {
-			String floated = takeWardrobePending(req, "user");
-			if (!floated.isEmpty()) {
-				message = floated + message;
+		if (o.wardrobeTokens) {
+			message = applyWardrobeTokens(message, true);
+			/// What the assistant's tokens did to the user character lands in the user's own message
+			if (message != null && message.length() > 0) {
+				String floated = takeWardrobePending(req, "user");
+				if (!floated.isEmpty()) {
+					message = floated + message;
+				}
 			}
 		}
 
 		/// Rebuild the system prompt (and intros) from current state each turn.
 		/// This ensures dynamic tokens (memory, scene, episode, etc.) are always fresh.
-		refreshSystemPrompt(req);
-
-		/// Phase 4 (MemoryRefactor2): Create chat event on first message
-		if (chatConfig != null) {
-			ChatEventUtil.getOrCreateChatEvent(user, chatConfig);
+		if (o.refresh) {
+			refreshSystemPrompt(req, o);
+		}
+		else if (!o.memoryTokens || !turnRecallDone) {
+			PromptUtil.clearMemoryThreadLocals();
 		}
 
 		if (message != null && message.length() > 0) {
 			/// Phase 2 (chatRefactor2): Enrich image tokens with MCP context (description + tags)
-			String imageCtx = buildImageMcpContext(user, message);
-			if (imageCtx != null && !imageCtx.isEmpty()) {
-				message = message + "\n" + imageCtx;
+			if (o.imageTokens) {
+				String imageCtx = buildImageMcpContext(user, message);
+				if (imageCtx != null && !imageCtx.isEmpty()) {
+					message = message + "\n" + imageCtx;
+				}
 			}
 			newMessage(req, message);
 		}
+	}
+
+	/// llm.generate: the main LLM call. Buffer: returns the response after handleResponse. Stream: starts the stream and
+	/// returns null; the listener's oncomplete runs turnCompletion (the engine's POST phase).
+	public OpenAIResponse turnGenerate(OpenAIRequest req) {
 		boolean stream = req.get("stream");
-		
-		if(!stream) {
-			lastRep = chat(req);
+		if (!stream) {
+			OpenAIResponse lastRep = chat(req);
 			if (lastRep != null) {
 				handleResponse(req, lastRep, false);
 			} else {
 				logger.warn("Last rep is null");
 			}
-			/// Phase 9: Post-response policy evaluation (buffer mode)
-			PolicyEvaluationResult policyResult = evaluateResponsePolicy(req, lastRep);
-			saveSession(req);
-
-			/// Phase 13g: Auto-tune after policy violation (buffer mode)
-			if (policyResult != null && !policyResult.isPermitted()) {
-				handleAutotuning(req, policyResult);
-			}
-
-			/// Flush deferred keyframe AFTER main response completes (buffer mode).
-			/// This prevents the keyframe LLM call from competing with the main response.
-			flushPendingKeyframe(req);
-			/// MemoryKeyframeDecouplingPlan: flush independent memory extraction.
-			flushPendingMemory(req);
-			/// Flush deferred interaction extraction (independent of keyframes).
-			flushPendingInteraction(req);
-
-			/// Phase 13g: Auto-generate title and icon after first real exchange (buffer mode)
-			/// Phase 7 (MemoryRefactor2): Read autoTitle defensively, defaulting to true
-			boolean autoTitle = true;
-			try { autoTitle = chatConfig != null && (boolean) chatConfig.get("autoTitle"); } catch (Exception e) { /* default true */ }
-			int offset = getMessageOffset(req);
-			List<OpenAIMessage> allMsgs = req.getMessages();
-			int userMsgCount = 0;
-			for (int i = offset; i < allMsgs.size(); i++) {
-				if (userRole.equals(allMsgs.get(i).getRole())) userMsgCount++;
-			}
-			logger.info("Auto-title check: autoTitle=" + autoTitle + " userMsgCount=" + userMsgCount);
-			if (autoTitle && userMsgCount >= 1) {
-				/// OI-97: Check if title already exists before generating (retry-safe)
-				/// Use chatRequestObjectId (set by ChatListener) — the session objectId
-				/// is different from the chatRequest objectId.
-				String chatReqOid = chatRequestObjectId;
-				BaseRecord chatReqRec = null;
-				boolean titleExists = false;
-				if (chatReqOid != null) {
-					try {
-						Query cq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatReqOid);
-						cq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-						cq.planMost(false);
-						chatReqRec = IOSystem.getActiveContext().getAccessPoint().find(user, cq);
-						if (chatReqRec != null) {
-							String existingTitle = chatReqRec.get("chatTitle");
-							titleExists = isUsableTitle(existingTitle);
-						}
-					} catch (Exception e) {
-						// attribute not found — proceed with generation
-					}
-				} else {
-					logger.warn("chatRequestObjectId not set — cannot persist title (buffer mode)");
-				}
-				if (!titleExists) {
-					/// Step 1: Set synchronous fallback title from first user message.
-					/// Guarantees a title exists even if LLM call fails/times out.
-					String fallbackTitle = deriveFallbackTitle(req);
-					if (fallbackTitle != null && chatReqRec != null) {
-						setChatTitle(chatReqRec, fallbackTitle);
-						setChatIcon(chatReqRec, "chat");
-						if (listener != null && chatReqOid != null) {
-							listener.onChatTitle(user, req, chatReqOid, fallbackTitle);
-							listener.onChatIcon(user, req, chatReqOid, "chat");
-						}
-					}
-					/// Step 2: Generate LLM title to override fallback.
-					String[] titleAndIcon = generateChatTitleAndIcon(req);
-					String title = titleAndIcon[0];
-					String icon = titleAndIcon[1];
-					logger.info("Title generation result: title=" + title + " icon=" + icon);
-					if (chatReqRec != null) {
-						if (title != null && !title.equals(fallbackTitle)) setChatTitle(chatReqRec, title);
-						if (icon != null && !"chat".equals(icon)) setChatIcon(chatReqRec, icon);
-					}
-					/// Notify listener for real-time client update (only if different from fallback)
-					if (listener != null && chatReqOid != null) {
-						if (title != null && !title.equals(fallbackTitle)) listener.onChatTitle(user, req, chatReqOid, title);
-						if (icon != null && !"chat".equals(icon)) listener.onChatIcon(user, req, chatReqOid, icon);
-					}
-				}
-			}
+			return lastRep;
 		}
-		else {
+		logger.info("Defer to async processing");
+		chat(req);
+		return null;
+	}
 
-			logger.info("Defer to async processing");
-			chat(req);
-			
+	/// session.title (buffer turn): fallback title, then an LLM title / icon, after the first real exchange.
+	public void turnTitleBuffer(OpenAIRequest req) {
+		/// Phase 13g: Auto-generate title and icon after first real exchange (buffer mode)
+		/// Phase 7 (MemoryRefactor2): Read autoTitle defensively, defaulting to true
+		boolean autoTitle = true;
+		try { autoTitle = chatConfig != null && (boolean) chatConfig.get("autoTitle"); } catch (Exception e) { /* default true */ }
+		int offset = getMessageOffset(req);
+		List<OpenAIMessage> allMsgs = req.getMessages();
+		int userMsgCount = 0;
+		for (int i = offset; i < allMsgs.size(); i++) {
+			if (userRole.equals(allMsgs.get(i).getRole())) userMsgCount++;
+		}
+		logger.info("Auto-title check: autoTitle=" + autoTitle + " userMsgCount=" + userMsgCount);
+		if (autoTitle && userMsgCount >= 1) {
+			/// OI-97: Check if title already exists before generating (retry-safe)
+			/// Use chatRequestObjectId (set by ChatListener) — the session objectId
+			/// is different from the chatRequest objectId.
+			String chatReqOid = chatRequestObjectId;
+			BaseRecord chatReqRec = null;
+			boolean titleExists = false;
+			if (chatReqOid != null) {
+				try {
+					Query cq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatReqOid);
+					cq.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+					cq.planMost(false);
+					chatReqRec = IOSystem.getActiveContext().getAccessPoint().find(user, cq);
+					if (chatReqRec != null) {
+						String existingTitle = chatReqRec.get("chatTitle");
+						titleExists = isUsableTitle(existingTitle);
+					}
+				} catch (Exception e) {
+					// attribute not found — proceed with generation
+				}
+			} else {
+				logger.warn("chatRequestObjectId not set — cannot persist title (buffer mode)");
+			}
+			if (!titleExists) {
+				/// Step 1: Set synchronous fallback title from first user message.
+				/// Guarantees a title exists even if LLM call fails/times out.
+				String fallbackTitle = deriveFallbackTitle(req);
+				if (fallbackTitle != null && chatReqRec != null) {
+					setChatTitle(chatReqRec, fallbackTitle);
+					setChatIcon(chatReqRec, "chat");
+					if (listener != null && chatReqOid != null) {
+						listener.onChatTitle(user, req, chatReqOid, fallbackTitle);
+						listener.onChatIcon(user, req, chatReqOid, "chat");
+					}
+				}
+				/// Step 2: Generate LLM title to override fallback.
+				String[] titleAndIcon = generateChatTitleAndIcon(req);
+				String title = titleAndIcon[0];
+				String icon = titleAndIcon[1];
+				logger.info("Title generation result: title=" + title + " icon=" + icon);
+				if (chatReqRec != null) {
+					if (title != null && !title.equals(fallbackTitle)) setChatTitle(chatReqRec, title);
+					if (icon != null && !"chat".equals(icon)) setChatIcon(chatReqRec, icon);
+				}
+				/// Notify listener for real-time client update (only if different from fallback)
+				if (listener != null && chatReqOid != null) {
+					if (title != null && !title.equals(fallbackTitle)) listener.onChatTitle(user, req, chatReqOid, title);
+					if (icon != null && !"chat".equals(icon)) listener.onChatIcon(user, req, chatReqOid, icon);
+				}
+			}
 		}
 	}
 
@@ -1595,18 +1646,41 @@ public class Chat {
 	/// Replaces the preamble messages in-place so dynamic tokens (memory, scene, episode, etc.)
 	/// are always freshly resolved. Call at the start of each turn before adding the user message.
 	public void refreshSystemPrompt(OpenAIRequest req) {
+		refreshSystemPrompt(req, null);
+	}
+
+	public void refreshSystemPrompt(OpenAIRequest req, PromptOptions opts) {
 		/// ${now.*} / ${chat.*} (2026-12-28): one zone and one timeline for the system prompt and both intros.
 		java.util.Date[] timeline = ChatUtil.getChatTimeline(user, chatRequestObjectId);
 		PromptUtil.setChatTime(getClientZone(), timeline != null ? timeline[0] : null, timeline != null ? timeline[1] : null);
 		try {
-			refreshSystemPromptInner(req);
+			refreshSystemPromptInner(req, opts != null ? opts : new PromptOptions());
 		} finally {
 			PromptUtil.clearChatTime();
 		}
 	}
 
-	private void refreshSystemPromptInner(OpenAIRequest req) {
-		if ((promptConfig == null && promptTemplate == null) || req == null) return;
+	/// Template-section condition variables for this turn: the recall step's budget replaces chatConfig.memoryBudget
+	/// (0 when recall is off or prompt.compose has memoryTokens off, so memoryBudget-conditioned sections drop).
+	Map<String, Object> promptConditionVars(boolean memoryTokens) {
+		Map<String, Object> vars = new java.util.HashMap<>();
+		vars.put(ChatMemoryParams.P_BUDGET, (memoryTokens && memoryParams.isRecallEnabled()) ? memoryParams.getBudget() : 0);
+		return vars;
+	}
+
+	private static String applyExtraTokens(String text, Map<String, String> extra) {
+		if (text == null || extra == null || extra.isEmpty()) return text;
+		String out = text;
+		for (Map.Entry<String, String> e : extra.entrySet()) {
+			if (e.getKey() == null || e.getKey().isEmpty()) continue;
+			out = out.replace("${" + e.getKey() + "}", e.getValue() != null ? e.getValue() : "");
+		}
+		return out;
+	}
+
+	private void refreshSystemPromptInner(OpenAIRequest req, PromptOptions opts) {
+		BaseRecord overrideTemplate = opts.template;
+		if ((promptConfig == null && promptTemplate == null && overrideTemplate == null) || req == null) return;
 
 		BaseRecord systemChar = null;
 		BaseRecord userChar = null;
@@ -1617,13 +1691,20 @@ public class Chat {
 			useAssist = chatConfig.get("assist");
 			systemChar = ChatParticipants.of(chatConfig).systemCharacter();
 			userChar = ChatParticipants.of(chatConfig).userCharacter();
-			memoryCtx = retrieveRelevantMemories(systemChar, userChar);
+			/// A workflow turn recalled already (memory.recall); otherwise (a direct refresh) recall here as before.
+			memoryCtx = turnRecallDone ? turnRecallCtx : retrieveRelevantMemories(systemChar, userChar);
 		}
+		if (!opts.memoryTokens) {
+			memoryCtx = null;
+			PromptUtil.clearMemoryThreadLocals();
+		}
+		Map<String, Object> condVars = promptConditionVars(opts.memoryTokens);
 		/// The recall note (if any) belongs to THIS request's next wire call only.
 		recallNoteRequest = (pendingRecallNote != null && !pendingRecallNote.isEmpty()) ? req : null;
 
-		/// Use instance promptTemplate (from chatRequest); fall back to chatConfig for backward compat
-		BaseRecord effectivePromptTemplate = this.promptTemplate;
+		/// prompt.compose's template (promptTemplateRef) wins; then the instance promptTemplate (from chatRequest);
+		/// then chatConfig for backward compat
+		BaseRecord effectivePromptTemplate = (overrideTemplate != null ? overrideTemplate : this.promptTemplate);
 		if (effectivePromptTemplate == null && chatConfig != null) {
 			effectivePromptTemplate = chatConfig.get("promptTemplate");
 		}
@@ -1640,13 +1721,13 @@ public class Chat {
 			/// section conditions; tokens for an absent character resolve blank (PromptBuilderContext). Passing null
 			/// instead skipped every replacement stage, so rating, episode, memory and rule tokens reached the wire raw.
 			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig);
+			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig, condVars);
 			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
-				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig);
+				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig, condVars);
 				warnEmptyAssistantIntro(effectivePromptTemplate, assistTemp);
 				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig);
+				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig, condVars);
 			}
 		} else if (promptConfig != null) {
 			injectMemoryThreadLocals(memoryCtx);
@@ -1658,6 +1739,9 @@ public class Chat {
 				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig);
 			}
 		}
+		sysTemp = applyExtraTokens(sysTemp, opts.extraTokens);
+		assistTemp = applyExtraTokens(assistTemp, opts.extraTokens);
+		userTemp = applyExtraTokens(userTemp, opts.extraTokens);
 
 		/// Replace preamble messages in-place.
 		/// Messages may be BaseRecord (loaded from DB) or OpenAIMessage (fresh), so use BaseRecord API.
@@ -1862,10 +1946,8 @@ public class Chat {
 		/// Total conversation memory cap — prevent unbounded memory growth.
 		/// Hard cap of 100 memories per conversation to avoid resource exhaustion.
 		int maxConversationMemories = 100;
-		try {
-			int configMax = chatConfig.get("maxConversationMemories");
-			if (configMax > 0) maxConversationMemories = configMax;
-		} catch (Exception e) { /* default 100 */ }
+		int configMax = memoryParams.getInt(ChatMemoryParams.P_MAX_CONVERSATION);
+		if (configMax > 0) maxConversationMemories = configMax;
 		if (cfgObjId != null) {
 			List<BaseRecord> existingMemories = MemoryUtil.getConversationMemories(user, cfgObjId);
 			if (existingMemories.size() >= maxConversationMemories) {
@@ -2926,18 +3008,18 @@ public class Chat {
 		}
 
 		/// Load the extraction prompt from resources
-		String promptName = chatConfig.get("memoryExtractionPrompt");
+		String promptName = memoryParams.getString(ChatMemoryParams.P_PROMPT);
 		if (promptName == null || promptName.isEmpty()) {
 			promptName = "memoryExtractionV2";
 		}
 
 		/// Phase 2 (MemoryRefactor2): Read extraction config fields
 		int maxPerSegment = 1;
-		int maxVal = chatConfig.get("memoryExtractionMaxPerSegment");
+		int maxVal = memoryParams.getInt(ChatMemoryParams.P_MAX_PER_SEGMENT);
 		if (maxVal > 0) maxPerSegment = Math.min(maxVal, 10);
 
 		String extractionTypes = "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT";
-		String typesVal = chatConfig.get("memoryExtractionTypes");
+		String typesVal = memoryParams.getString(ChatMemoryParams.P_TYPES);
 		if (typesVal != null && !typesVal.isEmpty()) extractionTypes = typesVal;
 
 		/// Library template first (customizable per org), then the shipped resource, then the legacy prompts/ file.
@@ -3139,12 +3221,7 @@ public class Chat {
 			return;
 		}
 
-		boolean extractMemories = false;
-		try {
-			extractMemories = chatConfig.get("extractMemories");
-		} catch (Exception e) {
-			// field may not be set
-		}
+		boolean extractMemories = memoryParams.isExtractEnabled();
 		if (!extractMemories) {
 			logger.info("persistKeyframeAsMemory: extractMemories=false — skipping");
 			return;
@@ -3505,6 +3582,10 @@ public class Chat {
 			}
 		}
 
+		/// A dry run composes the wire request only: it must not move cadence markers or snapshot work.
+		if (suppressTriggers) {
+			return;
+		}
 		/// Keyframe trigger — legacy OUTCOME summary path. Runs independently of memory extraction.
 		checkKeyframeTrigger(req);
 		/// MemoryKeyframeDecouplingPlan: independent memory extraction trigger.
@@ -3640,29 +3721,22 @@ public class Chat {
 	/// Package-private for direct test access.
 	void checkMemoryExtractionTrigger(OpenAIRequest req) {
 		if (!chatMode) return;
-		boolean extractMemories = false;
-		try { extractMemories = chatConfig.get("extractMemories"); }
-		catch (Exception e) { /* field may not be set */ }
+		boolean extractMemories = memoryParams.isExtractEnabled();
+		int memoryExtractionEvery = memoryParams.getExtractionEvery();
 
 		boolean useAssist = false;
 		try { useAssist = chatConfig.get("assist"); } catch (Exception e) { /* default false */ }
 		int introOverhead = (useAssist ? pruneSkip : 0) + 1;
 
-		int lastMemAt = 0;
-		try { lastMemAt = chatConfig.get("lastMemoryExtractionAt"); }
-		catch (Exception e) { /* default 0 */ }
+		int lastMemAt = memoryMarkerStore.get();
 
 		int msgSize = req.getMessages().size();
 		/// Stale-state guard: if lastMemoryExtractionAt exceeds current message
 		/// count (messages pruned / chat reset), reset the counter.
 		if (lastMemAt > msgSize) {
 			logger.warn("lastMemoryExtractionAt (" + lastMemAt + ") > msgSize (" + msgSize + ") — resetting stale marker");
-			try {
-				chatConfig.setValue("lastMemoryExtractionAt", 0);
-				IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastMemoryExtractionAt" }));
-			} catch (Exception e) {
-				logger.warn("Failed to reset lastMemoryExtractionAt: " + e.getMessage());
+			if (!memoryMarkerStore.set(0)) {
+				logger.warn("Failed to reset lastMemoryExtractionAt");
 			}
 			lastMemAt = 0;
 		}
@@ -3676,12 +3750,12 @@ public class Chat {
 		/// reflects them; they are not "attempts", so nothing is retried and the marker is not touched.
 		if (!extractMemories) {
 			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.EXTRACT_DISABLED,
-				"Extract Memories is off for this chat config");
+				"There is no enabled memory.extract step in this chat's workflow");
 			return;
 		}
 		if (memoryExtractionEvery <= 0) {
 			reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_SKIPPED, MemoryDiagnostics.CADENCE_ZERO,
-				"Memory Extraction Every is 0, which disables automatic extraction");
+				"The memory.extract step's memoryExtractionEvery is 0, which disables automatic extraction");
 			return;
 		}
 		if (!shouldExtractMemory(extractMemories, memoryExtractionEvery, msgSize, lastMemAt, introOverhead)) {
@@ -3993,11 +4067,7 @@ public class Chat {
 		/// Phase 5.3 echo gate: skip the extraction if the segment is itself
 		/// an echo. Uses the INDEPENDENT memorySkipEchoThreshold so memory
 		/// can be tuned separately from keyframe.
-		double memSkipThreshold = 0.7;
-		try {
-			Object v = chatConfig.get("memorySkipEchoThreshold");
-			if (v instanceof Number) memSkipThreshold = ((Number) v).doubleValue();
-		} catch (Exception ignore) { /* default */ }
+		double memSkipThreshold = memoryParams.getDouble(ChatMemoryParams.P_SKIP_ECHO);
 		if (memSkipThreshold < 1.0) {
 			try {
 				List<String> assistantContent = new ArrayList<>();
@@ -4164,7 +4234,7 @@ public class Chat {
 					InteractionExtractor.linkMemoriesToInteraction(recentMemories, interaction);
 				}
 
-				ChatEventUtil.addInteractionToEvent(user, chatConfig, interaction);
+				ChatEventUtil.addInteractionToEvent(user, chatRequestObjectId, interaction);
 
 				if (listener != null) {
 					String chirp = InteractionExtractor.buildInteractionChirp(interaction);
@@ -5491,9 +5561,9 @@ public class Chat {
 			logger.info("retrieveRelevantMemories: skipping — chatConfig=" + (chatConfig != null) + " sys=" + (systemChar != null) + " usr=" + (userChar != null));
 			return "";
 		}
-		int memoryBudget = chatConfig.get("memoryBudget");
-		if (memoryBudget <= 0) {
-			logger.info("retrieveRelevantMemories: memoryBudget=" + memoryBudget + " (disabled) — chatConfig.objectId=" + chatConfig.get(FieldNames.FIELD_OBJECT_ID) + " extractMemories=" + chatConfig.get("extractMemories"));
+		int memoryBudget = memoryParams.getBudget();
+		if (!memoryParams.isRecallEnabled()) {
+			logger.info("retrieveRelevantMemories: memoryBudget=" + memoryBudget + " recallEnabled=false (disabled) — chatConfig.objectId=" + chatConfig.get(FieldNames.FIELD_OBJECT_ID));
 			return "";
 		}
 
@@ -5536,7 +5606,7 @@ public class Chat {
 				String lastMsg = pendingUserMessage;
 				if (lastMsg != null && !lastMsg.isEmpty() && VectorUtil.isEmbeddingEnabled()) {
 					int semanticLimit = Math.max(2, maxPerLayer / 3);
-					double recallMinSim = getRecallMinSimilarity(chatConfig);
+					double recallMinSim = memoryParams.getRecallMinSimilarity();
 					semanticMemories = MemoryUtil.searchMemoriesByPersonAndQuery(user, lastMsg, sysId, semanticLimit, 0.6, recallMinSim);
 					/// Deduplicate against Layer 1 + Layer 2
 					java.util.Set<Long> existingIds = new java.util.HashSet<>(pairIds);
@@ -5603,11 +5673,7 @@ public class Chat {
 			/// Layer 3 (similarity to the latest user message) goes into a wire-only note just before that
 			/// message unless chatConfig.memoryRecallInSystemPrompt is true. Keeps per-turn recall next to
 			/// the turn it informs and keeps the system prompt stable across turns.
-			boolean recallInSystem = false;
-			try {
-				Object v = chatConfig.get("memoryRecallInSystemPrompt");
-				if (v instanceof Boolean) recallInSystem = (Boolean) v;
-			} catch (Exception ignore) { /* field absent: default false */ }
+			boolean recallInSystem = memoryParams.getBoolean(ChatMemoryParams.P_RECALL_IN_SYSTEM);
 			List<MemoryFormatter.MemoryDraft> recallDrafts = new ArrayList<>();
 			int systemIncluded = 0;
 
@@ -5720,11 +5786,8 @@ public class Chat {
 			/// retrieved memories as a structured markdown block in the
 			/// system prompt; the default "mcp" path emits the MCP context
 			/// block (current behaviour).
-			String style = "mcp";
-			try {
-				Object v = chatConfig.get("memoryInjectionStyle");
-				if (v != null) style = v.toString();
-			} catch (Exception ignore) { /* default */ }
+			String style = memoryParams.getString(ChatMemoryParams.P_INJECTION_STYLE);
+			if (style == null || style.isEmpty()) style = "mcp";
 			if ("systemSection".equalsIgnoreCase(style)) {
 				String section = MemoryFormatter.asSystemSection(injectedDrafts, MemoryFormatter.DEFAULT_GUIDANCE, memZone);
 				logger.info("[RETRIEVAL] systemSection: drafts=" + injectedDrafts.size()
@@ -5749,7 +5812,7 @@ public class Chat {
 	/// without needing reflection.
 	boolean hasPendingMemorySnapshot() { return pendingMemorySnapshot != null; }
 	boolean hasPendingKeyframeSnapshot() { return pendingKeyframeSnapshot != null; }
-	int getMemoryExtractionEvery() { return memoryExtractionEvery; }
+	int getMemoryExtractionEvery() { return memoryParams.getExtractionEvery(); }
 	int getKeyFrameEvery() { return keyFrameEvery; }
 
 	/// MemoryKeyframeDecouplingPlan: pure trigger decision for the independent
@@ -5825,11 +5888,9 @@ public class Chat {
 
 	private boolean persistMemoryMarker(int value) {
 		try {
-			chatConfig.setValue("lastMemoryExtractionAt", value);
-			return IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-				FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastMemoryExtractionAt" })) != null;
+			return memoryMarkerStore.set(value);
 		} catch (Exception e) {
-			logger.warn("Failed to persist lastMemoryExtractionAt=" + value + ": " + e.getMessage());
+			logger.warn("Failed to persist the memory extraction marker=" + value + ": " + e.getMessage());
 			return false;
 		}
 	}
@@ -5972,26 +6033,10 @@ public class Chat {
 	private List<MemoryWithScore> applyPhase2Rescoring(List<MemoryWithScore> scored) {
 		if (scored == null || scored.isEmpty()) return scored;
 
-		double halfLifeMin = 30.0;
-		double mmrLambda = 0.5;
-		int essentialImp = 8;
-		double dedupSim = 0.8;
-		try {
-			Object v = chatConfig.get("memoryRecencyHalfLifeMinutes");
-			if (v instanceof Number) halfLifeMin = ((Number) v).doubleValue();
-		} catch (Exception ignore) { /* default */ }
-		try {
-			Object v = chatConfig.get("memoryMmrLambda");
-			if (v instanceof Number) mmrLambda = ((Number) v).doubleValue();
-		} catch (Exception ignore) { /* default */ }
-		try {
-			Object v = chatConfig.get("memoryEssentialImportance");
-			if (v instanceof Number) essentialImp = ((Number) v).intValue();
-		} catch (Exception ignore) { /* default */ }
-		try {
-			Object v = chatConfig.get("memoryDedupSimilarity");
-			if (v instanceof Number) dedupSim = ((Number) v).doubleValue();
-		} catch (Exception ignore) { /* default */ }
+		double halfLifeMin = memoryParams.getDouble(ChatMemoryParams.P_HALF_LIFE);
+		double mmrLambda = memoryParams.getDouble(ChatMemoryParams.P_MMR_LAMBDA);
+		int essentialImp = memoryParams.getInt(ChatMemoryParams.P_ESSENTIAL);
+		double dedupSim = memoryParams.getDouble(ChatMemoryParams.P_DEDUP);
 
 		/// Fully disabled — return as-is.
 		if (halfLifeMin <= 0.0 && mmrLambda >= 1.0 && dedupSim >= 1.0) return scored;
@@ -6211,14 +6256,15 @@ public class Chat {
 			/// Use structured template format via PromptTemplateComposer
 			/// The chatConfig always goes to the composer (see refreshSystemPrompt); templates decide character text.
 			/// System template first — inject memory thread-locals before each call
+			Map<String, Object> condVars = promptConditionVars(true);
 			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig);
+			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig, condVars);
 			if (useAssist) {
 				injectMemoryThreadLocals(memoryCtx);
-				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig);
+				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig, condVars);
 				warnEmptyAssistantIntro(effectivePromptTemplate, assist);
 				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig);
+				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig, condVars);
 			}
 		} else if (promptConfig != null) {
 			/// System template FIRST so ${memory.context} resolves before thread-local is consumed

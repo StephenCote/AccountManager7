@@ -28,6 +28,7 @@ import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.OlioContextUtil;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.Chat;
+import org.cote.accountmanager.olio.llm.ChatMemoryParams;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.ESRBEnumType;
@@ -102,6 +103,7 @@ public class TestKeyframeMemory extends BaseTest {
 			chatConfig = updateAndReload(chatConfig);
 
 			Chat chat = new Chat(testUser, chatConfig, promptConfig);
+			chat.setMemoryParams(memoryParamsFor(chatConfig));
 			chat.setPersistSession(false);
 
 			StreamListener listener = new StreamListener("T19");
@@ -281,6 +283,7 @@ public class TestKeyframeMemory extends BaseTest {
 			chatConfig = updateAndReload(chatConfig);
 
 			Chat chat = new Chat(testUser, chatConfig, promptConfig);
+			chat.setMemoryParams(memoryParamsFor(chatConfig));
 			chat.setPersistSession(false);
 
 			StreamListener listener = new StreamListener("T21");
@@ -391,6 +394,7 @@ public class TestKeyframeMemory extends BaseTest {
 
 			// Step 3: Build prompt and verify memory context is injected
 			Chat chat2 = new Chat(testUser, chatConfig2, promptConfig);
+			chat2.setMemoryParams(memoryParamsFor(chatConfig2));
 			OpenAIRequest req2 = chat2.getChatPrompt();
 			assertNotNull("Request should not be null", req2);
 
@@ -485,6 +489,14 @@ public class TestKeyframeMemory extends BaseTest {
 		}
 	}
 
+	private final java.util.Map<String, ChatMemoryParams> memoryParamsByConfig = new java.util.concurrent.ConcurrentHashMap<>();
+
+	private ChatMemoryParams memoryParamsFor(BaseRecord cfg) {
+		ChatMemoryParams mp = memoryParamsByConfig.get(cfg.get(FieldNames.FIELD_OBJECT_ID));
+		assertNotNull("memory params were recorded for the chat config", mp);
+		return mp;
+	}
+
 	private BaseRecord createTestChatConfig(String name, BaseRecord sysChar, BaseRecord usrChar,
 			boolean extractMemories, int memoryBudget, int memoryExtractionEvery) {
 		try {
@@ -498,9 +510,6 @@ public class TestKeyframeMemory extends BaseTest {
 			cfg.set("includeScene", false);
 			cfg.set("prune", true);
 			cfg.set("rating", ESRBEnumType.E);
-			cfg.set("extractMemories", extractMemories);
-			cfg.set("memoryBudget", memoryBudget);
-			cfg.set("memoryExtractionEvery", memoryExtractionEvery);
 
 			LLMServiceEnumType serviceType = LLMServiceEnumType.valueOf(
 				testProperties.getProperty("test.llm.serviceType").trim().toUpperCase());
@@ -522,7 +531,17 @@ public class TestKeyframeMemory extends BaseTest {
 			cfg.set("chatOptions", opts);
 
 			cfg = IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
-			return reloadChatConfig(cfg);
+			BaseRecord out = reloadChatConfig(cfg);
+			/// Chat Workflow: the memory settings are memory.recall / memory.extract step params, no longer chatConfig
+			/// fields. These tests drive Chat directly, so the params are handed to the Chat (see memoryParamsFor).
+			if (out != null) {
+				ChatMemoryParams mp = ChatMemoryParams.defaults();
+				mp.setExtractEnabled(extractMemories);
+				mp.set(ChatMemoryParams.P_BUDGET, memoryBudget);
+				mp.set(ChatMemoryParams.P_EVERY, memoryExtractionEvery);
+				memoryParamsByConfig.put(out.get(FieldNames.FIELD_OBJECT_ID), mp);
+			}
+			return out;
 		} catch (Exception e) {
 			logger.error("Error creating chat config: " + e.getMessage());
 			return null;

@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { CONDITION_FIELDS, TOKEN_GROUPS, UNRESOLVED_TOKENS } from '../components/promptTemplateHelp.js';
+import { CONDITION_FIELDS, CONDITION_VARS, TOKEN_GROUPS, UNRESOLVED_TOKENS } from '../components/promptTemplateHelp.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoSrc = resolve(__dirname, '..', '..', '..');
@@ -67,5 +67,15 @@ describe('promptTemplateHelp condition fields', () => {
         let names = model.fields.map(f => f.name);
         let unknown = CONDITION_FIELDS.map(r => r[0]).filter(n => !names.includes(n));
         expect(unknown).toEqual([]);
+    });
+
+    it('every turn variable is one Chat.promptConditionVars puts (ChatMemoryParams constant)', () => {
+        let src = readFileSync(resolve(objects7Main, 'java', 'org', 'cote', 'accountmanager', 'olio', 'llm', 'ChatMemoryParams.java'), 'utf-8');
+        let chat = readFileSync(resolve(objects7Main, 'java', 'org', 'cote', 'accountmanager', 'olio', 'llm', 'Chat.java'), 'utf-8');
+        for (let [name] of CONDITION_VARS) {
+            let m = new RegExp('static final String (\\w+)\\s*=\\s*"' + name + '"').exec(src);
+            expect(m, name + ' is a ChatMemoryParams constant').toBeTruthy();
+            expect(chat).toContain('vars.put(ChatMemoryParams.' + m[1]);
+        }
     });
 });

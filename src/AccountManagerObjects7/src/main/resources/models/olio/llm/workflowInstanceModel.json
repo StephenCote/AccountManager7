@@ -1,0 +1,14 @@
+{
+	"name": "olio.llm.workflowInstance",
+	"inherits": ["data.directory"],
+	"group": "Workflows",
+	"icon": "play_circle",
+	"label": "Workflow Instance",
+	"description": "Per-conversation execution state of a chat workflow, one per chatRequest (chatRequest.workflowInstance), created as the user on the first turn. Holds per-step durable state (cadence markers such as memory.extract lastAt) and the last turn's trace.",
+	"fields": [
+		{ "name": "workflow", "type": "model", "baseModel": "olio.llm.workflow", "foreign": true, "description": "The workflow the last turn resolved." },
+		{ "name": "turnCount", "type": "int", "default": 0 },
+		{ "name": "state", "type": "string", "description": "JSON object keyed by step key." },
+		{ "name": "lastTrace", "type": "string", "description": "JSON trace of the last turn: workflow, per-step status, timing, skip reason, error, params." }
+	]
+}

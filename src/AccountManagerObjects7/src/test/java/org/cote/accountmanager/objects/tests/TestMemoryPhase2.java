@@ -22,6 +22,7 @@ import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.OlioContextUtil;
 import org.cote.accountmanager.olio.OlioUtil;
 import org.cote.accountmanager.olio.llm.Chat;
+import org.cote.accountmanager.olio.llm.ChatMemoryParams;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.ESRBEnumType;
 import org.cote.accountmanager.olio.llm.LLMServiceEnumType;
@@ -81,15 +82,10 @@ public class TestMemoryPhase2 extends BaseTest {
 				"am7://test/phase2", "conv-" + UUID.randomUUID().toString().substring(0, 8),
 				sysChar, usrChar);
 
-			// Set memory budget so retrieval happens
-			chatConfig.setValue("memoryBudget", 500);
-			IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
-
-			// Re-read chatConfig fully
-			chatConfig = reloadChatConfig(chatConfig);
-
 			// Build prompt — memory should be injected via ${memory.context}
 			Chat chat = new Chat(testUser, chatConfig, promptConfig);
+			// Set memory budget so retrieval happens (a memory.recall step param now; was chatConfig.memoryBudget)
+			chat.setMemoryParams(memoryParams(500));
 			OpenAIRequest req = chat.getChatPrompt();
 			assertNotNull("Request should not be null", req);
 
@@ -122,6 +118,7 @@ public class TestMemoryPhase2 extends BaseTest {
 			assertNotNull("Chat config should not be null", chatConfig);
 
 			Chat chat = new Chat(testUser, chatConfig, promptConfig);
+			chat.setMemoryParams(memoryParams(0));
 			OpenAIRequest req = chat.getChatPrompt();
 			assertNotNull("Request should not be null", req);
 
@@ -442,12 +439,10 @@ public class TestMemoryPhase2 extends BaseTest {
 
 			// Create chat config with memoryBudget enabled
 			BaseRecord chatConfig = createTestChatConfig("IntegCfg", sysChar, usrChar);
-			chatConfig.setValue("memoryBudget", 800);
-			IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
-			chatConfig = reloadChatConfig(chatConfig);
 
 			// Build the prompt
 			Chat chat = new Chat(testUser, chatConfig, promptConfig);
+			chat.setMemoryParams(memoryParams(800));
 			OpenAIRequest req = chat.getChatPrompt();
 			assertNotNull("Request should not be null", req);
 
@@ -561,6 +556,15 @@ public class TestMemoryPhase2 extends BaseTest {
 		}
 	}
 
+	/// The memory settings this suite used to put on the chatConfig (extractMemories=false, memoryBudget=N), as the
+	/// memory.extract / memory.recall step params a directly-driven Chat takes (Chat Workflow).
+	private static ChatMemoryParams memoryParams(int memoryBudget) {
+		ChatMemoryParams mp = ChatMemoryParams.defaults();
+		mp.setExtractEnabled(false);
+		mp.set(ChatMemoryParams.P_BUDGET, memoryBudget);
+		return mp;
+	}
+
 	private BaseRecord createTestChatConfig(String name, BaseRecord sysChar, BaseRecord usrChar) {
 		try {
 			BaseRecord cfg = ChatUtil.getCreateChatConfig(testUser, name);
@@ -573,8 +577,6 @@ public class TestMemoryPhase2 extends BaseTest {
 			cfg.set("includeScene", false);
 			cfg.set("prune", true);
 			cfg.set("rating", ESRBEnumType.E);
-			cfg.set("extractMemories", false);
-			cfg.set("memoryBudget", 0);
 
 			LLMServiceEnumType serviceType = LLMServiceEnumType.valueOf(
 				testProperties.getProperty("test.llm.serviceType").trim().toUpperCase());

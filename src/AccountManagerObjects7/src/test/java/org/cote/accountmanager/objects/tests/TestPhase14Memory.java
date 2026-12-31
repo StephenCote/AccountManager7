@@ -301,15 +301,22 @@ public class TestPhase14Memory extends BaseTest {
 	@Test
 	public void testChatConfigMemoryExtractionPromptField() {
 		try {
+			/// Chat Workflow: memoryExtractionPrompt is a memory.extract step param (removed from chatConfig). Before the move this
+			/// asserted a null default, which the chatConfig model never had (its default was memoryExtractionMultiAspect), so it
+			/// was red; the step's real default is asserted now.
 			BaseRecord cfg = RecordFactory.newInstance("olio.llm.chatConfig");
 			assertNotNull("chatConfig should instantiate", cfg);
-			assertTrue("chatConfig should have memoryExtractionPrompt field", cfg.hasField("memoryExtractionPrompt"));
+			assertFalse("chatConfig no longer has memoryExtractionPrompt", cfg.hasField("memoryExtractionPrompt"));
+			org.cote.accountmanager.olio.llm.workflow.ParamDef pd = org.cote.accountmanager.olio.llm.workflow.WorkflowStepRegistry.get("memory.extract").descriptor().getParam("memoryExtractionPrompt");
+			assertNotNull("memory.extract has a memoryExtractionPrompt param", pd);
+			assertEquals("default extraction prompt", org.cote.accountmanager.olio.llm.ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT, pd.getDefaultValue());
 
-			String defaultVal = cfg.get("memoryExtractionPrompt");
-			assertNull("Default memoryExtractionPrompt should be null", defaultVal);
-
-			cfg.set("memoryExtractionPrompt", "customExtraction");
-			assertEquals("Should accept new value", "customExtraction", cfg.get("memoryExtractionPrompt"));
+			Object[] out = new Object[1];
+			assertNull("Should accept new value", pd.coerce("customExtraction", out));
+			assertEquals("customExtraction", out[0]);
+			org.cote.accountmanager.olio.llm.ChatMemoryParams mp = org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults();
+			mp.set("memoryExtractionPrompt", "customExtraction");
+			assertEquals("customExtraction", mp.getString("memoryExtractionPrompt"));
 		} catch (Exception e) {
 			fail("Exception: " + e.getMessage());
 		}

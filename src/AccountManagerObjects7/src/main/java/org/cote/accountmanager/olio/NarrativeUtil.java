@@ -1848,7 +1848,8 @@ public class NarrativeUtil {
 		BaseRecord systemUser = ChatParticipants.of(chatConfig).systemCharacter();
 		BaseRecord cell = user.get(OlioFieldNames.FIELD_STATE_CURRENT_LOCATION);
 		AlignmentEnumType align = AlignmentEnumType.NEUTRAL;
-		BaseRecord evt = chatConfig.get("event");
+		/// chatConfig.event moved to chatRequest.event (2026-12-31); a config no longer carries a conversation event.
+		BaseRecord evt = chatConfig.hasField("event") ? chatConfig.get("event") : null;
 
 		if(evt != null) {
 

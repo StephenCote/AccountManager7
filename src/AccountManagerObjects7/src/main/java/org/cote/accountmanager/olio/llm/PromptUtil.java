@@ -67,6 +67,19 @@ public class PromptUtil {
 	public static void setMemoryCount(int count) {
 		pendingMemoryCount.set(count);
 	}
+
+	/// Drop any memory token values set on this thread and not yet consumed. The workflow engine calls it at the end of
+	/// every PRE phase (a turn ended by a slash command, or prompt.compose with memoryTokens off, would otherwise leave
+	/// them for the next request served by this pooled thread).
+	public static void clearMemoryThreadLocals() {
+		pendingMemoryContext.remove();
+		pendingMemoryRelationship.remove();
+		pendingMemoryFacts.remove();
+		pendingMemoryDecisions.remove();
+		pendingMemoryEmotions.remove();
+		pendingMemoryLastSession.remove();
+		pendingMemoryCount.remove();
+	}
 	
 	public static String composeTemplate(List<String> list) {
 		return list.stream().collect(Collectors.joining(System.lineSeparator()));

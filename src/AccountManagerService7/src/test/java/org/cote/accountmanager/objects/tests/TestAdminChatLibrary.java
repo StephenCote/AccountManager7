@@ -16,6 +16,7 @@ import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.QueryUtil;
 import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
+import org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
@@ -81,13 +82,15 @@ public class TestAdminChatLibrary extends BaseTest {
 
 	@Test
 	public void TestCheckReportsWithoutWritingAndRepairFillsTheGaps() throws Exception {
-		/// Fixture: rpg back to the pre-2026-12-24 seed state (written as the org admin, the owner of /Library).
+		/// Fixture: rpg back to the pre-2026-12-24, pre-Chat-Workflow seed state: no chatOptions and no workflow link
+		/// (written as the org admin, the owner of /Library). The memoryExtractionEvery cadence repair went with the
+		/// chatConfig memory fields; the repair now links a library config with no workflow to its shipped one.
 		BaseRecord rpg = libraryConfig("rpg");
-		BaseRecord p = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "chatOptions", "memoryExtractionEvery"});
+		BaseRecord p = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "chatOptions", "workflow"});
 		p.set(FieldNames.FIELD_ID, rpg.get(FieldNames.FIELD_ID));
 		p.set(FieldNames.FIELD_OBJECT_ID, rpg.get(FieldNames.FIELD_OBJECT_ID));
 		p.set("chatOptions", null);
-		p.set("memoryExtractionEvery", 0);
+		p.set("workflow", null);
 		assertNotNull(IOSystem.getActiveContext().getAccessPoint().update(org.getAdminUser(), p));
 
 		Response c = service.checkChatLibrary(false, as(acct));
@@ -100,7 +103,7 @@ public class TestAdminChatLibrary extends BaseTest {
 		assertTrue(((Number) cb.get("total")).intValue() >= 1);
 		BaseRecord still = libraryConfig("rpg");
 		assertNull("check must not write", still.get("chatOptions"));
-		assertEquals(0, ((Number) still.get("memoryExtractionEvery")).intValue());
+		assertEquals("check must not link the workflow", 0L, refId(still, "workflow"));
 
 		Response r = service.repairChatLibrary(false, as(acct));
 		assertEquals("" + r.getEntity(), 200, r.getStatus());
@@ -110,10 +113,20 @@ public class TestAdminChatLibrary extends BaseTest {
 		assertTrue("nothing failed: " + rrow, list(rrow, "failed").isEmpty());
 		BaseRecord fixed = libraryConfig("rpg");
 		assertNotNull("rpg chatOptions restored from the template", fixed.get("chatOptions"));
-		assertEquals(5, ((Number) fixed.get("memoryExtractionEvery")).intValue());
+		BaseRecord rpgWf = ChatWorkflowUtil.findLibraryWorkflow(plain, "rpg");
+		assertNotNull("library rpg workflow", rpgWf);
+		assertEquals("rpg linked to its shipped workflow", (long) rpgWf.get(FieldNames.FIELD_ID), refId(fixed, "workflow"));
+		assertEquals("rpg cadence from the rpg workflow", 5, ChatWorkflowUtil.memoryParamsFor(plain, null, fixed).getExtractionEvery());
 
 		Map<String, Object> again = body(service.checkChatLibrary(false, as(acct)));
 		assertEquals("nothing left to repair: " + again, 0, ((Number) again.get("total")).intValue());
+	}
+
+	private static long refId(BaseRecord r, String f) {
+		BaseRecord ref = r.get(f);
+		if (ref == null || !ref.hasField(FieldNames.FIELD_ID)) return 0L;
+		Long id = ref.get(FieldNames.FIELD_ID);
+		return id != null ? id : 0L;
 	}
 
 	private BaseRecord libraryConfig(String name) {

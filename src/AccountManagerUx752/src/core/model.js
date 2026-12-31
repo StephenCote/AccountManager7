@@ -14,6 +14,7 @@ import Base64 from './base64.js';
 			"data.color": "/Library/Colors",
 			"system.connection": "/Library/Connections",
 			"olio.llm.chatConfig": "/Library/ChatConfigs",
+			"olio.llm.workflow": "/Library/Workflows",
 			"olio.llm.promptConfig": "/Library/PromptConfigs",
 			"olio.llm.promptTemplate": "/Library/PromptTemplates",
 			"policy.policy": "/Library/Policies",

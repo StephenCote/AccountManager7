@@ -1,0 +1,237 @@
+{
+	"schema": "olio.llm.workflow",
+	"name": "behavioral",
+	"description": "Behavioral conversation: recall budget 1000; extract every 3 turns, two memories per segment, including EMOTION.",
+	"graphVersion": 1,
+	"workflowStatus": "valid",
+	"steps": [
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "command",
+			"label": "Slash commands",
+			"stepType": "input.command",
+			"phase": "pre",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 10,
+			"canvasX": 0,
+			"canvasY": 0
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "citations",
+			"label": "Document citations",
+			"stepType": "rag.citations",
+			"phase": "pre",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 20,
+			"canvasX": -260,
+			"canvasY": 120
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "pairHistory",
+			"label": "Interaction history",
+			"stepType": "memory.pairHistory",
+			"phase": "pre",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 30,
+			"canvasX": 0,
+			"canvasY": 120
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "event",
+			"label": "Conversation event",
+			"stepType": "session.event",
+			"phase": "pre",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 40,
+			"canvasX": 260,
+			"canvasY": 120
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "recall",
+			"label": "Memory recall",
+			"stepType": "memory.recall",
+			"phase": "pre",
+			"enabled": true,
+			"params": "{\"memoryBudget\":1000}",
+			"ordinal": 50,
+			"canvasX": -130,
+			"canvasY": 240
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "compose",
+			"label": "Compose prompt",
+			"stepType": "prompt.compose",
+			"phase": "pre",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 60,
+			"canvasX": 0,
+			"canvasY": 360
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "generate",
+			"label": "Generate reply",
+			"stepType": "llm.generate",
+			"phase": "generate",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 70,
+			"canvasX": 0,
+			"canvasY": 480
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "policy",
+			"label": "Response policy",
+			"stepType": "policy.evaluate",
+			"phase": "post",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 80,
+			"canvasX": 0,
+			"canvasY": 600
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "save",
+			"label": "Save session",
+			"stepType": "session.save",
+			"phase": "post",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 90,
+			"canvasX": 0,
+			"canvasY": 720
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "keyframe",
+			"label": "Keyframe",
+			"stepType": "memory.keyframe",
+			"phase": "post",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 100,
+			"canvasX": 0,
+			"canvasY": 840
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "extract",
+			"label": "Memory extraction",
+			"stepType": "memory.extract",
+			"phase": "post",
+			"enabled": true,
+			"params": "{\"memoryExtractionEvery\":3,\"memoryExtractionMaxPerSegment\":2,\"memoryExtractionTypes\":\"FACT,RELATIONSHIP,EMOTION,DECISION,INSIGHT\"}",
+			"ordinal": 110,
+			"canvasX": 0,
+			"canvasY": 960
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "interaction",
+			"label": "Interaction extraction",
+			"stepType": "memory.interaction",
+			"phase": "post",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 120,
+			"canvasX": 0,
+			"canvasY": 1080
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "title",
+			"label": "Title and icon",
+			"stepType": "session.title",
+			"phase": "post",
+			"enabled": true,
+			"params": "{}",
+			"ordinal": 130,
+			"canvasX": 0,
+			"canvasY": 1200
+		}
+	],
+	"edges": [
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "command",
+			"to": "citations"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "command",
+			"to": "pairHistory"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "command",
+			"to": "event"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "citations",
+			"to": "recall"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "pairHistory",
+			"to": "recall"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "recall",
+			"to": "compose"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "event",
+			"to": "compose"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "compose",
+			"to": "generate"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "generate",
+			"to": "policy"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "policy",
+			"to": "save"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "save",
+			"to": "keyframe"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "keyframe",
+			"to": "extract"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "extract",
+			"to": "interaction"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "interaction",
+			"to": "title"
+		}
+	]
+}

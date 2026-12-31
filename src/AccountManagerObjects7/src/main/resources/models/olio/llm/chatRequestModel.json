@@ -7,7 +7,19 @@
 	"group": "ChatRequests",
 	"icon": "chat",
 	"label": "Requests",
-	"query": ["id", "groupId", "chatConfig", "promptConfig", "promptTemplate", "session", "sessionType", "setting", "contextType", "contextRefs"],
+	"query": [
+		"id",
+		"groupId",
+		"chatConfig",
+		"promptConfig",
+		"promptTemplate",
+		"session",
+		"sessionType",
+		"setting",
+		"contextType",
+		"contextRefs",
+		"workflow"
+	],
 	"description": "Used for proxying chat requests",
 	"fields": [
 		{
@@ -101,6 +113,30 @@
 			"type": "string",
 			"maxLength": 64,
 			"description": "Auto-generated Material Symbols icon name."
+		},
+		{
+			"name": "workflow",
+			"type": "model",
+			"baseModel": "olio.llm.workflow",
+			"foreign": true,
+			"followReference": false,
+			"description": "Per-session workflow override. Resolution: chatRequest.workflow, then chatConfig.workflow, then the library standard workflow."
+		},
+		{
+			"name": "workflowInstance",
+			"type": "model",
+			"baseModel": "olio.llm.workflowInstance",
+			"foreign": true,
+			"followReference": false,
+			"description": "This conversation's workflow execution state, created as the user on the first turn."
+		},
+		{
+			"name": "event",
+			"type": "model",
+			"baseModel": "olio.event",
+			"foreign": true,
+			"followReference": false,
+			"description": "The olio.event for this conversation (ChatEventUtil), created as the user on the first turn. Moved from chatConfig.event, which every session on a shared config used to share."
 		}
 	]
 }

@@ -1,6 +1,7 @@
 package org.cote.accountmanager.objects.tests;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -195,16 +196,22 @@ public class TestMemExtract extends BaseTest {
 	@Test
 	public void testChatConfigNewFields() {
 		try {
+			/// Chat Workflow: these are memory.extract step params now (the chatConfig fields were removed). The defaults are
+			/// the step catalog's, and a Chat with no workflow carries the same (ChatMemoryParams).
 			BaseRecord cfg = RecordFactory.newInstance("olio.llm.chatConfig");
 			assertNotNull("chatConfig should be created", cfg);
+			assertFalse("chatConfig no longer carries memoryExtractionMaxPerSegment", cfg.hasField("memoryExtractionMaxPerSegment"));
+			org.cote.accountmanager.olio.llm.workflow.StepDescriptor d = org.cote.accountmanager.olio.llm.workflow.WorkflowStepRegistry.get("memory.extract").descriptor();
 
-			int maxPerSeg = cfg.get("memoryExtractionMaxPerSegment");
+			int maxPerSeg = (Integer) d.getParam("memoryExtractionMaxPerSegment").getDefaultValue();
 			assertEquals("memoryExtractionMaxPerSegment should default to 1", 1, maxPerSeg);
+			assertEquals(1, org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults().getInt("memoryExtractionMaxPerSegment"));
 
-			String types = cfg.get("memoryExtractionTypes");
+			String types = (String) d.getParam("memoryExtractionTypes").getDefaultValue();
 			assertNotNull("memoryExtractionTypes should have a default", types);
 			assertEquals("memoryExtractionTypes default",
 				"FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT", types);
+			assertEquals(types, org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults().getString("memoryExtractionTypes"));
 
 			logger.info("testChatConfigNewFields passed");
 		} catch (Exception e) {

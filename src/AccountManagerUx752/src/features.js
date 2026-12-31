@@ -52,7 +52,8 @@ const featureWiring = {
     },
     chat: {
         routes: () => import('./features/chat.js'),
-        menuItems: [{ icon: 'chat', label: 'Chat', route: '/chat', section: 'app', group: 'Apps' }],
+        menuItems: [{ icon: 'chat', label: 'Chat', route: '/chat', section: 'app', group: 'Apps' },
+            { icon: 'account_tree', label: 'Chat Workflows', route: '/chat/workflows', section: 'app', group: 'Apps' }],
         routePrefixes: ['/chat']
     },
     cardGame: {

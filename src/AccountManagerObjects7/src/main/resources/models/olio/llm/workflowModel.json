@@ -1,0 +1,14 @@
+{
+	"name": "olio.llm.workflow",
+	"inherits": ["data.directory", "common.description"],
+	"group": "Workflows",
+	"icon": "account_tree",
+	"label": "Chat Workflow",
+	"description": "A chat turn as a graph of steps in three phases (pre, generate, post). Users keep theirs in ~/Chat/Workflows (any writable group); shipped defaults live read-only in /Library/Workflows. A session with no workflow runs the library 'standard' workflow (ChatWorkflowDesign).",
+	"fields": [
+		{ "name": "steps", "type": "list", "baseType": "model", "baseModel": "olio.llm.workflowStep", "description": "Embedded steps." },
+		{ "name": "edges", "type": "list", "baseType": "model", "baseModel": "olio.llm.workflowEdge", "description": "Embedded ordering edges." },
+		{ "name": "graphVersion", "type": "int", "default": 1 },
+		{ "name": "workflowStatus", "type": "string", "maxLength": 16, "default": "draft", "description": "draft, valid or invalid; set by validation on save. An invalid workflow is refused at the turn." }
+	]
+}

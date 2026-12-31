@@ -48,6 +48,12 @@ public class PromptTemplateComposer {
 	 * @return Composed prompt text with tokens replaced, or null on error
 	 */
 	public static String compose(BaseRecord template, BaseRecord promptConfig, BaseRecord chatConfig, String role) {
+		return compose(template, promptConfig, chatConfig, role, null);
+	}
+
+	/// conditionVars: turn-scoped variables a section condition may name, winning over chatConfig fields
+	/// (PromptConditionEvaluator.evaluate(cond, chatConfig, vars)). Chat passes the memory recall step's params.
+	public static String compose(BaseRecord template, BaseRecord promptConfig, BaseRecord chatConfig, String role, Map<String, Object> conditionVars) {
 		if (template == null) {
 			logger.error("Template is null");
 			return null;
@@ -73,7 +79,7 @@ public class PromptTemplateComposer {
 				continue;
 			}
 			String condition = section.get("condition");
-			if (PromptConditionEvaluator.evaluate(condition, chatConfig)) {
+			if (PromptConditionEvaluator.evaluate(condition, chatConfig, conditionVars)) {
 				activeSections.add(section);
 			}
 		}
@@ -116,6 +122,18 @@ public class PromptTemplateComposer {
 	 */
 	public static String composeSystem(BaseRecord template, BaseRecord promptConfig, BaseRecord chatConfig) {
 		return compose(template, promptConfig, chatConfig, "system");
+	}
+
+	public static String composeSystem(BaseRecord template, BaseRecord promptConfig, BaseRecord chatConfig, Map<String, Object> conditionVars) {
+		return compose(template, promptConfig, chatConfig, "system", conditionVars);
+	}
+
+	public static String composeUser(BaseRecord template, BaseRecord promptConfig, BaseRecord chatConfig, Map<String, Object> conditionVars) {
+		return compose(template, promptConfig, chatConfig, "user", conditionVars);
+	}
+
+	public static String composeAssistant(BaseRecord template, BaseRecord promptConfig, BaseRecord chatConfig, Map<String, Object> conditionVars) {
+		return compose(template, promptConfig, chatConfig, "assistant", conditionVars);
 	}
 
 	/**

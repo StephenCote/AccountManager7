@@ -7,14 +7,16 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.cote.accountmanager.factory.Factory;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.ParameterList;
-import org.cote.accountmanager.io.Query;
-import org.cote.accountmanager.io.QueryUtil;
+import org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
+import org.cote.accountmanager.olio.llm.workflow.InstanceState;
 import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.objects.tests.BaseTest;
 import org.cote.accountmanager.objects.tests.olio.OlioTestUtil;
@@ -37,6 +39,8 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 
 	private static final String userRole = "user";
 	private static final String assistantRole = "assistant";
+	/// The memory.extract step key of the shipped workflows; its marker is state[extract].lastAt.
+	private static final String EXTRACT_KEY = "extract";
 
 	private OrganizationContext setupOrg() {
 		OrganizationContext ctx = getTestOrganization("/Development/MemPipelineWiring");
@@ -85,11 +89,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 			cfg.set("prune", true);
 			cfg.set("messageTrim", 20);
 			cfg.set("keyframeEvery", keyframeEvery);
-			cfg.set("extractMemories", extractMemories);
-			cfg.set("memoryExtractionEvery", memoryExtractionEvery);
-			cfg.set("memoryBudget", 0);  // disable retrieval — we're only testing triggers
 			cfg.set("lastKeyframeAt", 0);
-			cfg.set("lastMemoryExtractionAt", 0);
 			if (withPair) {
 				String sfx = UUID.randomUUID().toString().substring(0, 6);
 				cfg.set("systemCharacter", makePerson(testUser, "MwSys" + sfx));
@@ -99,7 +99,38 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 		} catch (Exception e) {
 			throw new RuntimeException("Failed to configure test chatConfig: " + e.getMessage(), e);
 		}
+		/// Chat Workflow: extractMemories / memoryExtractionEvery / memoryBudget are memory.extract / memory.recall
+		/// step params, and the cadence marker is workflowInstance.state[extract].lastAt (no longer
+		/// chatConfig.lastMemoryExtractionAt). Each config gets its params and a persisted conversation instance
+		/// (fresh state, so the marker starts at 0); newChat binds both, the way the memory.extract step does.
+		ChatMemoryParams mp = ChatMemoryParams.defaults();
+		mp.setExtractEnabled(extractMemories);
+		mp.set(ChatMemoryParams.P_EVERY, memoryExtractionEvery);
+		mp.set(ChatMemoryParams.P_BUDGET, 0);  // disable retrieval — we're only testing triggers
+		String oid = cfg.get(FieldNames.FIELD_OBJECT_ID);
+		paramsByConfig.put(oid, mp);
+		BaseRecord pcfg = ChatUtil.getCreatePromptConfig(testUser, "MemWirePrompt");
+		assertNotNull("prompt config", pcfg);
+		BaseRecord chatReq = ChatUtil.getCreateChatRequest(testUser, uniqueName + " session", cfg, pcfg);
+		assertNotNull("chat request", chatReq);
+		BaseRecord inst = ChatWorkflowUtil.getCreateInstance(testUser, chatReq, null);
+		assertNotNull("workflow instance", inst);
+		instanceByConfig.put(oid, (Long) inst.get(FieldNames.FIELD_ID));
+		testUserByConfig.put(oid, testUser);
 		return cfg;
+	}
+
+	private final Map<String, ChatMemoryParams> paramsByConfig = new ConcurrentHashMap<>();
+	private final Map<String, Long> instanceByConfig = new ConcurrentHashMap<>();
+	private final Map<String, BaseRecord> testUserByConfig = new ConcurrentHashMap<>();
+
+	private BaseRecord readInstance(BaseRecord cfg) {
+		String oid = cfg.get(FieldNames.FIELD_OBJECT_ID);
+		Long id = instanceByConfig.get(oid);
+		assertNotNull("an instance was created for " + oid, id);
+		BaseRecord inst = ChatWorkflowUtil.findInstanceById(testUserByConfig.get(oid), id);
+		assertNotNull("re-read workflow instance", inst);
+		return inst;
 	}
 
 	/// Build a fake OpenAIRequest with `msgCount` alternating user/assistant
@@ -120,6 +151,12 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 
 	private Chat newChat(BaseRecord testUser, BaseRecord cfg) {
 		Chat chat = new Chat(testUser, cfg, null);
+		ChatMemoryParams mp = paramsByConfig.get(cfg.get(FieldNames.FIELD_OBJECT_ID));
+		assertNotNull("memory params recorded for the config", mp);
+		chat.setMemoryParams(mp);
+		/// Each Chat (each request) reads the persisted state at its start, as WorkflowEngine does for a turn.
+		BaseRecord inst = readInstance(cfg);
+		chat.setMemoryMarkerStore(new InstanceState(testUser, inst, ChatWorkflowUtil.parseObject(inst.get("state"))).markerStore(EXTRACT_KEY));
 		/// Chat normally enters chatMode in continueChat; set it manually so
 		/// the trigger gates (which check chatMode) don't short-circuit.
 		chat.setChatMode(true);
@@ -272,13 +309,13 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 
 	// ── 2026-12-24: reasons + bounded retry ────────────────────────────
 
+	/// workflowInstance.state[extract].lastAt, re-read uncached (0 when unset, as the old column defaulted).
+	@SuppressWarnings("unchecked")
 	private int persistedMarker(BaseRecord cfg) {
-		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_OBJECT_ID, cfg.get(FieldNames.FIELD_OBJECT_ID));
-		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "lastMemoryExtractionAt"});
-		q.setCache(false);
-		BaseRecord rec = IOSystem.getActiveContext().getSearch().findRecord(q);
-		assertNotNull("re-read chatConfig", rec);
-		return rec.get("lastMemoryExtractionAt");
+		Map<String, Object> st = ChatWorkflowUtil.parseObject(readInstance(cfg).get("state"));
+		Object step = st.get(EXTRACT_KEY);
+		Object v = (step instanceof Map) ? ((Map<String, Object>) step).get("lastAt") : null;
+		return (v instanceof Number) ? ((Number) v).intValue() : 0;
 	}
 
 	/// No character pair: the trigger must not fire, must not move the marker, and must say why.

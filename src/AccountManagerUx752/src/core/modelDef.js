@@ -179,6 +179,7 @@
           "tool.memory",
           "system.connection",
           "olio.llm.chatConfig",
+          "olio.llm.workflow",
           "olio.llm.promptConfig",
           "olio.llm.promptTemplate",
           "olio.llm.openai.openaiRequest"
@@ -9006,13 +9007,6 @@
           "followReference": false
         },
         {
-          "name": "event",
-          "type": "model",
-          "baseModel": "olio.event",
-          "foreign": true,
-          "followReference": false
-        },
-        {
           "name": "useNLP",
           "type": "boolean"
         },
@@ -9123,6 +9117,13 @@
           "followReference": false
         },
         {
+          "name": "workflow",
+          "type": "model",
+          "baseModel": "olio.llm.workflow",
+          "foreign": true,
+          "description": "The workflow every session on this config runs, unless the session overrides it. None = the library standard workflow."
+        },
+        {
           "name": "assist",
           "type": "boolean"
         },
@@ -9177,60 +9178,10 @@
           "description": "Evaluate every Nth response. 1=every (expensive), 3=recommended, 0=disabled."
         },
         {
-          "name": "extractMemories",
-          "type": "boolean",
-          "default": true,
-          "description": "When true, the memory pipeline runs independently on memoryExtractionEvery cadence — extracting typed memories (FACT/RELATIONSHIP/DECISION/INSIGHT/DISCOVERY) from chat sessions. Does NOT require keyframes."
-        },
-        {
-          "name": "memoryBudget",
-          "type": "int",
-          "default": 800,
-          "description": "Token budget for memory context injection in prompts. 0 = disabled. Typical values: 500 (light), 800 (standard), 1000+ (rich)."
-        },
-        {
-          "name": "memoryExtractionEvery",
-          "type": "int",
-          "default": 5,
-          "description": "Number of messages between automatic memory extractions when extractMemories is true. 0 = disabled. Independent of keyframeEvery — memory extraction runs on its own cadence. Typical values: 3 (frequent), 5 (balanced), 10 (sparse)."
-        },
-        {
-          "name": "lastMemoryExtractionAt",
-          "type": "int",
-          "default": 0,
-          "description": "Message count at which the last memory extraction ran. Bookkeeping for checkMemoryExtractionTrigger — parallel to lastKeyframeAt but independent."
-        },
-        {
-          "name": "memorySkipEchoThreshold",
-          "type": "double",
-          "default": 0.7,
-          "minValue": 0.0,
-          "maxValue": 1.0,
-          "description": "Skip memory extraction (no LLM call) when the segment's pairwise echo Jaccard exceeds this. Independent of keyframeSkipEchoThreshold so memory and keyframe can tune separately. 1.0 = never skip."
-        },
-        {
           "name": "analyzeTimeout",
           "type": "int",
           "default": 120,
           "description": "Timeout for background analyze/memory extraction calls (seconds)"
-        },
-        {
-          "name": "memoryExtractionPrompt",
-          "type": "string",
-          "default": "memoryExtractionMultiAspect",
-          "description": "Memory extraction prompt resource name. Default 'memoryExtractionMultiAspect' extracts multiple typed memories per segment; legacy 'memoryExtractionV2' is single-aspect."
-        },
-        {
-          "name": "memoryExtractionMaxPerSegment",
-          "type": "int",
-          "default": 1,
-          "description": "Max memories to extract per keyframe segment (1-5)"
-        },
-        {
-          "name": "memoryExtractionTypes",
-          "type": "string",
-          "default": "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT",
-          "description": "Comma-separated memory types to extract"
         },
         {
           "name": "summaryWorkers",
@@ -9279,52 +9230,6 @@
           "minValue": 0.0,
           "maxValue": 1.0,
           "description": "Skip a keyframe (and its memory-extraction LLM call) when the segment's assistant-message avg pairwise shingle Jaccard exceeds this threshold. Faithful summaries of echo loops just pollute the memory pool. 1.0 = never skip. Default 0.7 catches strong echo while letting partial repetition through."
-        },
-        {
-          "name": "memoryRecencyHalfLifeMinutes",
-          "type": "double",
-          "default": 30.0,
-          "minValue": 0.0,
-          "description": "Memories created within this window are down-weighted in retrieval (LLM likely still has them on the wire). Exponential ramp: at age==halfLife the multiplier is ~0.63, at 3x halfLife it's ~0.95. 0 = disabled (no recency penalty)."
-        },
-        {
-          "name": "memoryMmrLambda",
-          "type": "double",
-          "default": 0.5,
-          "minValue": 0.0,
-          "maxValue": 1.0,
-          "description": "MMR rerank weighting between relevance (1.0) and diversity (0.0). 0.5 = balanced. 1.0 = pure score ranking (no diversity reranking). Applied after recency penalty, before dedup."
-        },
-        {
-          "name": "memoryEssentialImportance",
-          "type": "int",
-          "default": 8,
-          "minValue": 1,
-          "maxValue": 10,
-          "description": "Memories with importance >= this value bypass the recency penalty (always eligible at full score). Protects load-bearing facts from being suppressed just because they were recently created."
-        },
-        {
-          "name": "memoryDedupSimilarity",
-          "type": "double",
-          "default": 0.8,
-          "minValue": 0.0,
-          "maxValue": 1.0,
-          "description": "After MMR rerank, drop any memory whose content shingle-Jaccard to an already-kept memory exceeds this threshold. 1.0 = disabled (only exact-content matches drop)."
-        },
-        {
-          "name": "memoryRecallMinSimilarity",
-          "type": "double",
-          "default": 0.45,
-          "minValue": 0.0,
-          "maxValue": 1.0,
-          "description": "Layer 3 (semantic recall by the latest user message): only memories whose cosine similarity to the message is >= this are recalled. 0.45 (default, recommended 2026-12-31) keeps related memories and drops unrelated ones that otherwise fill the slots. 0 or unset = the recommended default; to turn the cutoff off use a tiny value such as 0.01. 1.0 = recall nothing by similarity."
-        },
-        {
-          "name": "memoryInjectionStyle",
-          "type": "string",
-          "default": "systemSection",
-          "maxLength": 32,
-          "description": "How to format retrieved memories for the wire. 'systemSection' (default) emits a markdown block grouped by memory type that lands in the system prompt where the LLM acts on it directly; 'mcp' emits the MCP context block."
         },
         {
           "name": "deferralPressureThreshold",
@@ -10657,6 +10562,244 @@
       ]
     },
     {
+      "name": "olio.llm.workflow",
+      "inherits": [
+        "data.directory",
+        "common.description"
+      ],
+      "group": "Chat/Workflows",
+      "icon": "account_tree",
+      "label": "Chat Workflow",
+      "description": "A chat turn as a graph of steps in three phases (pre, generate, post). Users keep theirs in ~/Chat/Workflows (any writable group); shipped defaults live read-only in /Library/Workflows. A session with no workflow runs the library 'standard' workflow (ChatWorkflowDesign).",
+      "fields": [
+        {
+          "name": "steps",
+          "type": "list",
+          "baseType": "model",
+          "baseModel": "olio.llm.workflowStep",
+          "description": "Embedded steps."
+        },
+        {
+          "name": "edges",
+          "type": "list",
+          "baseType": "model",
+          "baseModel": "olio.llm.workflowEdge",
+          "description": "Embedded ordering edges."
+        },
+        {
+          "name": "graphVersion",
+          "type": "int",
+          "default": 1
+        },
+        {
+          "name": "workflowStatus",
+          "type": "string",
+          "maxLength": 16,
+          "default": "draft",
+          "description": "draft, valid or invalid; set by validation on save. An invalid workflow is refused at the turn."
+        }
+      ]
+    },
+    {
+      "name": "olio.llm.workflowStep",
+      "label": "Workflow Step",
+      "description": "One step of a chat workflow, embedded in olio.llm.workflow.steps (like promptSection in promptTemplate). A step either carries its own type and params, or names a shared olio.llm.workflowStepDef by objectId in stepRef, which the engine reads AS THE INVOKING USER and overlays (key, ordinal, canvas position and enabled stay on the embedded step). chatConfigRef / promptTemplateRef are objectIds rather than foreign model fields because an embedded record has no row of its own to hold a foreign key; the engine resolves them through AccessPoint as the invoking user, so a step can never reach a record the user cannot read (ChatWorkflowDesign §4.8).",
+      "fields": [
+        {
+          "name": "key",
+          "type": "string",
+          "maxLength": 64,
+          "description": "Unique within the workflow. Edges and state reference steps by key."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "maxLength": 128
+        },
+        {
+          "name": "stepType",
+          "type": "string",
+          "maxLength": 64,
+          "description": "Registry key (WorkflowStepRegistry), e.g. memory.recall. A string, not an enum, so another module can register step types."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "maxLength": 16,
+          "description": "pre, generate or post. Blank = the step type's default phase."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "maxLength": 256,
+          "description": "PromptConditionEvaluator expression evaluated against the session chatConfig. Blank = always."
+        },
+        {
+          "name": "params",
+          "type": "string",
+          "description": "JSON object of step parameters, validated against the step type's paramSchema. Missing keys take the schema default."
+        },
+        {
+          "name": "chatConfigRef",
+          "type": "string",
+          "maxLength": 64,
+          "description": "objectId of an olio.llm.chatConfig this step uses instead of the session's (step types that declare ownConfig)."
+        },
+        {
+          "name": "promptTemplateRef",
+          "type": "string",
+          "maxLength": 64,
+          "description": "objectId of an olio.llm.promptTemplate this step uses (prompt.compose: replaces the session's template)."
+        },
+        {
+          "name": "stepRef",
+          "type": "string",
+          "maxLength": 64,
+          "description": "objectId of a shared olio.llm.workflowStepDef. When set, stepType / params / condition / refs come from it."
+        },
+        {
+          "name": "onError",
+          "type": "string",
+          "maxLength": 16,
+          "description": "continue, skip or fail. Blank = fail for generate, continue otherwise."
+        },
+        {
+          "name": "timeoutSeconds",
+          "type": "int",
+          "default": 0
+        },
+        {
+          "name": "ordinal",
+          "type": "int",
+          "default": 0
+        },
+        {
+          "name": "canvasX",
+          "type": "int",
+          "default": 0
+        },
+        {
+          "name": "canvasY",
+          "type": "int",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "olio.llm.workflowEdge",
+      "label": "Workflow Edge",
+      "description": "An ordering edge between two steps of a chat workflow (embedded in olio.llm.workflow.edges). from runs before to. A cross-phase edge is legal only forward (pre to generate to post).",
+      "fields": [
+        {
+          "name": "from",
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "maxLength": 256,
+          "description": "Reserved; edges are unconditional in this version."
+        }
+      ]
+    },
+    {
+      "name": "olio.llm.workflowStepDef",
+      "inherits": [
+        "data.directory",
+        "common.description"
+      ],
+      "group": "Workflows",
+      "icon": "extension",
+      "label": "Shared Workflow Step",
+      "description": "A step definition shared across workflows and permissioned on its own (e.g. 'my memory-extract step with the Analyst config'). Workflow steps reference it by objectId (workflowStep.stepRef); the engine reads it as the invoking user.",
+      "fields": [
+        {
+          "name": "stepType",
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "maxLength": 16
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "maxLength": 256
+        },
+        {
+          "name": "params",
+          "type": "string"
+        },
+        {
+          "name": "chatConfigRef",
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "name": "promptTemplateRef",
+          "type": "string",
+          "maxLength": 64
+        },
+        {
+          "name": "onError",
+          "type": "string",
+          "maxLength": 16
+        },
+        {
+          "name": "timeoutSeconds",
+          "type": "int",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "olio.llm.workflowInstance",
+      "inherits": [
+        "data.directory"
+      ],
+      "group": "Workflows",
+      "icon": "play_circle",
+      "label": "Workflow Instance",
+      "description": "Per-conversation execution state of a chat workflow, one per chatRequest (chatRequest.workflowInstance), created as the user on the first turn. Holds per-step durable state (cadence markers such as memory.extract lastAt) and the last turn's trace.",
+      "fields": [
+        {
+          "name": "workflow",
+          "type": "model",
+          "baseModel": "olio.llm.workflow",
+          "foreign": true,
+          "description": "The workflow the last turn resolved."
+        },
+        {
+          "name": "turnCount",
+          "type": "int",
+          "default": 0
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "JSON object keyed by step key."
+        },
+        {
+          "name": "lastTrace",
+          "type": "string",
+          "description": "JSON trace of the last turn: workflow, per-step status, timing, skip reason, error, params."
+        }
+      ]
+    },
+    {
       "name": "olio.llm.chatRequest",
       "inherits": [
         "data.directory",
@@ -10675,7 +10818,8 @@
         "sessionType",
         "setting",
         "contextType",
-        "contextRefs"
+        "contextRefs",
+        "workflow"
       ],
       "description": "Used for proxying chat requests",
       "fields": [
@@ -10753,6 +10897,25 @@
           "name": "contextRefs",
           "type": "list",
           "baseType": "string"
+        },
+        {
+          "name": "workflow",
+          "type": "model",
+          "baseModel": "olio.llm.workflow",
+          "foreign": true,
+          "description": "Per-session workflow override. Resolution: chatRequest.workflow, then chatConfig.workflow, then the library standard workflow."
+        },
+        {
+          "name": "workflowInstance",
+          "type": "model",
+          "baseModel": "olio.llm.workflowInstance",
+          "foreign": true
+        },
+        {
+          "name": "event",
+          "type": "model",
+          "baseModel": "olio.event",
+          "foreign": true
         },
         {
           "name": "chatTitle",

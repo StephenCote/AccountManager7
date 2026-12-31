@@ -312,7 +312,7 @@ const LLMConnector = {
                     "rating", "setting", "assist", "stream", "prune", "useNLP",
                     "messageTrim", "remindEvery", "keyframeEvery", "autoTitle",
                     "autoTunePrompts", "autoTuneChatOptions",
-                    "extractMemories", "memoryBudget", "memoryExtractionEvery",
+                    "workflow",
                     "terrain", "populationDescription",
                     "animalDescription", "universeName", "worldName"];
                 for (let f of cloneFields) {

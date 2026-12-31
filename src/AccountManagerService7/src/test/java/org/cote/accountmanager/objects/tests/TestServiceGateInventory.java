@@ -101,7 +101,7 @@ public class TestServiceGateInventory {
 		/// ── LLM tier 2 (2026-12-24): the chatConfig in use, after resolution, before the call / submit ──
 		e(O7 + "olio/llm/ChatUtil.java", "public static BaseRecord requireLlmEnabled(", "requireEnabled(ServerConfigUtil.SERVER_LLM)", null, "requireLlmConnectionEnabled("),
 		e(O7 + "olio/llm/ChatUtil.java", "public static BaseRecord requireLlmConnectionEnabled(", "isConnectionEnabled(", "loadConnectionSwitch(", null),
-		e(O7 + "olio/llm/ChatUtil.java", "public static BaseRecord createSummary(BaseRecord user, BaseRecord chatConfig, BaseRecord promptTemplate, BaseRecord promptConfig, BaseRecord ref, ChunkEnumType chunkType, int chunkCount, boolean recreate, boolean remote, SummarizeProgress progress)", LLM, null, "getNote("),
+		e(O7 + "olio/llm/ChatUtil.java", "public static BaseRecord createSummary(BaseRecord user, BaseRecord chatConfig, BaseRecord promptTemplate, BaseRecord promptConfig, BaseRecord ref, ChunkEnumType chunkType, int chunkCount, boolean recreate, boolean rebuildStore, boolean remote, SummarizeProgress progress)", LLM, null, "getNote("),
 		e(O7 + "olio/picturebook/PictureBookUtil.java", "public static BaseRecord checkExtractLlmAdmission(", LLM, "checkExtractAdmission(", null),
 		e(O7 + "olio/picturebook/PbServiceFacade.java", "public static Map<String, Object> requestCompose(BaseRecord user, String bookObjectId, boolean quickStart, boolean force,\n\t\t\tString chatConfigName, String sdApiType, String sdServer, String dataPath) {", LLMN, "requireBookUpdate(", "submitCompose("),
 		e(O7 + "io/SystemTaskQueue.java", "public static String refusedService(", "requireTaskLlmConnectionEnabled(", "isEnabled(s)", null),

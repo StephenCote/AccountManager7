@@ -382,29 +382,6 @@ async function repairLibrary() {
     m.redraw();
 }
 
-/// Field-level fix on the user's own config (PATCH: schema + identity + changed fields).
-async function patchConfig(changes, label) {
-    if (_fixing || !_statusOid) return;
-    _fixing = true;
-    m.redraw();
-    try {
-        let ok = await m.request({
-            method: 'PATCH',
-            url: applicationPath + "/rest/model",
-            withCredentials: true,
-            body: Object.assign({ schema: "olio.llm.chatConfig", objectId: _statusOid }, changes)
-        });
-        if (ok === false) throw new Error("update refused");
-        page.toast("success", label);
-        await loadStatus(_statusOid);
-    } catch (e) {
-        page.toast("error", "Could not update the chat config");
-        console.error("[MemoryPanel] patchConfig failed:", e);
-    }
-    _fixing = false;
-    m.redraw();
-}
-
 function issueAction(issue) {
     let lib = _status && _status.libraryConfig;
     let repair = () => isAdmin()
@@ -419,11 +396,12 @@ function issueAction(issue) {
     switch (issue.code) {
         case "NO_CHARACTER_PAIR":
             return _status.canCustomize ? btn("Customize", customize, "memory-fix-customize") : null;
+        /// Memory extraction is a step of the chat workflow now (ChatWorkflowDesign): the fix is to edit (or copy, for a
+        /// library workflow) the workflow and set its Memory extraction step, then attach it on the Settings tab.
         case "CADENCE_ZERO":
-            return lib ? repair()
-                : btn("Extract every 5", () => patchConfig({ memoryExtractionEvery: 5 }, "Memory extraction every 5 messages"), "memory-fix-cadence");
         case "EXTRACT_DISABLED":
-            return lib ? null : btn("Enable", () => patchConfig({ extractMemories: true, memoryExtractionEvery: 5 }, "Memory extraction enabled"), "memory-fix-enable");
+        case "WORKFLOW_UNRESOLVED":
+            return btn("Open workflows", () => m.route.set("/chat/workflows"), "memory-fix-workflow");
         case "NO_CHAT_OPTIONS":
             return lib ? repair() : null;
         default:

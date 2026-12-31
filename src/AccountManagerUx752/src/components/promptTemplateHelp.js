@@ -58,20 +58,22 @@ const CONDITION_FIELDS = [
     ['episodes', 'list', 'Use episodes.size>0'],
     ['interactions', 'list', 'Use interactions.size>0'],
     ['interaction', 'record', 'Current interaction is set'],
-    ['event', 'record', 'An event is attached'],
     ['systemCharacter', 'record', 'e.g. systemCharacter.gender==female'],
     ['userCharacter', 'record', 'e.g. userCharacter.gender==male'],
     ['systemNarrative', 'record', ''],
     ['userNarrative', 'record', ''],
     ['universeName', 'string', ''],
     ['worldName', 'string', ''],
-    ['extractMemories', 'boolean', ''],
-    ['memoryBudget', 'int', 'Non-zero = memory injection enabled'],
-    ['memoryRecallInSystemPrompt', 'boolean', ''],
     ['usePageIndex', 'boolean', ''],
     ['gossipEnabled', 'boolean', ''],
     ['extractInteractions', 'boolean', ''],
     ['complianceCheck', 'boolean', '']
+];
+
+/// Turn variables that conditions can test besides chatConfig fields: [name, type, note]. They come from the chat
+/// workflow, not the config (Chat.promptConditionVars; names verified against ChatMemoryParams by promptTemplateHelp.test.js).
+const CONDITION_VARS = [
+    ['memoryBudget', 'int', 'The workflow Memory recall step budget; 0 when that step is off or Prompt compose has Memory tokens off']
 ];
 
 /// Token groups: { group, note, tokens: [[key, meaning]] }. Keys are TemplatePatternEnumType keys.
@@ -222,7 +224,7 @@ function th(label) {
 }
 
 function renderConditions() {
-    let rows = CONDITION_FIELDS.filter(function (r) { return matches(r); });
+    let rows = CONDITION_FIELDS.concat(CONDITION_VARS).filter(function (r) { return matches(r); });
     return m('div', { 'data-testid': 'pth-conditions' }, [
         m('p', { class: 'text-sm text-gray-600 dark:text-gray-400 mb-2' },
             'A section\'s condition is tested against the chat config when the prompt is composed. If it is false, the section is left out.'),
@@ -321,4 +323,4 @@ function openPromptTemplateHelp(tab) {
     });
 }
 
-export { openPromptTemplateHelp, CONDITION_SYNTAX, CONDITION_FIELDS, TOKEN_GROUPS, UNRESOLVED_TOKENS };
+export { openPromptTemplateHelp, CONDITION_SYNTAX, CONDITION_FIELDS, CONDITION_VARS, TOKEN_GROUPS, UNRESOLVED_TOKENS };

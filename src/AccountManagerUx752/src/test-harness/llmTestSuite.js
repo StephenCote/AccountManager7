@@ -155,7 +155,7 @@ async function findOrCreateConfig(schema, testGroup, template, extraFields) {
         // OI-24: Update-if-changed — sync key fields from template
         let needsPatch = false;
         let syncFields = schema === "olio.llm.chatConfig"
-            ? ["serviceType", "model", "stream", "prune", "messageTrim", "chatOptions", "assist", "rating", "startMode", "remindEvery", "keyframeEvery", "autoTunePrompts", "autoTuneChatOptions", "extractMemories", "memoryBudget", "memoryExtractionEvery", "autoTitle"]
+            ? ["serviceType", "model", "stream", "prune", "messageTrim", "chatOptions", "assist", "rating", "startMode", "remindEvery", "keyframeEvery", "autoTunePrompts", "autoTuneChatOptions", "workflow", "autoTitle"]
             : ["system", "user", "assistant", "episodeRule"];
         for (let i = 0; i < syncFields.length; i++) {
             let f = syncFields[i];
@@ -2331,18 +2331,14 @@ async function testMemory(cats) {
     log("memory", "132c: Search endpoint format: " + (searchEndpoint.indexOf("/memory/search/") !== -1), searchEndpoint.indexOf("/memory/search/") !== -1 ? "pass" : "fail");
     log("memory", "132d: Delete endpoint format: " + (delEndpoint.indexOf("/memory/") !== -1), delEndpoint.indexOf("/memory/") !== -1 ? "pass" : "fail");
 
-    // Test 133: LLMConnector memory fields in cloneConfig
+    // Test 133: memory settings live on the chat workflow (memory.recall / memory.extract step params); cloneConfig keeps the workflow ref
     if (LLMConnector) {
         let memCfg = { objectId: "x", id: 1, name: "Mem Test",
-            extractMemories: true, memoryBudget: 500, memoryExtractionEvery: 3,
+            workflow: { schema: "olio.llm.workflow", objectId: "wf-1" },
             model: "test-model" };
         let cloned = LLMConnector.cloneConfig(memCfg);
-        let hasExtract = cloned.extractMemories === true;
-        let hasBudget = cloned.memoryBudget === 500;
-        let hasEvery = cloned.memoryExtractionEvery === 3;
-        log("memory", "133a: cloneConfig preserves extractMemories: " + hasExtract, hasExtract ? "pass" : "fail");
-        log("memory", "133b: cloneConfig preserves memoryBudget: " + hasBudget, hasBudget ? "pass" : "fail");
-        log("memory", "133c: cloneConfig preserves memoryExtractionEvery: " + hasEvery, hasEvery ? "pass" : "fail");
+        let hasWf = !!(cloned.workflow && cloned.workflow.objectId === "wf-1");
+        log("memory", "133a: cloneConfig preserves the workflow ref: " + hasWf, hasWf ? "pass" : "fail");
     } else {
         log("memory", "133: LLMConnector not loaded — cloneConfig test skipped", "skip");
     }
@@ -2572,7 +2568,7 @@ async function testPhase13Coverage(cats) {
         if (modelDef && modelDef.fields) {
             let fieldNames = modelDef.fields.map(function(f) { return f.name; });
             // requestTimeout moved to system.connection; chatConfig references it via `connection`
-            let p13Fields = ["autoTitle", "autoTunePrompts", "autoTuneChatOptions", "connection", "extractMemories", "memoryBudget", "memoryExtractionEvery"];
+            let p13Fields = ["autoTitle", "autoTunePrompts", "autoTuneChatOptions", "connection", "workflow"];
             for (let i = 0; i < p13Fields.length; i++) {
                 let present = fieldNames.indexOf(p13Fields[i]) !== -1;
                 log("coverage", "150" + String.fromCharCode(97 + i) + ": chatConfig schema has " + p13Fields[i] + ": " + present, present ? "pass" : "fail");
@@ -2825,9 +2821,9 @@ async function testPhase14(cats) {
         if (modelDef && modelDef.fields) {
             let fieldNames = modelDef.fields.map(function(f) { return f.name; });
             let hasAnalyzeTimeout = fieldNames.indexOf("analyzeTimeout") !== -1;
-            let hasMemExtPrompt = fieldNames.indexOf("memoryExtractionPrompt") !== -1;
+            let hasMemExtPrompt = fieldNames.indexOf("workflow") !== -1;
             log("phase14", "164a: chatConfig has analyzeTimeout: " + hasAnalyzeTimeout, hasAnalyzeTimeout ? "pass" : "fail");
-            log("phase14", "164b: chatConfig has memoryExtractionPrompt: " + hasMemExtPrompt, hasMemExtPrompt ? "pass" : "fail");
+            log("phase14", "164b: chatConfig has workflow (memory params moved to its steps): " + hasMemExtPrompt, hasMemExtPrompt ? "pass" : "fail");
 
             // Verify analyzeTimeout default
             let atField = modelDef.fields.find(function(f) { return f.name === "analyzeTimeout"; });
@@ -2847,9 +2843,9 @@ async function testPhase14(cats) {
         let cfgForm = page.formDef.forms.chatConfig;
         if (cfgForm && cfgForm.fields) {
             let hasAT = !!cfgForm.fields.analyzeTimeout;
-            let hasMEP = !!cfgForm.fields.memoryExtractionPrompt;
+            let hasMEP = !!cfgForm.fields.workflow;
             log("phase14", "165a: chatConfig form has analyzeTimeout field: " + hasAT, hasAT ? "pass" : "fail");
-            log("phase14", "165b: chatConfig form has memoryExtractionPrompt field: " + hasMEP, hasMEP ? "pass" : "fail");
+            log("phase14", "165b: chatConfig form has workflow picker: " + hasMEP, hasMEP ? "pass" : "fail");
         } else {
             log("phase14", "165: chatConfig form not found", "warn");
         }
@@ -2861,14 +2857,14 @@ async function testPhase14(cats) {
     if (LLMConnector) {
         let testCfg = {
             objectId: "p14-test", id: 1, name: "Phase14 Test",
-            analyzeTimeout: 300, memoryExtractionPrompt: "customExtract",
+            analyzeTimeout: 300, workflow: { schema: "olio.llm.workflow", objectId: "wf-14" },
             model: "test-model"
         };
         let cloned = LLMConnector.cloneConfig(testCfg);
         let hasAT = cloned.analyzeTimeout === 300;
-        let hasMEP = cloned.memoryExtractionPrompt === "customExtract";
+        let hasMEP = !!(cloned.workflow && cloned.workflow.objectId === "wf-14");
         log("phase14", "166a: cloneConfig preserves analyzeTimeout: " + hasAT, hasAT ? "pass" : "fail");
-        log("phase14", "166b: cloneConfig preserves memoryExtractionPrompt: " + hasMEP, hasMEP ? "pass" : "fail");
+        log("phase14", "166b: cloneConfig preserves workflow: " + hasMEP, hasMEP ? "pass" : "fail");
     } else {
         log("phase14", "166: LLMConnector not loaded — cloneConfig test skipped", "skip");
     }

@@ -616,7 +616,7 @@ public class OlioAction extends CommonAction implements IAction{
 				List<BaseRecord> ainters = cfg.get(OlioFieldNames.FIELD_INTERACTIONS);
 
 				try {
-					cfg.set("event", cevt);
+					/// Chat Workflow: the conversation event lives on the chatRequest now (session.event step), not the chatConfig.
 					cfg.set("universeName", universeName);
 					cfg.set("worldName", worldName);
 					cfg.set("startMode", "system");

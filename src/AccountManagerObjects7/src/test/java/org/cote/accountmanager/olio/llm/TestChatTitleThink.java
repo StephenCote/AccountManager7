@@ -104,7 +104,6 @@ public class TestChatTitleThink extends BaseTest {
 		opts.set("max_tokens", 2048);
 		cfg.set("prune", false);
 		cfg.set("keyframeEvery", 0);
-		cfg.set("extractMemories", false);
 		cfg.set("autoTitle", false);
 		cfg.set("assist", false);
 		/// Titles use the secondary analyzeModel: give it a different installed model than the main one.
@@ -114,6 +113,8 @@ public class TestChatTitleThink extends BaseTest {
 		cfg.set("analyzeModel", analyzeModel);
 
 		Chat chat = new Chat(user, cfg, pcfg);
+		/// Memory extraction is a workflow step setting now (was chatConfig.extractMemories=false).
+		chat.getMemoryParams().setExtractEnabled(false);
 		assertEquals(analyzeModel, chat.resolveAnalyzeModel("unused"));
 		OpenAIRequest req = chat.newRequest(chat.getModel());
 		req.setStream(false);

@@ -44,6 +44,9 @@ public class ChatLibraryUtil {
 	public static final String LIBRARY_PROMPT_CONFIGS = "PromptConfigs";
 	public static final String LIBRARY_PROMPT_TEMPLATES = "PromptTemplates";
 	public static final String LIBRARY_CONNECTIONS = "Connections";
+	/// Shipped chat workflows (Chat Workflow), read-only to users; created by /chat/library/init.
+	public static final String LIBRARY_WORKFLOWS = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.LIBRARY_WORKFLOWS;
+	public static final String LIBRARY_PATH_WORKFLOW = LibraryUtil.basePath + "/" + LIBRARY_WORKFLOWS;
 	public static final String LIBRARY_PATH_CHAT = LibraryUtil.basePath + "/" + LIBRARY_CHAT_CONFIGS;
 	public static final String LIBRARY_PATH_PROMPT = LibraryUtil.basePath + "/" + LIBRARY_PROMPT_CONFIGS;
 	public static final String LIBRARY_PATH_PROMPT_TEMPLATE = LibraryUtil.basePath + "/" + LIBRARY_PROMPT_TEMPLATES;
@@ -67,12 +70,18 @@ public class ChatLibraryUtil {
 		"chat", LIBRARY_CHAT_CONFIGS,
 		"prompt", LIBRARY_PROMPT_CONFIGS,
 		"promptTemplate", LIBRARY_PROMPT_TEMPLATES,
-		"connection", LIBRARY_CONNECTIONS
+		"connection", LIBRARY_CONNECTIONS,
+		"workflow", LIBRARY_WORKFLOWS
 	);
 
 	public static BaseRecord getCreateChatConfigLibrary(BaseRecord user) {
 		LibraryUtil.configureLibraryRootReader(user);
 		return LibraryUtil.getCreateSharedLibrary(user, LIBRARY_CHAT_CONFIGS, true);
+	}
+
+	public static BaseRecord getCreateWorkflowLibrary(BaseRecord user) {
+		/// Read-only to users (enableCRU=false): shipped defaults are copied, not edited in place.
+		return LibraryUtil.getCreateSharedLibrary(user, LIBRARY_WORKFLOWS, false);
 	}
 
 	public static BaseRecord getCreateConnectionLibrary(BaseRecord user) {
@@ -252,8 +261,9 @@ public class ChatLibraryUtil {
 		BaseRecord promptLibDir = getCreatePromptConfigLibrary(user);
 		BaseRecord promptTemplateLibDir = getCreatePromptTemplateLibrary(user);
 		BaseRecord connLibDir = getCreateConnectionLibrary(user);
+		BaseRecord workflowLibDir = getCreateWorkflowLibrary(user);
 
-		if (chatLibDir == null || promptLibDir == null || promptTemplateLibDir == null || connLibDir == null) {
+		if (chatLibDir == null || promptLibDir == null || promptTemplateLibDir == null || connLibDir == null || workflowLibDir == null) {
 			logger.error("Failed to create library directories");
 			return;
 		}
@@ -264,6 +274,10 @@ public class ChatLibraryUtil {
 		/// Ask the server what the model can do, once, so each template's num_ctx / max_tokens is clamped to the model
 		/// (an RPG template asks for 131072 tokens; qwen3:8b was trained on 40960). Best effort: no answer = template values.
 		ModelCapabilityUtil.ModelCapabilities caps = detectForSeed(serverUrl, model, serviceType);
+
+		/// Shipped workflows first, so the library chat configs can be linked to theirs (create-only: an existing
+		/// library workflow is never overwritten).
+		populateWorkflowDefaults(adminUser, workflowLibDir);
 
 		/// Chat config library entries from templates
 		String[] templateNames = ChatUtil.getChatConfigTemplateNames();
@@ -376,7 +390,7 @@ public class ChatLibraryUtil {
 			return SEED_FAILED;
 		}
 		Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, existing.get(FieldNames.FIELD_ID));
-		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "chatOptions", "extractMemories", "memoryExtractionEvery"});
+		q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "chatOptions", "workflow"});
 		q.setCache(false);
 		BaseRecord cur = IOSystem.getActiveContext().getSearch().findRecord(q);
 		if (cur == null) {
@@ -391,13 +405,13 @@ public class ChatLibraryUtil {
 				ChatUtil.applyTemplateOptions(templateOpts, opts);
 				fields.add("chatOptions");
 			}
-			boolean extract = Boolean.TRUE.equals(cur.get("extractMemories"));
-			Object everyObj = cur.get("memoryExtractionEvery");
-			int every = (everyObj instanceof Number) ? ((Number) everyObj).intValue() : 0;
-			int templateEvery = template.hasField("memoryExtractionEvery") ? (int) template.get("memoryExtractionEvery") : 0;
-			boolean fixCadence = extract && every <= 0 && templateEvery > 0;
-			if (fixCadence) {
-				fields.add("memoryExtractionEvery");
+			/// The memory-cadence repair (memoryExtractionEvery 0 on an extracting config) went with the memory fields: the
+			/// cadence is a memory.extract step param of the workflow now (Chat Workflow), validated (min 1) on save.
+			/// What replaces it: a library config with no workflow is linked to its shipped one.
+			BaseRecord linkWf = null;
+			if (cur.get("workflow") == null) {
+				linkWf = libraryWorkflowFor(writer, templateName);
+				if (linkWf != null) fields.add("workflow");
 			}
 			if (fields.size() == 2) {
 				return REPAIR_OK;
@@ -409,7 +423,7 @@ public class ChatLibraryUtil {
 			patch.set(FieldNames.FIELD_ID, cur.get(FieldNames.FIELD_ID));
 			patch.set(FieldNames.FIELD_OBJECT_ID, cur.get(FieldNames.FIELD_OBJECT_ID));
 			if (opts != null) patch.set("chatOptions", opts);
-			if (fixCadence) patch.set("memoryExtractionEvery", templateEvery);
+			if (linkWf != null) patch.set("workflow", linkWf);
 			if (IOSystem.getActiveContext().getAccessPoint().update(writer, patch) == null) {
 				logger.error("repairLibraryChatConfig: update refused for '" + cur.get(FieldNames.FIELD_NAME) + "'");
 				return SEED_FAILED;
@@ -421,6 +435,53 @@ public class ChatLibraryUtil {
 			logger.error("repairLibraryChatConfig: " + ex.getMessage(), ex);
 			return SEED_FAILED;
 		}
+	}
+
+	/// The shipped workflow a library chat config template maps to (contentAnalysis / technicalEval share "analysis").
+	public static String workflowNameForTemplate(String templateName) {
+		if (templateName == null) return org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.STANDARD;
+		switch (templateName) {
+			case "generalChat": case "rpg": case "behavioral": case "coding":
+				return templateName;
+			case "contentAnalysis": case "technicalEval":
+				return "analysis";
+			default:
+				return org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.STANDARD;
+		}
+	}
+
+	static BaseRecord libraryWorkflowFor(BaseRecord reader, String templateName) {
+		return org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.findLibraryWorkflow(reader, workflowNameForTemplate(templateName));
+	}
+
+	/// Seed /Library/Workflows from the shipped resources, as the org admin. Create-only and idempotent: an entry that
+	/// exists is reported "exists" and left alone (an administrator's edits survive a re-init).
+	public static Map<String, List<String>> populateWorkflowDefaults(BaseRecord adminUser, BaseRecord workflowLibDir) {
+		Map<String, List<String>> out = new java.util.LinkedHashMap<>();
+		out.put(SEED_CREATED, new ArrayList<>());
+		out.put(SEED_EXISTS, new ArrayList<>());
+		out.put(SEED_FAILED, new ArrayList<>());
+		for (String name : org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.getResourceWorkflowNames()) {
+			if (org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.findLibraryWorkflow(adminUser, name) != null) {
+				out.get(SEED_EXISTS).add(name);
+				continue;
+			}
+			try {
+				BaseRecord tpl = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.loadResourceWorkflow(name);
+				BaseRecord created = (tpl != null) ? org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.createWorkflow(adminUser, tpl, name, workflowLibDir.get(FieldNames.FIELD_PATH)) : null;
+				out.get(created != null ? SEED_CREATED : SEED_FAILED).add(name);
+			}
+			catch (RuntimeException e) {
+				logger.error("Failed to seed library workflow '" + name + "': " + e.getMessage());
+				out.get(SEED_FAILED).add(name);
+			}
+		}
+		logger.info("Library workflows: " + out);
+		return out;
+	}
+
+	public static boolean isWorkflowLibraryPopulated(BaseRecord user) {
+		return org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.findLibraryWorkflow(user, org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.STANDARD) != null;
 	}
 
 	private static void createLibraryChatConfig(BaseRecord adminUser, BaseRecord libDir, String name, String templateName, BaseRecord connection, String model, String serviceType, ModelCapabilityUtil.ModelCapabilities caps) {
@@ -455,6 +516,10 @@ public class ChatLibraryUtil {
 			}
 			if (serviceType != null) {
 				cfg.set("serviceType", serviceType);
+			}
+			BaseRecord wf = libraryWorkflowFor(adminUser, templateName);
+			if (wf != null) {
+				cfg.set("workflow", wf);
 			}
 			if (caps != null && caps.isDetected() && ModelCapabilityUtil.applyLimits(cfg.get("chatOptions"), caps)) {
 				logger.info("Library chat config '" + name + "' clamped to model limits: " + ModelCapabilityUtil.describe(caps));

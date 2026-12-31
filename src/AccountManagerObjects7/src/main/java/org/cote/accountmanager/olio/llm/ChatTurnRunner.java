@@ -9,6 +9,9 @@ import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.olio.GameUtil;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.olio.llm.workflow.TurnContext;
+import org.cote.accountmanager.olio.llm.workflow.WorkflowEngine;
+import org.cote.accountmanager.olio.llm.workflow.WorkflowException;
 
 /// The single chat-turn entry point (ChatWorkflowDesign §4.2, phase W0). REST ({@code ChatService.chat}) runs
 /// it in {@link Mode#BUFFER}; the WebSocket path ({@code ChatListener.sendMessageToServer}, reached from
@@ -69,16 +72,26 @@ public final class ChatTurnRunner {
 			/// ChatUtil.getChat returned no Chat (STREAM: reported via StreamTransport.onRefused); no LLM turn ran.
 			NO_CHAT,
 			/// the turn ran (BUFFER: completed; STREAM: started).
-			RAN
+			RAN,
+			/// STREAM: the workflow could not be resolved, was invalid, or a step with onError=fail failed (reported via
+			/// StreamTransport.onRefused). BUFFER throws the WorkflowException instead.
+			WORKFLOW_ERROR
 		}
 		private final Status status;
 		private final OpenAIRequest request;
 		private final ChatResponse response;
+		private final WorkflowException error;
 		TurnResult(Status status, OpenAIRequest request, ChatResponse response) {
+			this(status, request, response, null);
+		}
+		TurnResult(Status status, OpenAIRequest request, ChatResponse response, WorkflowException error) {
 			this.status = status;
 			this.request = request;
 			this.response = response;
+			this.error = error;
 		}
+		/// WORKFLOW_ERROR only.
+		public WorkflowException getError() { return error; }
 		public Status getStatus() { return status; }
 		/// The session OpenAIRequest (null for INVALID / NOT_FOUND and some NO_REQUEST cases).
 		public OpenAIRequest getRequest() { return request; }
@@ -174,8 +187,6 @@ public final class ChatTurnRunner {
 			}
 		}
 
-		String citRef = getCitationReference(user, req, vChatReq);
-
 		Chat chat = ChatUtil.getChat(user, vChatReq, deferRemote);
 		if(chat == null) {
 			/// Until 2026-12-30 a null Chat threw a NullPointerException further down (STREAM at attach, BUFFER at
@@ -201,23 +212,43 @@ public final class ChatTurnRunner {
 			transport.onChatReady(oid, req, chat);
 		}
 
-		String citDesc = wrapCitations(chat, citRef, vChatReq.getMessage());
-
-		String interactionCtx = "";
-		if(mode == Mode.STREAM) {
-			interactionCtx = getInteractionHistory(chat);
-		}
-
 		String userMessage = vChatReq.getMessage();
 		if(mode == Mode.STREAM) {
-			/// Notify chatStart BEFORE continueChat — streaming chunks arrive on an async
+			/// Notify chatStart BEFORE the turn — streaming chunks arrive on an async
 			/// thread and can reach the client before chatStart if it fires after.
 			transport.onChatStart(user, chatReq, req);
-			chat.continueChat(req, interactionCtx + citDesc + (userMessage != null ? userMessage : ""));
-			return new TurnResult(TurnResult.Status.RAN, req, null);
 		}
 
-		chat.continueChat(req, citDesc + userMessage);
+		if(chat.isDeferRemote()) {
+			/// Remote-task deferral hands the whole turn to the remote worker (Chat.checkRemote), as before.
+			String citDesc = wrapCitations(chat, getCitationReference(user, req, vChatReq), userMessage);
+			String interactionCtx = (mode == Mode.STREAM) ? getInteractionHistory(chat) : "";
+			chat.continueChat(req, interactionCtx + citDesc + (userMessage != null ? userMessage : ""));
+			return new TurnResult(TurnResult.Status.RAN, req, mode == Mode.BUFFER ? ChatUtil.getChatResponse(user, req, vChatReq) : null);
+		}
+
+		/// Chat Workflow: the turn runs the session's resolved workflow (chatRequest.workflow, chatConfig.workflow, then
+		/// /Library/Workflows/standard). Citations, interaction history and the citation wrapper are workflow steps now.
+		TurnContext ctx = new TurnContext(user, chat, req, userMessage,
+			mode == Mode.STREAM ? TurnContext.Mode.STREAM : TurnContext.Mode.BUFFER, chatReqOid);
+		ctx.setChatRequest(vChatReq);
+		if(chat.getListener() instanceof TurnContext.PostTransport) {
+			ctx.setTransport((TurnContext.PostTransport) chat.getListener());
+		}
+		try {
+			WorkflowEngine.runTurn(ctx);
+		}
+		catch(WorkflowException e) {
+			logger.error("Workflow turn failed (" + e.getStatus() + ") for " + chatReqOid + ": " + e.getMessage());
+			if(mode == Mode.STREAM) {
+				transport.onRefused(user, req, e.getMessage());
+				return new TurnResult(TurnResult.Status.WORKFLOW_ERROR, req, null, e);
+			}
+			throw e;
+		}
+		if(mode == Mode.STREAM) {
+			return new TurnResult(TurnResult.Status.RAN, req, null);
+		}
 		return new TurnResult(TurnResult.Status.RAN, req, ChatUtil.getChatResponse(user, req, vChatReq));
 	}
 

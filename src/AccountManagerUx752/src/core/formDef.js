@@ -5180,39 +5180,9 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
     };
 
 
-    /// Memory settings of the same templates (extractMemories / memoryExtractionEvery / memoryBudget live on
-    /// the chatConfig, not chatOptions, so they are kept out of chatOptionsPresets, which mirrors only the
-    /// options block). Applying a preset whose template enables memory turns memory ON for the parent chat
-    /// config; it never turns memory off, and it fills cadence/budget only where they are unset (<= 0) so a
-    /// tuned value survives. Asserted against the templates by chatOptionsPresets.test.js.
-    let chatOptionsPresetMemory = {
-        "General Chat": { extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 500 },
-        "RPG / Creative": { extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 800 },
-        "Behavioral": { extractMemories: true, memoryExtractionEvery: 3, memoryBudget: 1000 },
-        "Content Analysis": { extractMemories: false, memoryExtractionEvery: 0, memoryBudget: 0 },
-        "Coding": { extractMemories: true, memoryExtractionEvery: 5, memoryBudget: 300 },
-        "Technical Eval": { extractMemories: false, memoryExtractionEvery: 0, memoryBudget: 0 }
-    };
-
-    /// Returns the chatConfig field names changed (empty when the preset does not enable memory or the
-    /// parent is not a chatConfig instance).
-    function applyPresetMemory(parentInst, presetName) {
-        let mem = chatOptionsPresetMemory[presetName];
-        let changed = [];
-        if (!mem || !mem.extractMemories || !parentInst || !parentInst.entity) return changed;
-        let schema = (parentInst.model && parentInst.model.name) || parentInst.entity[am7model.jsonModelKey];
-        if (schema !== "olio.llm.chatConfig") return changed;
-        let e = parentInst.entity;
-        function set(k, v) {
-            e[k] = v;
-            if (typeof parentInst.change === "function") parentInst.change(k);
-            changed.push(k);
-        }
-        if (e.extractMemories !== true) set("extractMemories", true);
-        if (!(Number(e.memoryExtractionEvery) > 0)) set("memoryExtractionEvery", mem.memoryExtractionEvery);
-        if (!(Number(e.memoryBudget) > 0)) set("memoryBudget", mem.memoryBudget);
-        return changed;
-    }
+    /// Memory settings are no longer chatConfig fields: they are params of the chat workflow's memory.recall and
+    /// memory.extract steps (ChatWorkflowDesign), so a preset applies only the options block. The library chat configs
+    /// carry the matching workflow (/Library/Workflows/generalChat, rpg, behavioral, coding, analysis).
 
     /// Resolve the Dialog component (lazily importing dialogCore the first time) and hand it to fn.
     function withDialog(fn) {
@@ -5310,10 +5280,7 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
         function apply(label, values, presetName) {
             Dlg.close();
             modelDetect.applyToInstance(inst, values);
-            /// inst is the chatOptions sub-instance; parentInst (views/object.js) is the chatConfig. A memory-enabled
-            /// preset turns memory on there (never off).
-            let memChanged = presetName ? applyPresetMemory(inst.parentInst, presetName) : [];
-            am7model._page.toast("info", "Applied preset: " + label + (memChanged.length ? " (memory extraction enabled)" : ""), 3000);
+            am7model._page.toast("info", "Applied preset: " + label, 3000);
             m.redraw();
         }
         function card(name, desc, values, raw, testid, onclick) {
@@ -5466,6 +5433,175 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
         }
     };
 
+    /// The chat config editor, regrouped into tabs (ChatWorkflowDesign §8). Memory settings are no longer config fields:
+    /// they are params of the workflow's Memory recall / Memory extraction steps, so the Workflow picker replaces them.
+    /// Sub-tabs are plain forms over the same chatConfig entity (like episodectl); view.js getFormFieldNames projects them.
+    forms.chatConfigCharacters = {
+        label: "Characters",
+        fields: {
+            systemCharacter: {
+                layout: "third",
+                format: "picker",
+                label: "System Character",
+                field: {
+                    format: "picker",
+                    pickerType: "olio.charPerson",
+                    pickerProperty: {
+                        selected: "{object}",
+                        entity: "systemCharacter"
+                    }
+                }
+            },
+            userCharacter: {
+                layout: "third",
+                format: "picker",
+                label: "User Character",
+                field: {
+                    format: "picker",
+                    pickerType: "olio.charPerson",
+                    pickerProperty: {
+                        selected: "{object}",
+                        entity: "userCharacter"
+                    }
+                }
+            },
+            setting: {
+                layout: "third",
+                label: "Setting"
+            },
+            includeScene: {
+                layout: "one",
+                label: "Include Scene"
+            },
+            scene: {
+                layout: "third",
+                label: "Scene"
+            }
+        }
+    };
+    forms.chatConfigBehavior = {
+        label: "Behavior",
+        fields: {
+            assist: {
+                layout: "one"
+            },
+            prune: {
+                layout: "one"
+            },
+            remindEvery: {
+                layout: "one",
+                label: "Remind Every"
+            },
+            keyframeEvery: {
+                layout: "one",
+                label: "Keyframe Every",
+                hint: "Legacy keyframe summary cadence. 0 = disabled (recommended). Memory creation is a step of the chat workflow (Memory extraction) — edit it under Chat → Workflows."
+            },
+            messageTrim: {
+                layout: "one",
+                label: "Message Trim"
+            },
+            useNLP: {
+                layout: "one"
+            },
+            nlpCommand: {
+                layout: "third",
+                label: "Command"
+            },
+            usePageIndex: {
+                layout: "one",
+                label: "Use PageIndex",
+                hint: "Inject PageIndex-ranked leaves from attached documents (that already have a built PageIndex) alongside vector citations."
+            },
+            autoTitle: {
+                layout: "one",
+                label: "Auto-Generate Title"
+            },
+            autoTunePrompts: {
+                layout: "one",
+                label: "Auto-Tune Prompts",
+                hint: "Analyze policy violations and suggest prompt rewrites"
+            },
+            autoTuneChatOptions: {
+                layout: "one",
+                label: "Auto-Tune Chat Options",
+                hint: "Adjust temperature/penalties on policy violations"
+            },
+            complianceCheck: {
+                layout: "one",
+                label: "Compliance Check"
+            },
+            complianceCheckEvery: {
+                layout: "one",
+                label: "Compliance Check Every",
+                hint: "Evaluate every Nth response. 1=every (expensive), 3=recommended, 0=disabled."
+            },
+            gossipEnabled: {
+                layout: "one",
+                label: "Enable Gossip"
+            },
+            gossipThreshold: {
+                layout: "one",
+                label: "Gossip Threshold",
+                hint: "Minimum relevance for gossip suggestions (0.0-1.0)"
+            },
+            gossipMaxSuggestions: {
+                layout: "one",
+                label: "Gossip Max Suggestions",
+                hint: "Maximum gossip memories to suggest (1-20)"
+            }
+        }
+    };
+    forms.chatConfigQuality = {
+        label: "Quality & Async",
+        fields: {
+            echoSuppressionThreshold: {
+                layout: "one",
+                label: "Echo Suppression Threshold",
+                hint: "Last-3-responses Jaccard above which a steering message injects. 0=off."
+            },
+            echoSuppressionTempBoost: {
+                layout: "one",
+                label: "Echo Steering Temp Boost",
+                hint: "Added to temperature for one turn when echo-steering fires (0–1)."
+            },
+            keyframeSkipEchoThreshold: {
+                layout: "one",
+                label: "Keyframe Skip-on-Echo",
+                hint: "Skip a keyframe extraction when segment echo exceeds this. 1.0=never skip."
+            },
+            qualityEvaluatorEvery: {
+                layout: "one",
+                label: "Quality Evaluator Every",
+                hint: "Run echo/distinct/memUtil scoring every Nth response. 0=disabled. Pure local."
+            },
+            analyzeTimeout: {
+                layout: "one",
+                label: "Analyze Timeout (sec)",
+                hint: "Timeout (seconds) for background keyframe, memory-extraction and scene-description calls. 0 = built-in default (120)."
+            },
+            summaryWorkers: {
+                layout: "one",
+                label: "Summary Workers",
+                hint: "Concurrent LLM calls for summarization (default 2). Increase for multi-GPU."
+            },
+            deferralPressureThreshold: {
+                layout: "one",
+                label: "Deferral Pressure Threshold",
+                hint: "Skip async LLM tasks when active LLM calls ≥ this. 0=never defer."
+            },
+            asyncLLMSerializeAllPerChat: {
+                layout: "one",
+                label: "Serialize Async LLM Per Chat",
+                hint: "When on, all async LLM types share one slot per chat (prevents stacking on single-slot Ollama)."
+            },
+            streamIdleTimeoutSeconds: {
+                layout: "one",
+                label: "Stream Idle Timeout (sec)",
+                hint: "Force-close stream if no chunk arrives for this many sec. 0=disabled. Preserves accumulated content."
+            }
+        }
+    };
     forms.chatConfig = {
         label: "Chat Configuration",
         fields: {
@@ -5481,48 +5617,9 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
                 layout: "one",
                 label: "Analyze Model"
             },
-            rating: {
-                layout: "one",
-                field: {
-                    type: "list",
-                    label: "Rating",
-                    limit: ["E", "E10", "T", "M", "AO", "RC"]
-                }
-            },
-            startMode: {
-                layout: "one",
-                field: {
-                    label: 'Who Starts?',
-                    type: 'list',
-                    limit: ['none', 'system', 'user']
-                }
-            },
-            /*
-            blank : {
-                layout : "one",
-                format: "blank",
-                field: {
-                    label: "",
-                    readOnly: true
-                }
-            },
-            */
-            policy: {
-                layout: 'one',
-                format: 'picker',
-                field: {
-                    format: 'picker',
-                    pickerType: "policy.policy",
-                    pickerProperty: {
-                        selected: "{object}",
-                        entity: "policy"
-                    },
-                    label: "Policy"
-                }
-            },
             connection: {
-                layout: 'third',
-                format: 'picker',
+                layout: "third",
+                format: "picker",
                 label: "Connection",
                 field: {
                     format: "picker",
@@ -5540,270 +5637,63 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
                 layout: "one",
                 label: "Service Type (legacy)",
                 hint: "Deprecated. Protocol is now set by the Connection's Dialect field; this is only a derived fallback used when the connection's dialect is UNKNOWN.",
-                field:{
+                field: {
                     type: "list",
                     limit: ["OPENAI", "OLLAMA"]
                 }
             },
-            systemCharacter: {
-                layout: 'third',
-                format: 'picker',
-                label: "System Character",
-                field: {
-                    format: "picker",
-                    pickerType: "olio.charPerson",
-                    pickerProperty: {
-                        selected: "{object}",
-                        entity: "systemCharacter"
-                    }
-                }
-            },
-            userCharacter: {
-                layout: 'third',
-                format: 'picker',
-                label: "User Character",
-                field: {
-                    format: "picker",
-                    pickerType: "olio.charPerson",
-                    pickerProperty: {
-                        selected: "{object}",
-                        entity: "userCharacter"
-                    }
-                }
-            },
-            setting: {
+            workflow: {
                 layout: "third",
-                label: "Setting"
+                format: "picker",
+                label: "Workflow",
+                hint: "The chat workflow every session on this config runs (memory recall and extraction, prompt composition, and the other turn steps are its step params). None = the library standard workflow. A session can override it on the chat Settings tab.",
+                field: {
+                    format: "picker",
+                    pickerType: "olio.llm.workflow",
+                    pickerProperty: {
+                        selected: "{object}",
+                        entity: "workflow",
+                        path: "/Library/Workflows"
+                    },
+                    label: "Workflow"
+                }
+            },
+            policy: {
+                layout: "one",
+                format: "picker",
+                field: {
+                    format: "picker",
+                    pickerType: "policy.policy",
+                    pickerProperty: {
+                        selected: "{object}",
+                        entity: "policy"
+                    },
+                    label: "Policy"
+                }
+            },
+            rating: {
+                layout: "one",
+                field: {
+                    type: "list",
+                    label: "Rating",
+                    limit: ["E", "E10", "T", "M", "AO", "RC"]
+                }
+            },
+            startMode: {
+                layout: "one",
+                field: {
+                    label: "Who Starts?",
+                    type: "list",
+                    limit: ["none", "system", "user"]
+                }
             },
             stream: {
                 layout: "one"
-            },
-            assist: {
-                layout: "one"
-            },
-
-            prune: {
-                layout: "one"
-            },
-            remindEvery: {
-                layout: "one",
-                label: "Remind Every"
-            },
-            keyframeEvery: {
-                layout: "one",
-                label: "Keyframe Every",
-                hint: "Legacy keyframe summary cadence. 0 = disabled (recommended). Memory creation is now independent — use Extract Memories + Memory Extraction Every instead."
-            },
-            messageTrim: {
-                layout: "one",
-                label: "Message Trim"
-            },
-
-            includeScene: {
-                layout: "one",
-                label: "Include Scene"
-            },
-            scene: {
-                layout: "third",
-                label: "Scene"
-            },
-            useNLP: {
-                layout: "one"
-            },
-            nlpCommand: {
-                layout: "third",
-                label: "Command"
-            },
-            usePageIndex: {
-                layout: "one",
-                label: "Use PageIndex",
-                hint: "Inject PageIndex-ranked leaves from attached documents (that already have a built PageIndex) alongside vector citations."
-            },
-
-            // requestTimeout moved to the system.connection sub-record (ConnectionRefactorPlan)
-
-            // Phase 13f item 22: Memory config fields (OI-68)
-            extractMemories: {
-                layout: "one",
-                label: "Extract Memories",
-                hint: "Enables the independent memory extraction pipeline (typed FACT/RELATIONSHIP/DECISION/INSIGHT memories). Does NOT require keyframes."
-            },
-            memoryBudget: {
-                layout: "one",
-                label: "Memory Budget",
-                hint: "Max tokens for memory context (0=disabled)"
-            },
-            memoryExtractionEvery: {
-                layout: "one",
-                label: "Memory Extraction Every (messages)",
-                hint: "Number of messages between automatic memory extractions when Extract Memories is on. 0 = disabled. Independent of Keyframe Every."
-            },
-            memorySkipEchoThreshold: {
-                layout: "one",
-                label: "Memory Skip-on-Echo",
-                hint: "Skip memory extraction when segment echo exceeds this. 1.0 = never skip. Independent of Keyframe Skip-on-Echo."
-            },
-            // Phase 13: Auto-title generation
-            autoTitle: {
-                layout: "one",
-                label: "Auto-Generate Title"
-            },
-            autoTunePrompts: {
-                layout: "one",
-                label: "Auto-Tune Prompts",
-                hint: "Analyze policy violations and suggest prompt rewrites"
-            },
-            autoTuneChatOptions: {
-                layout: "one",
-                label: "Auto-Tune Chat Options",
-                hint: "Adjust temperature/penalties on policy violations"
-            },
-
-            // Phase 14: Analyze/memory extraction timeout and prompt config
-            analyzeTimeout: {
-                layout: "one",
-                label: "Analyze Timeout (sec)",
-                hint: "Timeout (seconds) for background keyframe, memory-extraction and scene-description calls. 0 = built-in default (120)."
-            },
-            summaryWorkers: {
-                layout: "one",
-                label: "Summary Workers",
-                hint: "Concurrent LLM calls for summarization (default 2). Increase for multi-GPU."
-            },
-
-            // Phase 2 (MemoryRefactor2): Memory extraction tuning
-            memoryExtractionMaxPerSegment: {
-                layout: "one",
-                label: "Max Memories Per Segment",
-                hint: "Max memories extracted per memory-extraction segment (1-5). Default 1."
-            },
-            memoryExtractionTypes: {
-                layout: "one",
-                label: "Memory Extraction Types",
-                hint: "Comma-separated types: FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT",
-                placeholder: "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT",
-                defaultValue: "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT"
-            },
-            memoryExtractionPrompt: {
-                layout: "one",
-                label: "Memory Extraction Prompt",
-                hint: "Prompt template name, read from the shared PromptTemplates library first (customize it there), then the shipped template. New configs default to memoryExtractionMultiAspect; a blank value falls back to memoryExtractionV2."
-            },
-
-            // Compliance evaluation
-            complianceCheck: {
-                layout: "one",
-                label: "Compliance Check"
-            },
-            complianceCheckEvery: {
-                layout: "one",
-                label: "Compliance Check Every",
-                hint: "Evaluate every Nth response. 1=every (expensive), 3=recommended, 0=disabled."
-            },
-
-            // Phase 5 (MemoryRefactor2): Gossip / cross-character recall
-            gossipEnabled: {
-                layout: "one",
-                label: "Enable Gossip"
-            },
-            gossipThreshold: {
-                layout: "one",
-                label: "Gossip Threshold",
-                hint: "Minimum relevance for gossip suggestions (0.0-1.0)"
-            },
-            gossipMaxSuggestions: {
-                layout: "one",
-                label: "Gossip Max Suggestions",
-                hint: "Maximum gossip memories to suggest (1-20)"
-            },
-
-            // ConversationQualityPlan Phase 1 — echo suppression
-            echoSuppressionThreshold: {
-                layout: "one",
-                label: "Echo Suppression Threshold",
-                hint: "Last-3-responses Jaccard above which a steering message injects. 0=off."
-            },
-            echoSuppressionTempBoost: {
-                layout: "one",
-                label: "Echo Steering Temp Boost",
-                hint: "Added to temperature for one turn when echo-steering fires (0–1)."
-            },
-
-            // ConversationQualityPlan Phase 3 — keyframe skip-on-echo
-            keyframeSkipEchoThreshold: {
-                layout: "one",
-                label: "Keyframe Skip-on-Echo",
-                hint: "Skip a keyframe extraction when segment echo exceeds this. 1.0=never skip."
-            },
-
-            // ConversationQualityPlan Phase 2 — retrieval scoring
-            memoryRecencyHalfLifeMinutes: {
-                layout: "one",
-                label: "Memory Recency Half-Life (min)",
-                hint: "Down-weight memories created this recently. 0=disabled."
-            },
-            memoryMmrLambda: {
-                layout: "one",
-                label: "Memory MMR Lambda",
-                hint: "0=pure diversity, 1=pure relevance. 0.5=balanced."
-            },
-            memoryEssentialImportance: {
-                layout: "one",
-                label: "Essential Importance",
-                hint: "Memories ≥ this importance bypass recency penalty (1–10)."
-            },
-            memoryDedupSimilarity: {
-                layout: "one",
-                label: "Memory Dedup Similarity",
-                hint: "Drop memories more similar than this to an already-kept one. 1.0=off."
-            },
-            memoryRecallMinSimilarity: {
-                layout: "one",
-                label: "Memory Recall Min Similarity",
-                hint: "Recall by message only above this cosine similarity (default 0.45; 0=default; 0.01 ≈ no cutoff)."
-            },
-
-            // ConversationQualityPlan Phase 4 — injection style
-            memoryInjectionStyle: {
-                layout: "one",
-                label: "Memory Injection Style",
-                hint: "'mcp' = MCP block; 'systemSection' = markdown headers in system prompt.",
-                field: {
-                    type: "list",
-                    limit: ["mcp", "systemSection"]
-                }
-            },
-
-            // ConversationQualityPlan Phase 5 — async pipeline
-            deferralPressureThreshold: {
-                layout: "one",
-                label: "Deferral Pressure Threshold",
-                hint: "Skip async LLM tasks when active LLM calls ≥ this. 0=never defer."
-            },
-            asyncLLMSerializeAllPerChat: {
-                layout: "one",
-                label: "Serialize Async LLM Per Chat",
-                hint: "When on, all async LLM types share one slot per chat (prevents stacking on single-slot Ollama)."
-            },
-
-            // ConversationQualityPlan Phase 6 — quality evaluator
-            qualityEvaluatorEvery: {
-                layout: "one",
-                label: "Quality Evaluator Every",
-                hint: "Run echo/distinct/memUtil scoring every Nth response. 0=disabled. Pure local."
-            },
-
-            // ConversationQualityPlan Phase 5.3 — stream idle watchdog
-            streamIdleTimeoutSeconds: {
-                layout: "one",
-                label: "Stream Idle Timeout (sec)",
-                hint: "Force-close stream if no chunk arrives for this many sec. 0=disabled. Preserves accumulated content."
             }
-
         },
-        forms: ["episodectl", "chatOptionsRef", "groupinfo", "attributes"]
-
+        forms: ["chatConfigCharacters", "chatConfigBehavior", "chatOptionsRef", "chatConfigQuality", "episodectl", "groupinfo", "attributes"]
     };
+
 
     forms.connection = {
         label: "Connection",
@@ -6614,4 +6504,4 @@ function applySdModelLimits(models) {
 // Register all forms on the model
 Object.assign(am7model.forms, forms);
 
-export { forms, applySdModelLimits, chatOptionsPresets, chatOptionsPresetMemory, applyPresetMemory };
+export { forms, applySdModelLimits, chatOptionsPresets };

@@ -1,0 +1,18 @@
+{
+	"name": "olio.llm.workflowStepDef",
+	"inherits": ["data.directory", "common.description"],
+	"group": "Workflows",
+	"icon": "extension",
+	"label": "Shared Workflow Step",
+	"description": "A step definition shared across workflows and permissioned on its own (e.g. 'my memory-extract step with the Analyst config'). Workflow steps reference it by objectId (workflowStep.stepRef); the engine reads it as the invoking user.",
+	"fields": [
+		{ "name": "stepType", "type": "string", "maxLength": 64 },
+		{ "name": "phase", "type": "string", "maxLength": 16 },
+		{ "name": "condition", "type": "string", "maxLength": 256 },
+		{ "name": "params", "type": "string" },
+		{ "name": "chatConfigRef", "type": "string", "maxLength": 64 },
+		{ "name": "promptTemplateRef", "type": "string", "maxLength": 64 },
+		{ "name": "onError", "type": "string", "maxLength": 16 },
+		{ "name": "timeoutSeconds", "type": "int", "default": 0 }
+	]
+}

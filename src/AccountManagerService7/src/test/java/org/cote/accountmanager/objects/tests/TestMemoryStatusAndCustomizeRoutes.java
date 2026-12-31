@@ -15,6 +15,7 @@ import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.ParameterList;
 import org.cote.accountmanager.olio.llm.ChatLibraryUtil;
 import org.cote.accountmanager.olio.llm.MemoryDiagnostics;
+import org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
@@ -66,6 +67,11 @@ public class TestMemoryStatusAndCustomizeRoutes extends BaseTest {
 		assertEquals("an own (non-library) config is fixed by setting characters, not Customize", Boolean.FALSE, b.get("canCustomize"));
 		assertEquals(Boolean.FALSE, b.get("libraryConfig"));
 		assertNotNull(b.get("settings"));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> settings = (Map<String, Object>) b.get("settings");
+		assertEquals("extraction on, from the config's workflow: " + settings, Boolean.TRUE, settings.get("extractMemories"));
+		assertEquals("cadence from the config's workflow: " + settings, 5, ((Number) settings.get("memoryExtractionEvery")).intValue());
+		assertFalse("the workflow resolved: " + b.get("issues"), codes(b).contains(MemoryDiagnostics.WORKFLOW_UNRESOLVED));
 	}
 
 	@Test
@@ -123,8 +129,12 @@ public class TestMemoryStatusAndCustomizeRoutes extends BaseTest {
 			ParameterList cp = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
 			cp.parameter(FieldNames.FIELD_NAME, name);
 			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_CHAT_CONFIG, user, null, cp);
-			cfg.set("extractMemories", true);
-			cfg.set("memoryExtractionEvery", 5);
+			/// Chat Workflow: extraction on, every 5 is a memory.extract step setting now (was chatConfig.extractMemories /
+			/// memoryExtractionEvery). The config gets the user's own copy of the shipped standard workflow (extract
+			/// enabled, every 5), so the status route resolves its memory settings without a seeded library.
+			BaseRecord wf = ChatWorkflowUtil.createWorkflow(user, ChatWorkflowUtil.loadResourceWorkflow(ChatWorkflowUtil.STANDARD), name + " workflow", ChatWorkflowUtil.USER_WORKFLOW_PATH);
+			assertNotNull("workflow create failed", wf);
+			cfg.set("workflow", wf);
 			BaseRecord created = IOSystem.getActiveContext().getAccessPoint().create(user, cfg);
 			assertNotNull("chatConfig create failed", created);
 			return created;

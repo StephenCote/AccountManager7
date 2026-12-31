@@ -33,7 +33,7 @@ import org.junit.Test;
 
 /// 2026-12-26: memories recalled by similarity to the latest user message (retrieval Layer 3) go into a
 /// wire-only system note just before that message, not into the system prompt
-/// (chatConfig.memoryRecallInSystemPrompt=false, the default). The system prompt keeps the pair/character
+/// (memory.recall memoryRecallInSystemPrompt=false, the default; a chatConfig field before the Chat Workflow). The system prompt keeps the pair/character
 /// memories and stays stable across turns.
 ///
 ///  a  MemoryFormatter.asRecallNote shape.
@@ -234,11 +234,7 @@ public class TestMemoryRecallNote extends BaseTest {
 		cfg.set("assist", false);
 		cfg.set("prune", false);
 		cfg.set("keyframeEvery", 0);
-		cfg.set("extractMemories", false);
 		cfg.set("autoTitle", false);
-		cfg.set("memoryBudget", 200);
-		cfg.set("memoryInjectionStyle", "systemSection");
-		cfg.set("memoryRecallInSystemPrompt", inSystem);
 		cfg.set("systemCharacter", sys);
 		cfg.set("userCharacter", usr);
 		BaseRecord opts = cfg.get("chatOptions");
@@ -249,6 +245,12 @@ public class TestMemoryRecallNote extends BaseTest {
 		BaseRecord tmpl = ChatUtil.loadPromptTemplateTemplate("memoryChat");
 		assertNotNull(tmpl);
 		Chat chat = new Chat(user, cfg, null, tmpl);
+		/// memory.extract / memory.recall step params (Chat Workflow; were chatConfig fields). A DIRECT continueChat runs
+		/// the standard workflow with the Chat's own params.
+		chat.getMemoryParams().setExtractEnabled(false);
+		chat.getMemoryParams().set(ChatMemoryParams.P_BUDGET, 200);
+		chat.getMemoryParams().set(ChatMemoryParams.P_INJECTION_STYLE, "systemSection");
+		chat.getMemoryParams().set(ChatMemoryParams.P_RECALL_IN_SYSTEM, inSystem);
 		/// In-memory request: no persisted chatRequest to save or tag.
 		chat.setPersistSession(false);
 		OpenAIRequest req = chat.getChatPrompt();

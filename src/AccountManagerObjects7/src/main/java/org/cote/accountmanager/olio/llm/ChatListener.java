@@ -24,7 +24,7 @@ import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 
-public class ChatListener implements IChatListener {
+public class ChatListener implements IChatListener, org.cote.accountmanager.olio.llm.workflow.TurnContext.PostTransport {
 	private static final Logger logger = LogManager.getLogger(ChatListener.class);
 	private static Map<String, Chat> asyncChats = new ConcurrentHashMap<>();
 	private static Map<String, OpenAIRequest> asyncRequests = new ConcurrentHashMap<>();
@@ -279,127 +279,16 @@ public class ChatListener implements IChatListener {
 				}
 			}
 
-			/// Phase 9: Post-response policy evaluation (streaming mode)
-			/// If a mid-stream violation already stopped the stream, use that result;
-			/// otherwise run the full post-stream evaluation (heuristic + compliance).
-			PolicyEvaluationResult midViolation = chat.getMidStreamViolation();
-			PolicyEvaluationResult policyResult;
-			if (midViolation != null) {
-				logger.info("Using mid-stream policy violation result: " + midViolation.getViolationSummary());
-				policyResult = midViolation;
-			} else {
-				policyResult = chat.evaluateResponsePolicy(request, response);
+			/// Chat Workflow: the POST phase (policy, save, keyframe, memory extraction, interactions, title) is the
+			/// engine's, registered on the Chat when the turn started (WorkflowEngine.run). Runs here, on the stream's
+			/// completion thread, before chatComplete fires.
+			java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> completion = chat.getTurnCompletion();
+			chat.setTurnCompletion(null);
+			if (completion != null) {
+				completion.accept(request, response);
 			}
-			if (policyResult != null && !policyResult.isPermitted()) {
-				logger.warn("Policy violation in stream response: " + policyResult.getViolationSummary());
-				handlers.forEach(h -> h.onPolicyViolation(user, request, response, policyResult));
-				/// Phase 13g: Auto-tune after policy violation (streaming mode)
-				chat.handleAutotuning(request, policyResult);
-			}
-
-			chat.saveSession(request);
-			logger.info("Chat session saved for request: " + oid);
-
-			/// Flush deferred keyframe AFTER main response completes (streaming mode).
-			/// This prevents the keyframe LLM call from competing with the main response.
-			chat.flushPendingKeyframe(request);
-			/// MemoryKeyframeDecouplingPlan: flush independent memory extraction.
-			chat.flushPendingMemory(request);
-			/// Flush deferred interaction extraction (independent of keyframes).
-			chat.flushPendingInteraction(request);
-
-			/// Phase 13g: Auto-generate title and icon after first real user+assistant exchange.
-			/// Strategy: set a SYNCHRONOUS fallback title immediately (from first user message),
-			/// then launch an async LLM call to generate a better title that overrides the fallback.
-			/// This guarantees a title is always visible even if the LLM call fails or times out.
-			boolean autoTitle = false;
-			BaseRecord titleChatCfg = chat.getChatConfig();
-			if (titleChatCfg != null) {
-				autoTitle = (boolean) titleChatCfg.get("autoTitle");
-			}
-			int offset = chat.getMessageOffset(request);
-			List<BaseRecord> allMsgs = request.get("messages");
-			int userMsgCount = 0;
-			for (int i = offset; i < allMsgs.size(); i++) {
-				String role = allMsgs.get(i).get("role");
-				if ("user".equals(role)) userMsgCount++;
-			}
-			logger.info("Auto-title check (stream): autoTitle=" + autoTitle + " userMsgCount=" + userMsgCount + " offset=" + offset + " totalMsgs=" + allMsgs.size() + " oid=" + oid);
-			if (autoTitle && userMsgCount >= 1) {
-				/// Use chatRequest pre-fetched in sendMessageToServer (main thread) —
-				/// AccessPoint.find fails in ForkJoinPool async threads (AUDIT INVALID)
-				BaseRecord chatReqRec = asyncChatRequestRecords.get(oid);
-				if (chatReqRec == null) {
-					logger.warn("Pre-fetched chatRequest not found for auto-title: " + oid);
-				}
-				/// OI-97: Skip if title already exists — prevents redundant generation on every exchange.
-				/// The check fires on userMsgCount >= 1 (not just == 1) so that if the first attempt
-				/// fails (LLM timeout, network error), subsequent exchanges will retry.
-				if (chatReqRec != null) {
-					String existingTitle = chatReqRec.get("chatTitle");
-					if (Chat.isUsableTitle(existingTitle)) {
-						logger.info("Title already exists, skipping generation: " + existingTitle);
-						chatReqRec = null; // signal to skip
-					}
-				}
-				final BaseRecord titleChatReqRec = chatReqRec;
-				if (titleChatReqRec != null) {
-					final String chatReqOid = titleChatReqRec.get(FieldNames.FIELD_OBJECT_ID);
-
-					/// Step 1: Set a SYNCHRONOUS fallback title immediately.
-					/// This runs on the current thread (before chatComplete fires),
-					/// guaranteeing the UX always gets a title even if the LLM call fails.
-					String fallbackTitle = chat.deriveFallbackTitle(request);
-					String fallbackIcon = "chat";
-					logger.info("Setting synchronous fallback title: '" + fallbackTitle + "' icon='" + fallbackIcon + "' chatReqOid=" + chatReqOid);
-					if (fallbackTitle != null) {
-						try {
-							chat.setChatTitle(titleChatReqRec, fallbackTitle);
-						} catch (Exception e) {
-							logger.warn("Failed to persist fallback title: " + e.getMessage());
-						}
-						handlers.forEach(h -> h.onChatTitle(user, request, chatReqOid, fallbackTitle));
-					}
-					try {
-						chat.setChatIcon(titleChatReqRec, fallbackIcon);
-					} catch (Exception e) {
-						logger.warn("Failed to persist fallback icon: " + e.getMessage());
-					}
-					handlers.forEach(h -> h.onChatIcon(user, request, chatReqOid, fallbackIcon));
-
-					/// Step 2: Launch async LLM call to generate a better title.
-					/// If it succeeds, it overrides the fallback. If it fails, the fallback remains.
-					/// Phase 5.3 (ConversationQualityPlan): skip when Ollama is under pressure.
-					/// Phase 5.2: also skip when another async LLM task holds the unified slot.
-					/// The fallback title/icon were already set, so skipping just means the
-					/// chat keeps the simpler heuristic naming this round.
-					if (!chat.shouldDeferForPressure("titleIcon") && chat.tryAcquireAsyncLLMSlot("titleIcon")) {
-					CompletableFuture.runAsync(() -> {
-						org.cote.accountmanager.util.LLMConnectionManager.setCurrentCallLabel("titleIcon");
-						try {
-							logger.info("Generating LLM title/icon for: " + oid + " chatReqOid=" + chatReqOid);
-							String[] titleAndIcon = chat.generateChatTitleAndIcon(request);
-							String title = titleAndIcon[0];
-							String icon = titleAndIcon[1];
-							logger.info("LLM title generation result: title='" + title + "' icon='" + icon + "' chatReqOid=" + chatReqOid);
-							/// Only override if LLM produced something different from fallback
-							if (title != null && !title.equals(fallbackTitle)) {
-								chat.setChatTitle(titleChatReqRec, title);
-								handlers.forEach(h -> h.onChatTitle(user, request, chatReqOid, title));
-							}
-							if (icon != null && !icon.equals(fallbackIcon)) {
-								chat.setChatIcon(titleChatReqRec, icon);
-								handlers.forEach(h -> h.onChatIcon(user, request, chatReqOid, icon));
-							}
-						} catch (Exception e) {
-							logger.warn("Async LLM title/icon generation failed (fallback already set): " + e.getMessage());
-						} finally {
-							chat.releaseAsyncLLMSlot();
-							org.cote.accountmanager.util.LLMConnectionManager.clearCurrentCallLabel();
-						}
-					});
-					}
-				}
+			else {
+				logger.warn("No workflow turn completion registered for " + oid + "; POST steps did not run");
 			}
 		} catch (Exception e) {
 			logger.error("Post-processing failed in oncomplete for " + oid + ": " + e.getMessage(), e);
@@ -602,4 +491,109 @@ public class ChatListener implements IChatListener {
 		Chat.shutdown();
 	}
 
+
+	/// TurnContext.PostTransport: a policy violation in a streamed reply goes to the WebSocket handlers.
+	@Override
+	public void onPolicyViolation(OpenAIRequest request, OpenAIResponse response, PolicyEvaluationResult policyResult) {
+		Chat chat = asyncChats.get(getRequestId(request));
+		BaseRecord user = chat != null ? chat.getUser() : null;
+		handlers.forEach(h -> h.onPolicyViolation(user, request, response, policyResult));
+	}
+
+	/// TurnContext.PostTransport (session.title, stream): a synchronous fallback title, then an async LLM title under the
+	/// pressure / slot gates (moved verbatim from oncomplete).
+	@Override
+	public void runTitle(Chat chat, OpenAIRequest request) {
+		String oid = getRequestId(request);
+		BaseRecord user = chat.getUser();
+		boolean autoTitle = false;
+		BaseRecord titleChatCfg = chat.getChatConfig();
+		if (titleChatCfg != null) {
+			autoTitle = (boolean) titleChatCfg.get("autoTitle");
+		}
+		int offset = chat.getMessageOffset(request);
+		List<BaseRecord> allMsgs = request.get("messages");
+		int userMsgCount = 0;
+		for (int i = offset; i < allMsgs.size(); i++) {
+			String role = allMsgs.get(i).get("role");
+			if ("user".equals(role)) userMsgCount++;
+		}
+		logger.info("Auto-title check (stream): autoTitle=" + autoTitle + " userMsgCount=" + userMsgCount + " offset=" + offset + " totalMsgs=" + allMsgs.size() + " oid=" + oid);
+		if (autoTitle && userMsgCount >= 1) {
+			/// Use chatRequest pre-fetched in sendMessageToServer (main thread) —
+			/// AccessPoint.find fails in ForkJoinPool async threads (AUDIT INVALID)
+			BaseRecord chatReqRec = asyncChatRequestRecords.get(oid);
+			if (chatReqRec == null) {
+				logger.warn("Pre-fetched chatRequest not found for auto-title: " + oid);
+			}
+			/// OI-97: Skip if title already exists — prevents redundant generation on every exchange.
+			/// The check fires on userMsgCount >= 1 (not just == 1) so that if the first attempt
+			/// fails (LLM timeout, network error), subsequent exchanges will retry.
+			if (chatReqRec != null) {
+				String existingTitle = chatReqRec.get("chatTitle");
+				if (Chat.isUsableTitle(existingTitle)) {
+					logger.info("Title already exists, skipping generation: " + existingTitle);
+					chatReqRec = null; // signal to skip
+				}
+			}
+			final BaseRecord titleChatReqRec = chatReqRec;
+			if (titleChatReqRec != null) {
+				final String chatReqOid = titleChatReqRec.get(FieldNames.FIELD_OBJECT_ID);
+
+				/// Step 1: Set a SYNCHRONOUS fallback title immediately.
+				/// This runs on the current thread (before chatComplete fires),
+				/// guaranteeing the UX always gets a title even if the LLM call fails.
+				String fallbackTitle = chat.deriveFallbackTitle(request);
+				String fallbackIcon = "chat";
+				logger.info("Setting synchronous fallback title: '" + fallbackTitle + "' icon='" + fallbackIcon + "' chatReqOid=" + chatReqOid);
+				if (fallbackTitle != null) {
+					try {
+						chat.setChatTitle(titleChatReqRec, fallbackTitle);
+					} catch (Exception e) {
+						logger.warn("Failed to persist fallback title: " + e.getMessage());
+					}
+					handlers.forEach(h -> h.onChatTitle(user, request, chatReqOid, fallbackTitle));
+				}
+				try {
+					chat.setChatIcon(titleChatReqRec, fallbackIcon);
+				} catch (Exception e) {
+					logger.warn("Failed to persist fallback icon: " + e.getMessage());
+				}
+				handlers.forEach(h -> h.onChatIcon(user, request, chatReqOid, fallbackIcon));
+
+				/// Step 2: Launch async LLM call to generate a better title.
+				/// If it succeeds, it overrides the fallback. If it fails, the fallback remains.
+				/// Phase 5.3 (ConversationQualityPlan): skip when Ollama is under pressure.
+				/// Phase 5.2: also skip when another async LLM task holds the unified slot.
+				/// The fallback title/icon were already set, so skipping just means the
+				/// chat keeps the simpler heuristic naming this round.
+				if (!chat.shouldDeferForPressure("titleIcon") && chat.tryAcquireAsyncLLMSlot("titleIcon")) {
+				CompletableFuture.runAsync(() -> {
+					org.cote.accountmanager.util.LLMConnectionManager.setCurrentCallLabel("titleIcon");
+					try {
+						logger.info("Generating LLM title/icon for: " + oid + " chatReqOid=" + chatReqOid);
+						String[] titleAndIcon = chat.generateChatTitleAndIcon(request);
+						String title = titleAndIcon[0];
+						String icon = titleAndIcon[1];
+						logger.info("LLM title generation result: title='" + title + "' icon='" + icon + "' chatReqOid=" + chatReqOid);
+						/// Only override if LLM produced something different from fallback
+						if (title != null && !title.equals(fallbackTitle)) {
+							chat.setChatTitle(titleChatReqRec, title);
+							handlers.forEach(h -> h.onChatTitle(user, request, chatReqOid, title));
+						}
+						if (icon != null && !icon.equals(fallbackIcon)) {
+							chat.setChatIcon(titleChatReqRec, icon);
+							handlers.forEach(h -> h.onChatIcon(user, request, chatReqOid, icon));
+						}
+					} catch (Exception e) {
+						logger.warn("Async LLM title/icon generation failed (fallback already set): " + e.getMessage());
+					} finally {
+						chat.releaseAsyncLLMSlot();
+						org.cote.accountmanager.util.LLMConnectionManager.clearCurrentCallLabel();
+					}
+				});
+				}
+			}
+		}
+	}
 }

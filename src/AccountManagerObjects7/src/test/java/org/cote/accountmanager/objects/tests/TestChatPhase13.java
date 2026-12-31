@@ -1,6 +1,7 @@
 package org.cote.accountmanager.objects.tests;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -71,8 +72,9 @@ public class TestChatPhase13 extends BaseTest {
 		}
 	}
 
-	/// P13-1: Verify chatConfigModel has the fields extractMemories, memoryBudget, memoryExtractionEvery
-	/// and that they can be set on a chatConfig instance.
+	/// P13-1 (rewritten for Chat Workflow, 2026-12-31): the memory settings that used to be chatConfig fields
+	/// (extractMemories, memoryBudget, memoryExtractionEvery) are workflow step params now. The chatConfig no longer has
+	/// them; a workflow saved with them persists them and yields them back as the Chat's ChatMemoryParams.
 	@SuppressWarnings("deprecation")
 	@Test
 	public void testChatConfigMemoryFields() {
@@ -80,34 +82,32 @@ public class TestChatPhase13 extends BaseTest {
 			String cfgName = "P13-1-Config-" + UUID.randomUUID().toString().substring(0, 6);
 			BaseRecord cfg = ChatUtil.getCreateChatConfig(testUser, cfgName);
 			assertNotNull("ChatConfig should not be null", cfg);
+			for (String f : new String[] {"extractMemories", "memoryBudget", "memoryExtractionEvery"}) {
+				assertFalse("chatConfig no longer carries " + f, cfg.hasField(f));
+			}
 
-			// Verify the fields exist and can be set
-			cfg.set("extractMemories", true);
-			boolean extractMemories = cfg.get("extractMemories");
-			assertTrue("extractMemories should be true after setting", extractMemories);
+			org.cote.accountmanager.olio.llm.WorkflowTestUtil.Spec spec = org.cote.accountmanager.olio.llm.WorkflowTestUtil.spec()
+				.enable("memory.extract", true)
+				.param("memory.recall", "memoryBudget", 800)
+				.param("memory.extract", "memoryExtractionEvery", 3);
+			BaseRecord wf = org.cote.accountmanager.olio.llm.WorkflowTestUtil.create(testUser, "P13-1-WF-" + UUID.randomUUID().toString().substring(0, 6), spec);
+			assertNotNull("workflow should be created", wf);
+			assertNotNull("attach to the chatConfig", org.cote.accountmanager.olio.llm.WorkflowTestUtil.attachToConfig(testUser, cfg, wf));
 
-			cfg.set("memoryBudget", 800);
-			int memoryBudget = cfg.get("memoryBudget");
-			assertEquals("memoryBudget should be 800", 800, memoryBudget);
+			/// Re-read from the DB (uncached) and derive the params the Chat would use.
+			BaseRecord fresh = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.findWorkflow(testUser, wf.get(FieldNames.FIELD_OBJECT_ID));
+			assertNotNull("workflow should re-read", fresh);
+			org.cote.accountmanager.olio.llm.ChatMemoryParams mp = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.memoryParams(testUser, fresh);
+			assertTrue("extract should persist as enabled", mp.isExtractEnabled());
+			assertEquals("memoryBudget should persist as 800", 800, mp.getBudget());
+			assertEquals("memoryExtractionEvery should persist as 3", 3, mp.getExtractionEvery());
 
-			cfg.set("memoryExtractionEvery", 3);
-			int memoryExtractionEvery = cfg.get("memoryExtractionEvery");
-			assertEquals("memoryExtractionEvery should be 3", 3, memoryExtractionEvery);
+			/// The chatConfig's workflow resolves to it.
+			org.cote.accountmanager.olio.llm.ChatMemoryParams viaCfg = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.memoryParamsFor(testUser, null, cfg);
+			assertNotNull("chatConfig workflow resolves", viaCfg);
+			assertEquals(3, viaCfg.getExtractionEvery());
 
-			// Persist and re-read to verify persistence
-			cfg = IOSystem.getActiveContext().getAccessPoint().update(testUser, cfg);
-			assertNotNull("Updated config should not be null", cfg);
-
-			boolean persisted = cfg.get("extractMemories");
-			assertTrue("extractMemories should persist as true", persisted);
-
-			int persistedBudget = cfg.get("memoryBudget");
-			assertEquals("memoryBudget should persist as 800", 800, persistedBudget);
-
-			int persistedEvery = cfg.get("memoryExtractionEvery");
-			assertEquals("memoryExtractionEvery should persist as 3", 3, persistedEvery);
-
-			logger.info("P13-1 passed: chatConfig memory fields verified (extractMemories, memoryBudget, memoryExtractionEvery)");
+			logger.info("P13-1 passed: memory settings persist as workflow step params");
 		} catch (Exception e) {
 			logger.error("P13-1 failed", e);
 			fail("P13-1 Exception: " + e.getMessage());

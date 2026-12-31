@@ -428,10 +428,11 @@ public class ChatUtil {
 			return;
 		}
 		try {
-			String[] boolFields = {"prune", "assist", "stream", "includeScene", "extractMemories"};
+			/// Memory fields moved to the workflow memory.recall / memory.extract step params (Chat Workflow).
+			String[] boolFields = {"prune", "assist", "stream", "includeScene"};
 			/// requestTimeout moved to the system.connection sub-record (ConnectionRefactorPlan) — no longer a chatConfig field.
-			String[] intFields = {"messageTrim", "keyframeEvery", "remindEvery", "memoryBudget", "memoryExtractionEvery", "analyzeTimeout", "summaryWorkers"};
-			String[] stringFields = {"rating", "policyTemplate", "memoryExtractionPrompt"};
+			String[] intFields = {"messageTrim", "keyframeEvery", "remindEvery", "analyzeTimeout", "summaryWorkers"};
+			String[] stringFields = {"rating", "policyTemplate"};
 
 			for(String f : boolFields) {
 				if(template.hasField(f)) chatConfig.set(f, (boolean) template.get(f));
@@ -2821,6 +2822,13 @@ public class ChatUtil {
 
 			chat = new Chat(user, cchatConfig, promptConfig, promptTemplate);
 			chat.setDeferRemote(deferRemote);
+			/// Chat Workflow: memory settings are workflow step params now. A Chat built for a session carries the params
+			/// of the workflow that session resolves to, so callers outside a turn (forced extraction, DIRECT continueChat)
+			/// use the same values a turn would; a turn's engine re-applies them per step at turn start.
+			ChatMemoryParams mp = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.memoryParamsFor(user, req, chatConfig);
+			if (mp != null) {
+				chat.setMemoryParams(mp);
+			}
 		}
 		return chat;
 	}

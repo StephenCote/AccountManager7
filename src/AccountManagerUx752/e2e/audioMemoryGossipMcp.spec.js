@@ -161,8 +161,23 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
             if (!char1 || !char2) return { error: 'Character creation failed', log };
             log.push('Chars: ' + char1.name + ' + ' + char2.name);
 
-            // Create chatConfig with extractMemories=true
+            // Memory extraction every turn is a memory.extract step param now (Chat Workflow): create the user's own
+            // workflow from the standard one, set the extract cadence to 1, and attach it to the chatConfig below.
             await page.makePath('auth.group', 'data', '~/Chat');
+            let wfResp = await fetch(applicationPath + '/rest/chat/workflow/create', {
+                method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: 'MemTest-wf-' + ts })
+            });
+            if (!wfResp.ok) return { error: 'Workflow create failed: HTTP ' + wfResp.status, log };
+            let wf = await wfResp.json();
+            for (let st of wf.steps) {
+                if (st.stepType === 'memory.extract') { st.enabled = true; st.params = JSON.stringify({ memoryExtractionEvery: 1 }); }
+            }
+            let wfSave = await fetch(applicationPath + '/rest/chat/workflow/' + wf.objectId, {
+                method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ schema: 'olio.llm.workflow', name: wf.name, steps: wf.steps.map(x => Object.assign({ schema: 'olio.llm.workflowStep' }, x)), edges: wf.edges.map(x => Object.assign({ schema: 'olio.llm.workflowEdge' }, x)) })
+            });
+            if (!wfSave.ok) return { error: 'Workflow save failed: HTTP ' + wfSave.status, log };
             let chatCfg = await am7chat.makeChat('MemTest-' + ts, 'qwen3-vl:8b-instruct', 'OLLAMA');
             if (!chatCfg) return { error: 'ChatConfig failed', log };
             log.push('char1 id=' + char1.id + ' oid=' + char1.objectId);
@@ -173,7 +188,7 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
                 userCharacter: { schema: 'olio.charPerson', id: char2.id, objectId: char2.objectId },
                 startMode: 'system', stream: false, rating: 'AO',
                 analyzeModel: 'qwen3-vl:8b-instruct',
-                extractMemories: true, memoryExtractionEvery: 1
+                workflow: { schema: 'olio.llm.workflow', id: wf.id, objectId: wf.objectId }
             });
             log.push('ChatConfig: ' + chatCfg.objectId);
 

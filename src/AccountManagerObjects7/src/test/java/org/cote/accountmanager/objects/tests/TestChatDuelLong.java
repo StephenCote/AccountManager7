@@ -29,6 +29,7 @@ import org.cote.accountmanager.objects.tests.olio.OlioTestUtil;
 import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.ConversationQualityMetrics;
+import org.cote.accountmanager.olio.llm.ChatMemoryParams;
 import org.cote.accountmanager.olio.llm.ChatUtil;
 import org.cote.accountmanager.olio.llm.ESRBEnumType;
 import org.cote.accountmanager.olio.llm.IChatHandler;
@@ -295,6 +296,8 @@ public class TestChatDuelLong extends BaseTest {
 
 				Chat chatA = new Chat(testUser, cfgA, promptConfig);
 				Chat chatB = new Chat(testUser, cfgB, promptConfig);
+				chatA.setMemoryParams(duelMemoryParams());
+				chatB.setMemoryParams(duelMemoryParams());
 				/// PersistSession=false: the test owns the in-memory req. We
 				/// don't want background save threads racing with our metrics.
 				chatA.setPersistSession(false);
@@ -749,6 +752,39 @@ public class TestChatDuelLong extends BaseTest {
 		return opcfg;
 	}
 
+	/// The memory settings this duel used to put on the chatConfig, as memory.recall / memory.extract step params.
+	private static ChatMemoryParams duelMemoryParams() {
+		ChatMemoryParams mp = ChatMemoryParams.defaults();
+		mp.setExtractEnabled(true);
+		mp.set(ChatMemoryParams.P_EVERY, OPT_MEMORY_EXTRACTION_EVERY);
+		if (OPT_MEMORY_SKIP_ECHO_THRESHOLD >= 0.0) {
+			mp.set(ChatMemoryParams.P_SKIP_ECHO, OPT_MEMORY_SKIP_ECHO_THRESHOLD);
+		}
+		/// memoryBudget controls how many tokens of retrieved memories
+		/// can be injected on each turn. 0 disables retrieval entirely
+		/// — which means pruned content is simply lost from context.
+		/// We WANT retrieval to fire so the prune/extract/recall loop
+		/// is exercised, not just the prune half.
+		mp.set(ChatMemoryParams.P_BUDGET, OPT_MEMORY_BUDGET);
+		mp.set(ChatMemoryParams.P_PROMPT, OPT_MEMORY_EXTRACTION_PROMPT);
+		if (OPT_MEMORY_RECENCY_HALF_LIFE_MIN >= 0.0) {
+			mp.set(ChatMemoryParams.P_HALF_LIFE, OPT_MEMORY_RECENCY_HALF_LIFE_MIN);
+		}
+		if (OPT_MEMORY_MMR_LAMBDA >= 0.0) {
+			mp.set(ChatMemoryParams.P_MMR_LAMBDA, OPT_MEMORY_MMR_LAMBDA);
+		}
+		if (OPT_MEMORY_ESSENTIAL_IMPORTANCE >= 1) {
+			mp.set(ChatMemoryParams.P_ESSENTIAL, OPT_MEMORY_ESSENTIAL_IMPORTANCE);
+		}
+		if (OPT_MEMORY_DEDUP_SIMILARITY >= 0.0) {
+			mp.set(ChatMemoryParams.P_DEDUP, OPT_MEMORY_DEDUP_SIMILARITY);
+		}
+		if (OPT_MEMORY_INJECTION_STYLE != null && !OPT_MEMORY_INJECTION_STYLE.isEmpty()) {
+			mp.set(ChatMemoryParams.P_INJECTION_STYLE, OPT_MEMORY_INJECTION_STYLE);
+		}
+		return mp;
+	}
+
 	private BaseRecord createDuelChatConfig(String name, BaseRecord sysChar, BaseRecord usrChar,
 			String setting, String startMode) {
 
@@ -764,40 +800,14 @@ public class TestChatDuelLong extends BaseTest {
 			cfg.set("prune", true);
 			cfg.set("messageTrim", OPT_MESSAGE_TRIM);
 			cfg.set("rating", ESRBEnumType.E);
-			cfg.set("extractMemories", true);
 			cfg.set("keyframeEvery", OPT_KEYFRAME_EVERY);
-			cfg.set("memoryExtractionEvery", OPT_MEMORY_EXTRACTION_EVERY);
-			if (OPT_MEMORY_SKIP_ECHO_THRESHOLD >= 0.0) {
-				cfg.set("memorySkipEchoThreshold", OPT_MEMORY_SKIP_ECHO_THRESHOLD);
-			}
-			/// memoryBudget controls how many tokens of retrieved memories
-			/// can be injected on each turn. 0 disables retrieval entirely
-			/// — which means pruned content is simply lost from context.
-			/// We WANT retrieval to fire so the prune/extract/recall loop
-			/// is exercised, not just the prune half.
-			cfg.set("memoryBudget", OPT_MEMORY_BUDGET);
 			if (OPT_ECHO_SUPPRESSION_THRESHOLD >= 0.0) {
 				cfg.set("echoSuppressionThreshold", OPT_ECHO_SUPPRESSION_THRESHOLD);
 			}
-			cfg.set("memoryExtractionPrompt", OPT_MEMORY_EXTRACTION_PROMPT);
 			if (OPT_KEYFRAME_SKIP_ECHO_THRESHOLD >= 0.0) {
 				cfg.set("keyframeSkipEchoThreshold", OPT_KEYFRAME_SKIP_ECHO_THRESHOLD);
 			}
-			if (OPT_MEMORY_RECENCY_HALF_LIFE_MIN >= 0.0) {
-				cfg.set("memoryRecencyHalfLifeMinutes", OPT_MEMORY_RECENCY_HALF_LIFE_MIN);
-			}
-			if (OPT_MEMORY_MMR_LAMBDA >= 0.0) {
-				cfg.set("memoryMmrLambda", OPT_MEMORY_MMR_LAMBDA);
-			}
-			if (OPT_MEMORY_ESSENTIAL_IMPORTANCE >= 1) {
-				cfg.set("memoryEssentialImportance", OPT_MEMORY_ESSENTIAL_IMPORTANCE);
-			}
-			if (OPT_MEMORY_DEDUP_SIMILARITY >= 0.0) {
-				cfg.set("memoryDedupSimilarity", OPT_MEMORY_DEDUP_SIMILARITY);
-			}
-			if (OPT_MEMORY_INJECTION_STYLE != null && !OPT_MEMORY_INJECTION_STYLE.isEmpty()) {
-				cfg.set("memoryInjectionStyle", OPT_MEMORY_INJECTION_STYLE);
-			}
+			/// Chat Workflow: the memory.* settings are step params now; duelMemoryParams() hands them to each Chat.
 			if (OPT_QUALITY_EVALUATOR_EVERY >= 0) {
 				cfg.set("qualityEvaluatorEvery", OPT_QUALITY_EVALUATOR_EVERY);
 			}

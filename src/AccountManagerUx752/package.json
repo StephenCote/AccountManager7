@@ -12,6 +12,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
+    "@xyflow/system": "^1.0.2",
     "file-icon-vectors": "^1.0.0",
     "marked": "^17.0.4",
     "material-icons": "^1.13.14",

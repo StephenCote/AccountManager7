@@ -171,6 +171,9 @@ public class TestMemoryDuel extends BaseTest {
 
 				Chat chatA = new Chat(testUser, cfgA, promptConfig);
 				Chat chatB = new Chat(testUser, cfgB, promptConfig);
+				/// Chat Workflow: extraction is the memory.extract step (was chatConfig.extractMemories=true).
+				chatA.getMemoryParams().setExtractEnabled(true);
+				chatB.getMemoryParams().setExtractEnabled(true);
 				chatA.setPersistSession(false);
 				chatB.setPersistSession(false);
 
@@ -432,7 +435,6 @@ public class TestMemoryDuel extends BaseTest {
 			cfg.set("includeScene", false);
 			cfg.set("prune", true);
 			cfg.set("rating", ESRBEnumType.E);
-			cfg.set("extractMemories", true);
 
 			String terrain = NarrativeUtil.getTerrain(octx, usrChar);
 			if (terrain != null) {

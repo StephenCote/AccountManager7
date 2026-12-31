@@ -685,6 +685,80 @@ Still open:
 18. **Memory depth (§4.12):** (a) `action.record` (`olio.actionResult` per turn) only for game-bound workflows (RPG / card game / Magic8), or never? (b) Add memory supersession (`supersededBy`) now or later? (c) Should derived relationship state also update `identity.person.partners` / `socialRing` on the game side, or stay chat-only?
 19. **Chat-born interactions in the Olio sim:** once chat produces `olio.interaction`s for the same characters, `PriceUtil` (and other sim readers) would see them. Shared history (desired), or should sim readers ignore conversation-event interactions?
 
+### 10.1 Decisions taken during implementation (2026-12-31, W1–W3 in one pass)
+
+Per the instruction "pick the design's recommendation and record it in §10". Each is ⚠ implementer judgment unless
+marked ✓ (the request or this design already said so). None changes stored data irreversibly: removed chatConfig
+columns stay in the tables as orphans (no `dropColumns`), and the one data fix (am72db chatConfig 7 event) only
+clears a pointer.
+
+1. ✓ **Q1 graph library:** `@xyflow/system` 1.0.2 (XYPanZoom pan/zoom, `getBezierPath` edges) + `@dagrejs/dagre` 3.1.5
+   (auto layout, left to right, phase order kept by weightless implicit pre→generate→post edges). Node drag and edge
+   drawing (click a step's right handle, then the step that runs after it) are ours.
+2. **Q2 trace:** last turn only (`workflowInstance.lastTrace`), read over REST (`GET /chat/workflow/session/{oid}`), not
+   pushed over the WebSocket. The LLM Debug tab re-reads it when the message count changes.
+3. **Q4 steps:** embedded (`workflow.steps` JSON list) with an optional `stepRef` to a shared `olio.llm.workflowStepDef`
+   read as the invoking user. `phase` / `onError` / `workflowStatus` are strings, not enums, so another module can
+   register step types without an Objects7 enum change.
+4. **Q7 precedence:** `chatRequest.workflow` **replaces** the config's (no overlay). Resolution is
+   session → chatConfig → `/Library/Workflows/standard`; an unreadable reference is a 403 and a missing library is a
+   409, never a silent fallback.
+5. **Q8 mid-session edits:** apply on the next turn (no version pinning). `graphVersion` is incremented on every save
+   and recorded in the trace.
+6. **Invalid saves:** `PUT /chat/workflow/{oid}` saves an invalid graph with `workflowStatus=invalid` and returns the
+   errors (so the editor never loses work); a turn on an invalid workflow is refused with 409.
+7. ✓ **Memory params** keep the old chatConfig field names as step params (`memoryBudget`, `memoryRecallMinSimilarity`
+   "0 = 0.45", ...) so diagnostics, templates and the MemoryPanel status keys did not change meaning. `memoryBudget` stays
+   usable in prompt-template conditions as a **turn variable** (`Chat.promptConditionVars`: the recall step's budget, 0
+   when recall is off or `prompt.compose` has memory tokens off).
+8. **Cadence marker** (`lastMemoryExtractionAt`) moved to `workflowInstance.state[<extract step key>].lastAt`
+   (`MemoryMarkerStore`), per conversation instead of per shared config.
+9. **Recall input:** recall runs on the composed input (pair history + citations + message), as the pre-workflow code
+   did, so `TestChatGoldenWire` stays byte-identical; slash commands are checked on the raw message.
+10. **DIRECT/legacy callers** that build a `Chat` without a turn (analysis, scene, ISO probes) run the resource
+    `standard` workflow with the memory params `ChatUtil.getChat` seeded from the resolved workflow.
+11. ✓ **Q6 parity:** `memory.pairHistory` runs in both transports. POST order: policy → save → keyframe → extract →
+    interaction → title; autotuning runs inside the policy step in both modes.
+12. **Session routes** are `/rest/chat/workflow/session/{chatRequestObjectId}` (GET / PUT / POST .../reset), not
+    `/rest/chat/{oid}/workflow` as §5 sketched: `ChatService` owns the `/chat` JAX-RS root, and a second resource on
+    `/chat/{id}/...` would be shadowed. List / read / delete use the generic `/rest/model` routes.
+13. ✓ **Library workflows are read-only** (`/Library/Workflows` created with `enableCRU=false`), seeded create-only by
+    `/chat/library/init` (existing records are never overwritten). Library chat configs are linked to a matching
+    workflow: generalChat / Open Chat → `generalChat`, rpg → `rpg`, behavioral → `behavioral`, coding → `coding`,
+    contentAnalysis / technicalEval → `analysis`, anything else → `standard`.
+14. ✓ **Q17 event:** one `olio.event` per conversation, on `chatRequest.event`, created as the user. Participations are
+    written with `AccessPoint.member` (`RecordUtil.updateRecord` of an in-memory participation list did not persist).
+    `ChatEventUtil` never writes a config the user does not own.
+15. **Ux chatConfig form** is regrouped into tabs: General (incl. the Workflow picker), Characters, Behavior, Options,
+    Quality & Async, Episodes, Group, Attributes. The options presets apply the options block only; memory settings
+    come from the workflow the library config is linked to.
+16. **Picker start folder:** the client model group of `olio.llm.workflow` is `Chat/Workflows` (so pickers open
+    `~/Chat/Workflows`), and `/Library/Workflows` is the picker's library folder. The server model keeps
+    `group: Workflows`; the server never derives a path from it (create uses `USER_WORKFLOW_PATH`).
+17. **Dry run** (`POST /chat/workflow/{oid}/dryrun`) is REST-only in this pass; the editor has Validate but no dry-run
+    button.
+18. **A dry run persists nothing, wardrobe tokens included.** `prompt.compose` forces `wardrobeTokens` off in DRY_RUN
+    (they create apparel, memberships and `inUse` updates), and a DISABLED (llm switch off) or `[stop]` admission is
+    refused with 409 before any step runs. Test: `TestChatWorkflow.dryRunDoesNotApplyWardrobeTokens` (the same token in a
+    real turn creates apparel — the positive control).
+19. **Workflow references do not follow for PBAC** (`followReference:false` on `chatConfig.workflow`,
+    `chatRequest.workflow`, `chatRequest.workflowInstance`, `chatRequest.event` — the precedent is `connection`,
+    `policy` and the old `chatConfig.event`). Without it a chatConfig shared with someone who cannot read its workflow
+    was unreadable to them as a whole; with it they read the config and resolution is the designed 403
+    (`TestChatWorkflow.sharedConfigWithPrivateWorkflowIsReadableAndResolvesTo403`, red before the model change).
+20. **Deleting a workflow that is still referenced** — measured, not designed: the reference reads back as absent, so
+    the session / config resolve to the library `standard` and turns keep running
+    (`TestChatWorkflow.deletedWorkflowStillReferencedBySessionAndConfig`). The Ux delete dialog says so.
+21. **Deferred-remote turns** (`Chat.isDeferRemote()`, the remote task worker via `checkRemote`) still hand the whole
+    turn to the worker, which runs the shipped `standard` graph (`WorkflowEngine.runDirect`). The Chat it is built from
+    carries the session's resolved memory params (`ChatUtil.getChat` → `memoryParamsFor`), but not the session's graph,
+    instance or trace. Carrying the workflow through the remote task protocol is a separate change.
+22. **Upgrade behaviour.** The removed `chatConfig.extractMemories` / `memory*` values are not migrated (design line 11):
+    a config that had extraction off now runs its workflow — the library one by default — with recall and extraction
+    **on** until the user attaches a workflow with them off. Until an administrator re-runs `/chat/library/init` after
+    deploying, an org with no `/Library/Workflows` refuses every turn with 409 ("not initialized"); init also links each
+    library chatConfig that has no workflow to its shipped one.
+
 ---
 
 ## 11. Deprecation & dead-code cleanup inventory (2026-12-30 sweep)

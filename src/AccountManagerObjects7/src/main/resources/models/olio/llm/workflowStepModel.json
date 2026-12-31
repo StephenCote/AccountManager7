@@ -1,0 +1,22 @@
+{
+	"name": "olio.llm.workflowStep",
+	"label": "Workflow Step",
+	"description": "One step of a chat workflow, embedded in olio.llm.workflow.steps (like promptSection in promptTemplate). A step either carries its own type and params, or names a shared olio.llm.workflowStepDef by objectId in stepRef, which the engine reads AS THE INVOKING USER and overlays (key, ordinal, canvas position and enabled stay on the embedded step). chatConfigRef / promptTemplateRef are objectIds rather than foreign model fields because an embedded record has no row of its own to hold a foreign key; the engine resolves them through AccessPoint as the invoking user, so a step can never reach a record the user cannot read (ChatWorkflowDesign §4.8).",
+	"fields": [
+		{ "name": "key", "type": "string", "maxLength": 64, "description": "Unique within the workflow. Edges and state reference steps by key." },
+		{ "name": "label", "type": "string", "maxLength": 128 },
+		{ "name": "stepType", "type": "string", "maxLength": 64, "description": "Registry key (WorkflowStepRegistry), e.g. memory.recall. A string, not an enum, so another module can register step types." },
+		{ "name": "phase", "type": "string", "maxLength": 16, "description": "pre, generate or post. Blank = the step type's default phase." },
+		{ "name": "enabled", "type": "boolean", "default": true },
+		{ "name": "condition", "type": "string", "maxLength": 256, "description": "PromptConditionEvaluator expression evaluated against the session chatConfig. Blank = always." },
+		{ "name": "params", "type": "string", "description": "JSON object of step parameters, validated against the step type's paramSchema. Missing keys take the schema default." },
+		{ "name": "chatConfigRef", "type": "string", "maxLength": 64, "description": "objectId of an olio.llm.chatConfig this step uses instead of the session's (step types that declare ownConfig)." },
+		{ "name": "promptTemplateRef", "type": "string", "maxLength": 64, "description": "objectId of an olio.llm.promptTemplate this step uses (prompt.compose: replaces the session's template)." },
+		{ "name": "stepRef", "type": "string", "maxLength": 64, "description": "objectId of a shared olio.llm.workflowStepDef. When set, stepType / params / condition / refs come from it." },
+		{ "name": "onError", "type": "string", "maxLength": 16, "description": "continue, skip or fail. Blank = fail for generate, continue otherwise." },
+		{ "name": "timeoutSeconds", "type": "int", "default": 0 },
+		{ "name": "ordinal", "type": "int", "default": 0 },
+		{ "name": "canvasX", "type": "int", "default": 0 },
+		{ "name": "canvasY", "type": "int", "default": 0 }
+	]
+}

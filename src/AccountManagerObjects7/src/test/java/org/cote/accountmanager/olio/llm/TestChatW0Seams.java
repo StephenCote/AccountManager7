@@ -426,7 +426,8 @@ public class TestChatW0Seams extends BaseTest {
 			for (boolean[] combo : combos) {
 				BaseRecord c = f.with(combo[0], combo[1]);
 				c.setValue("useNLP", true);
-				c.setValue("memoryBudget", memoryBudget);
+				/// memoryBudget is a memory.recall step param (Chat Workflow), passed to the composer as a condition variable.
+				java.util.Map<String, Object> condVars = java.util.Map.of("memoryBudget", memoryBudget);
 				c.setValue("nlpCommand", "trade the lighthouse key");
 				c.setValue("includeScene", true);
 				c.set("rating", rating);
@@ -437,7 +438,7 @@ public class TestChatW0Seams extends BaseTest {
 					BaseRecord t = ChatUtil.loadPromptTemplateTemplate(n);
 					assertNotNull(n, t);
 					for (String role : new String[] { "system", "user", "assistant" }) {
-						String text = PromptTemplateComposer.compose(t, pcfg, c, role);
+						String text = PromptTemplateComposer.compose(t, pcfg, c, role, condVars);
 						String where = n + "/" + role + " system=" + combo[0] + " user=" + combo[1] + " episode=" + episode + " rating=" + rating + " memoryBudget=" + memoryBudget + " pcfg=" + label;
 						if (!combo[0]) {
 							for (String fr : sysFrags) assertFalse(where + ": system-character text without a system character: \"" + fr + "\"\n" + text, text.contains(fr));

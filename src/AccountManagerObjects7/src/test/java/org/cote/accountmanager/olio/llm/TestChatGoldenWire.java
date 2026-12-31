@@ -151,6 +151,10 @@ public class TestChatGoldenWire extends BaseTest {
 		BaseRecord ptpl;
 		BaseRecord chatReq;
 		ChatListener listener;
+		/// Chat Workflow: memory is configured on the workflow's steps. Every fixture attaches a workflow built from the
+		/// shipped standard definition with memory extraction OFF (the old extractMemories=false); a fixture about memory
+		/// changes the step params here before config().
+		final WorkflowTestUtil.Spec wf = WorkflowTestUtil.spec().noExtract();
 		final List<Map<String, Object>> turns = new ArrayList<>();
 		/// label -> (raw value -> index), kept for the whole fixture so an id seen in turn 1 keeps its index later.
 		final Map<String, Map<String, Integer>> idMaps = new LinkedHashMap<>();
@@ -207,7 +211,6 @@ public class TestChatGoldenWire extends BaseTest {
 			assertNotNull("emulator chatConfig", c);
 			c = OlioUtil.getFullRecord(c, false);
 			c.set("autoTitle", false);
-			c.set("extractMemories", false);
 			c.set("keyframeEvery", 0);
 			c.set("complianceCheck", false);
 			c.set("extractInteractions", false);
@@ -227,6 +230,7 @@ public class TestChatGoldenWire extends BaseTest {
 			if (tweak != null) tweak.accept(c);
 			BaseRecord upd = IOSystem.getActiveContext().getAccessPoint().update(user, c);
 			assertNotNull("chatConfig update", upd);
+			assertNotNull("workflow attach", WorkflowTestUtil.attach(user, c, "Golden WF " + name + " " + sfx, wf));
 			cfg = OlioUtil.getFullRecord(c, false);
 		}
 
@@ -544,11 +548,10 @@ public class TestChatGoldenWire extends BaseTest {
 		String ledger = "Senna told Stephen the lighthouse keeper's ledger was forged, and that the real ledger is buried "
 			+ "under the third flagstone of the chapel floor, wrapped in oilcloth.";
 		assertNotNull(MemoryUtil.createMemory(fx.user, ledger, ledger.substring(0, 100) + "...", MemoryTypeEnumType.FACT, 2, "am7://test/golden/" + fx.sfx, "golden-" + fx.sfx, fx.sysChar, fx.usrChar));
-		fx.config(c -> {
-			c.setValue("memoryBudget", 200);
-			c.setValue("memoryInjectionStyle", "systemSection");
-			c.setValue("memoryRecallInSystemPrompt", false);
-		});
+		fx.wf.param("memory.recall", "memoryBudget", 200)
+			.param("memory.recall", "memoryInjectionStyle", "systemSection")
+			.param("memory.recall", "memoryRecallInSystemPrompt", false);
+		fx.config(null);
 		fx.promptTemplate("memoryChat");
 		fx.session(null);
 		fx.turn("Senna, remind me: where did you say the real lighthouse keeper's ledger is buried?");
@@ -689,10 +692,8 @@ public class TestChatGoldenWire extends BaseTest {
 	public void f10_memoryExtractionWs() throws Exception {
 		Fx fx = new Fx("f10_memoryExtractionWs", Path2.WS);
 		fx.characters();
-		fx.config(c -> {
-			c.setValue("extractMemories", true);
-			c.setValue("memoryExtractionEvery", 2);
-		});
+		fx.wf.enable("memory.extract", true).param("memory.extract", "memoryExtractionEvery", 2);
+		fx.config(null);
 		fx.promptTemplate("memoryChat");
 		fx.session(null);
 		fx.turn("Senna, I hid the spare key under the blue flowerpot.");

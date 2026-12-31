@@ -152,8 +152,7 @@ public class TestChatPhase11 extends BaseTest {
 			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(testUser, "P11-3-Floor-" + UUID.randomUUID().toString().substring(0, 6));
 			assertNotNull("ChatConfig should not be null", chatConfig);
 
-			// Set extractMemories=true and keyframeEvery=2 (below minimum)
-			chatConfig.set("extractMemories", true);
+			// keyframeEvery=2 (below the old minimum). extractMemories moved to the workflow memory.extract step (Chat Workflow).
 			chatConfig.set("keyframeEvery", 2);
 			chatConfig.set("assist", true);
 			chatConfig.set("prune", true);
@@ -170,7 +169,6 @@ public class TestChatPhase11 extends BaseTest {
 
 			// Verify that keyframeEvery=10 (above floor) is NOT altered
 			BaseRecord chatConfig2 = ChatUtil.getCreateChatConfig(testUser, "P11-3-NoFloor-" + UUID.randomUUID().toString().substring(0, 6));
-			chatConfig2.set("extractMemories", true);
 			chatConfig2.set("keyframeEvery", 10);
 			chatConfig2.set("serviceType", LLMServiceEnumType.OLLAMA);
 			chatConfig2.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig2.get(FieldNames.FIELD_NAME) + " Connection", "http://localhost:11434", null, 120));
@@ -179,7 +177,6 @@ public class TestChatPhase11 extends BaseTest {
 
 			// Without extractMemories, keyframeEvery=2 should be allowed
 			BaseRecord chatConfig3 = ChatUtil.getCreateChatConfig(testUser, "P11-3-NoExtract-" + UUID.randomUUID().toString().substring(0, 6));
-			chatConfig3.set("extractMemories", false);
 			chatConfig3.set("keyframeEvery", 2);
 			chatConfig3.set("serviceType", LLMServiceEnumType.OLLAMA);
 			chatConfig3.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig3.get(FieldNames.FIELD_NAME) + " Connection", "http://localhost:11434", null, 120));

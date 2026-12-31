@@ -248,10 +248,13 @@ public class ChatService {
 		boolean promptPopulated = ChatLibraryUtil.isPromptLibraryPopulated(user);
 		boolean promptTemplatePopulated = ChatLibraryUtil.isPromptTemplateLibraryPopulated(user);
 		boolean policyPopulated = PolicyUtil.isPolicyLibraryPopulated(user);
+		boolean workflowPopulated = ChatLibraryUtil.isWorkflowLibraryPopulated(user);
 		String json = "{\"initialized\":" + populated
 			+ ",\"promptInitialized\":" + promptPopulated
 			+ ",\"promptTemplateInitialized\":" + promptTemplatePopulated
 			+ ",\"policyInitialized\":" + policyPopulated
+			+ ",\"workflowInitialized\":" + workflowPopulated
+			+ ",\"workflowLibraryPath\":\"" + ChatLibraryUtil.LIBRARY_PATH_WORKFLOW + "\""
 			+ ",\"chatLibraryPath\":\"" + ChatLibraryUtil.LIBRARY_PATH_CHAT + "\""
 			+ ",\"promptLibraryPath\":\"" + ChatLibraryUtil.LIBRARY_PATH_PROMPT + "\""
 			+ ",\"promptTemplateLibraryPath\":\"" + ChatLibraryUtil.LIBRARY_PATH_PROMPT_TEMPLATE + "\""
@@ -564,8 +567,16 @@ public class ChatService {
 		BaseRecord user = ServiceUtil.getPrincipalUser(request);
 		/// Transport only: the turn itself is ChatTurnRunner (Objects7), BUFFER mode. A refused turn (llm switch
 		/// off) throws ServiceDisabledException, mapped to 503 by ServiceDisabledExceptionMapper.
-		ChatTurnRunner.TurnResult result = ChatTurnRunner.run(user, chatReq,
-			Boolean.parseBoolean(context.getInitParameter("task.defer.remote")), ChatTurnRunner.Mode.BUFFER, null);
+		ChatTurnRunner.TurnResult result;
+		try {
+			result = ChatTurnRunner.run(user, chatReq,
+				Boolean.parseBoolean(context.getInitParameter("task.defer.remote")), ChatTurnRunner.Mode.BUFFER, null);
+		}
+		catch(org.cote.accountmanager.olio.llm.workflow.WorkflowException e) {
+			/// The session's workflow is unreadable (403), invalid / the library is not initialized (409), or a step with
+			/// onError=fail failed (500). The message says which.
+			return Response.status(e.getStatus()).entity(JSONUtil.exportObject(java.util.Map.of("error", String.valueOf(e.getMessage())))).build();
+		}
 		switch(result.getStatus()) {
 			case INVALID:
 			case NOT_FOUND:

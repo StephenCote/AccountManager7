@@ -410,7 +410,7 @@ public class OlioTestUtil {
 			}
 			IOSystem.getActiveContext().getRecordUtil().createRecords(inters.toArray(new BaseRecord[0]));
 			
-			cfg.set("event", octx.clock().getIncrement());
+			/// chatConfig.event was removed (Chat Workflow): the conversation event is chatRequest.event, created as the user on the first turn (ChatEventUtil).
 			cfg.set("universeName", octx.getUniverse().get(FieldNames.FIELD_NAME));
 			cfg.set("worldName", octx.getWorld().get(FieldNames.FIELD_NAME));
 			cfg.set("startMode", "system");
@@ -1069,7 +1069,7 @@ public class OlioTestUtil {
 			cfg.set("prune", true);
 			cfg.set("setting", null);
 			cfg.set("includeScene", true);
-			cfg.set("event", ctx.clock().getIncrement());
+			/// chatConfig.event was removed (Chat Workflow): the conversation event is chatRequest.event, created as the user on the first turn (ChatEventUtil).
 			cfg.set(FieldNames.FIELD_TERRAIN, NarrativeUtil.getTerrain(ctx, per2));
 			cfg.set("systemNarrative", NarrativeUtil.getNarrative(ctx, per1, setting));
 			cfg.set("userNarrative", NarrativeUtil.getNarrative(ctx, per2, setting));

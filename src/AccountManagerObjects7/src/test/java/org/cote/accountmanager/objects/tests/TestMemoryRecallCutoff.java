@@ -81,16 +81,20 @@ public class TestMemoryRecallCutoff extends BaseTest {
 		assertTrue("every distinct hit carries a similarity", dv.stream().allMatch(v -> v.get(VectorUtil.FIELD_SIMILARITY) != null));
 	}
 
+	/// Chat Workflow: memoryRecallMinSimilarity is a memory.recall step param (ChatMemoryParams), still "0 = 0.45".
 	@Test
-	public void configValueZeroOrUnsetMeansTheRecommendedDefault() throws Exception {
-		BaseRecord cfg = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG);
-		assertEquals("a new chatConfig carries the recommended default", Chat.DEFAULT_RECALL_MIN_SIMILARITY, (double) cfg.get("memoryRecallMinSimilarity"), 0.0);
-		cfg.set("memoryRecallMinSimilarity", 0.0);
-		assertEquals("0 (what a pre-existing row reads after the boot DDL patch) means the default", Chat.DEFAULT_RECALL_MIN_SIMILARITY, Chat.getRecallMinSimilarity(cfg), 0.0);
-		cfg.set("memoryRecallMinSimilarity", 0.7);
-		assertEquals(0.7, Chat.getRecallMinSimilarity(cfg), 0.0);
-		cfg.set("memoryRecallMinSimilarity", 0.01);
-		assertEquals("a tiny value effectively turns the cutoff off", 0.01, Chat.getRecallMinSimilarity(cfg), 0.0);
-		assertEquals(Chat.DEFAULT_RECALL_MIN_SIMILARITY, Chat.getRecallMinSimilarity(null), 0.0);
+	public void stepParamZeroOrUnsetMeansTheRecommendedDefault() throws Exception {
+		org.cote.accountmanager.olio.llm.ChatMemoryParams mp = org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults();
+		assertEquals("new params carry the recommended default", Chat.DEFAULT_RECALL_MIN_SIMILARITY, mp.getRecallMinSimilarity(), 0.0);
+		mp.set("memoryRecallMinSimilarity", 0.0);
+		assertEquals("0 means the default", Chat.DEFAULT_RECALL_MIN_SIMILARITY, mp.getRecallMinSimilarity(), 0.0);
+		mp.set("memoryRecallMinSimilarity", 0.7);
+		assertEquals(0.7, mp.getRecallMinSimilarity(), 0.0);
+		mp.set("memoryRecallMinSimilarity", 0.01);
+		assertEquals("a tiny value effectively turns the cutoff off", 0.01, mp.getRecallMinSimilarity(), 0.0);
+		/// The step catalog advertises the same default to the form.
+		org.cote.accountmanager.olio.llm.workflow.StepDescriptor d = org.cote.accountmanager.olio.llm.workflow.WorkflowStepRegistry.get("memory.recall").descriptor();
+		assertEquals(Chat.DEFAULT_RECALL_MIN_SIMILARITY, (double) d.getParam("memoryRecallMinSimilarity").getDefaultValue(), 0.0);
+		assertEquals(0.45, Chat.DEFAULT_RECALL_MIN_SIMILARITY, 0.0);
 	}
 }

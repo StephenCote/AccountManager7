@@ -130,10 +130,11 @@ public class TestChatThinkHistoryStrip extends BaseTest {
 		opts.set("max_tokens", 2048);
 		cfg.set("prune", false);
 		cfg.set("keyframeEvery", 0);
-		cfg.set("extractMemories", false);
 		cfg.set("autoTitle", false);
 
 		Chat chat = new Chat(user, cfg, pcfg);
+		/// Memory extraction is a workflow step setting now (was chatConfig.extractMemories=false).
+		chat.getMemoryParams().setExtractEnabled(false);
 		OpenAIRequest req = chat.newRequest(chat.getModel());
 		req.setStream(false);
 

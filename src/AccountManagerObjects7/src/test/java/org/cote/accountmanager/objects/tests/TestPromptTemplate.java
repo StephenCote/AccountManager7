@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.cote.accountmanager.factory.Factory;
@@ -322,9 +323,11 @@ public class TestPromptTemplate extends BaseTest {
 			BaseRecord chatConfig = OlioTestUtil.getRandmChatConfig(octx, testUser, pop.get(0), pop.get(1));
 			assertNotNull("Chat config should not be null", chatConfig);
 
-			// Enable memory budget so memory section conditions pass
-			chatConfig.set("memoryBudget", 800);
-			chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
+			// Enable memory budget so memory section conditions pass. memoryBudget is a memory.recall step param now (Chat
+			// Workflow); Chat hands it to the composer as a condition variable, so the test does the same.
+			Map<String, Object> memOn = Map.of("memoryBudget", 800);
+			Map<String, Object> memOff = Map.of("memoryBudget", 0);
+			assertFalse("chatConfig no longer carries memoryBudget", chatConfig.hasField("memoryBudget"));
 
 			BaseRecord promptConfig = OlioTestUtil.getPromptConfig(testUser, "PT Memory Prompt " + UUID.randomUUID().toString());
 			assertNotNull("Prompt config should not be null", promptConfig);
@@ -335,7 +338,7 @@ public class TestPromptTemplate extends BaseTest {
 			// The memory thread-locals are consumed by each compose, so they are set before every compose.
 			PromptUtil.setMemoryContext("[Memory: Test session summary about characters meeting]");
 			PromptUtil.setMemoryCount(5);
-			String composed = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig);
+			String composed = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig, memOn);
 			assertNotNull("Composed Memory Chat text should not be null", composed);
 			assertTrue("memoryContext section is present (memoryBudget > 0)", composed.contains("PREVIOUS MEMORIES:"));
 			assertTrue("${memory.context} is injected", composed.contains("[Memory: Test session summary about characters meeting]"));
@@ -346,17 +349,15 @@ public class TestPromptTemplate extends BaseTest {
 			logger.info("Composed Memory Chat system (" + composed.length() + " chars)");
 
 			// memoryBudget = 0: both memory sections drop out, and the memory text with them.
-			chatConfig.set("memoryBudget", 0);
 			PromptUtil.setMemoryContext("[Memory: Test session summary about characters meeting]");
 			PromptUtil.setMemoryCount(5);
-			String noBudget = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig);
+			String noBudget = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig, memOff);
 			PromptUtil.setMemoryContext(null);
 			assertNotNull(noBudget);
 			assertFalse("memoryContext section is gated on memoryBudget", noBudget.contains("PREVIOUS MEMORIES:"));
 			assertFalse("no memory text without a budget", noBudget.contains("Test session summary"));
 			assertFalse("memoryDetails section is gated on memoryBudget", noBudget.contains("Use the memories above"));
 			assertTrue("the ungated intro still composes", noBudget.contains("-rated conversation."));
-			chatConfig.set("memoryBudget", 800);
 
 			// The remaining memory tokens, through a test-local template that uses them.
 			BaseRecord local = JSONUtil.importObject("{\"schema\":\"olio.llm.promptTemplate\",\"name\":\"memoryTokensLocal\",\"role\":\"system\","
@@ -369,7 +370,7 @@ public class TestPromptTemplate extends BaseTest {
 			PromptUtil.setMemoryFacts("Character A prefers morning meetings; Character B is allergic to cats");
 			PromptUtil.setMemoryLastSession("Last session they discussed plans for a journey north");
 			PromptUtil.setMemoryCount(3);
-			String localComposed = PromptTemplateComposer.composeSystem(local, promptConfig, chatConfig);
+			String localComposed = PromptTemplateComposer.composeSystem(local, promptConfig, chatConfig, memOn);
 			assertNotNull(localComposed);
 			assertTrue("${memory.relationship} is injected: " + localComposed, localComposed.contains("REL: They are close friends who trust each other"));
 			assertTrue("${memory.facts} is injected: " + localComposed, localComposed.contains("FACTS: Character A prefers morning meetings; Character B is allergic to cats"));
@@ -600,14 +601,11 @@ public class TestPromptTemplate extends BaseTest {
 			// Inequality
 			assertTrue("rating!=E should be true", PromptConditionEvaluator.evaluate("rating!=E", chatConfig));
 
-			// Numeric field (memoryBudget)
-			chatConfig.set("memoryBudget", 800);
-			chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
-			assertTrue("memoryBudget should be truthy when > 0", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig));
-
-			chatConfig.set("memoryBudget", 0);
-			chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
-			assertFalse("memoryBudget=0 should be falsy", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig));
+			// Numeric variable (memoryBudget): a memory.recall step param since the Chat Workflow move, passed as a
+			// condition variable; the chatConfig no longer has the field, so without the variable it is false.
+			assertTrue("memoryBudget should be truthy when > 0", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig, Map.of("memoryBudget", 800)));
+			assertFalse("memoryBudget=0 should be falsy", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig, Map.of("memoryBudget", 0)));
+			assertFalse("no memoryBudget variable and no chatConfig field is falsy", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig));
 
 			// OR condition
 			chatConfig.set("useNLP", true);
@@ -638,7 +636,6 @@ public class TestPromptTemplate extends BaseTest {
 		BaseRecord chatConfig = createBasicChatConfig(testUser, "PT Condition Doc " + UUID.randomUUID().toString());
 		assertNotNull("Chat config should not be null", chatConfig);
 		try {
-			chatConfig.set("memoryBudget", 800);
 			chatConfig.set("useNLP", true);
 			chatConfig.set("useJailBreak", false);
 			chatConfig.set("rating", ESRBEnumType.AO);
@@ -647,9 +644,11 @@ public class TestPromptTemplate extends BaseTest {
 			fail("Could not set chatConfig fields: " + e.getMessage());
 		}
 
+		// memoryBudget is a condition variable (memory.recall step param) since the Chat Workflow move.
+		Map<String, Object> vars = Map.of("memoryBudget", 800);
 		// Numeric comparison is not supported: "memoryBudget>0" is read as a field name, which does not exist.
-		assertFalse("memoryBudget>0 is unsupported and evaluates false", PromptConditionEvaluator.evaluate("memoryBudget>0", chatConfig));
-		assertTrue("memoryBudget truthy form works", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig));
+		assertFalse("memoryBudget>0 is unsupported and evaluates false", PromptConditionEvaluator.evaluate("memoryBudget>0", chatConfig, vars));
+		assertTrue("memoryBudget truthy form works", PromptConditionEvaluator.evaluate("memoryBudget", chatConfig, vars));
 
 		// Unknown / misspelled field is false, not an error.
 		assertFalse("misspelled field evaluates false", PromptConditionEvaluator.evaluate("useNPL", chatConfig));

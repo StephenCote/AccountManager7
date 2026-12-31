@@ -8,11 +8,6 @@
 	"messageTrim": 20,
 	"keyframeEvery": 30,
 	"remindEvery": 8,
-	"extractMemories": true,
-	"memoryBudget": 500,
-	"memoryExtractionEvery": 5,
-	"memoryExtractionMaxPerSegment": 1,
-	"memoryExtractionTypes": "FACT,RELATIONSHIP,DISCOVERY,DECISION",
 	"autoTitle": true,
 	"chatOptions": {
 		"schema": "olio.llm.chatOptions",

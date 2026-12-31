@@ -1,0 +1,10 @@
+{
+	"name": "olio.llm.workflowEdge",
+	"label": "Workflow Edge",
+	"description": "An ordering edge between two steps of a chat workflow (embedded in olio.llm.workflow.edges). from runs before to. A cross-phase edge is legal only forward (pre to generate to post).",
+	"fields": [
+		{ "name": "from", "type": "string", "maxLength": 64 },
+		{ "name": "to", "type": "string", "maxLength": 64 },
+		{ "name": "condition", "type": "string", "maxLength": 256, "description": "Reserved; edges are unconditional in this version." }
+	]
+}

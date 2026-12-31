@@ -59,8 +59,6 @@ public class TestMemoryInjectionFullContent extends BaseTest {
 
 		BaseRecord cfg = ChatUtil.getCreateChatConfig(user, "MemInject-" + sfx);
 		cfg.set("assist", false);
-		cfg.set("memoryBudget", 800);
-		cfg.set("memoryInjectionStyle", "systemSection");
 		cfg.set("systemCharacter", sys);
 		cfg.set("userCharacter", usr);
 		IOSystem.getActiveContext().getAccessPoint().update(user, cfg);
@@ -69,6 +67,9 @@ public class TestMemoryInjectionFullContent extends BaseTest {
 		assertNotNull("memoryChat template resource", tmpl);
 
 		Chat chat = new Chat(user, cfg, null, tmpl);
+		/// memory.recall step params (Chat Workflow; were chatConfig.memoryBudget / memoryInjectionStyle).
+		chat.getMemoryParams().set(ChatMemoryParams.P_BUDGET, 800);
+		chat.getMemoryParams().set(ChatMemoryParams.P_INJECTION_STYLE, "systemSection");
 		OpenAIRequest req = new OpenAIRequest();
 		req.setModel("test-model");
 		List<OpenAIMessage> msgs = new ArrayList<>();

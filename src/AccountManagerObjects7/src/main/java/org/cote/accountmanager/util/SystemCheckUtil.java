@@ -1121,17 +1121,20 @@ public final class SystemCheckUtil {
 			BaseRecord connRef = RecordFactory.newInstance(ModelNames.MODEL_CONNECTION, new String[] { FieldNames.FIELD_ID });
 			connRef.set(FieldNames.FIELD_ID, connId);
 			cfg.set("connection", connRef);
-			for(String f : new String[] { "lastKeyframeAt", "lastMemoryExtractionAt", "lastInteractionAt",
-				"keyframeEvery", "memoryExtractionEvery", "interactionEvery", "remindEvery" }) {
+			for(String f : new String[] { "lastKeyframeAt", "lastInteractionAt",
+				"keyframeEvery", "interactionEvery", "remindEvery" }) {
 				cfg.set(f, 0);
 			}
-			for(String f : new String[] { "extractMemories", "extractInteractions", "stream", "assist", "prune", "autoTitle", "complianceCheck" }) {
+			for(String f : new String[] { "extractInteractions", "stream", "assist", "prune", "autoTitle", "complianceCheck" }) {
 				cfg.set(f, false);
 			}
 
 			Chat chat = new Chat(user, cfg, null);
 			chat.setPersistSession(false);
 			chat.setRequestTimeout(DEEP_TIMEOUT_SECONDS);
+			/// Memory recall / extraction are workflow step settings now; a probe runs with both off.
+			chat.getMemoryParams().setRecallEnabled(false);
+			chat.getMemoryParams().setExtractEnabled(false);
 			OpenAIRequest req = chat.newRequest(model);
 			String cap = ChatUtil.getOutputCapField(cfg, chat.getServiceType());
 			if(cap != null && !cap.isEmpty()) {

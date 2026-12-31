@@ -9,6 +9,7 @@ import { am7client } from '../core/am7client.js';
 import { am7model } from '../core/model.js';
 import { am7view } from '../core/view.js';
 import { applicationPath } from '../core/config.js';
+import { workflowRoutes } from './chatWorkflow.js';
 import { layout, pageLayout } from '../router.js';
 import { LLMConnector } from '../chat/LLMConnector.js';
 import { ConversationManager } from '../chat/ConversationManager.js';
@@ -25,6 +26,7 @@ import { SceneGenerator } from '../chat/SceneGenerator.js';
 import { ChatExport } from '../chat/ChatExport.js';
 import { am7imageTokens } from '../chat/imageTokens.js';
 import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
+import { WorkflowSessionPanel } from '../chat/WorkflowSessionPanel.js';
 import { contextMenu } from '../components/contextMenu.js';
 import { Dialog } from '../components/dialogCore.js';
 import { isEnabled } from '../features.js';
@@ -1367,6 +1369,11 @@ function panelSection(title, children) {
     ]);
 }
 
+/// Changes when a turn adds messages, so the workflow panels re-read the session (trace, instance).
+function turnKey() {
+    return chatCfg.history && chatCfg.history.messages ? chatCfg.history.messages.length : 0;
+}
+
 function renderSettingsTab() {
     let cc = chatCfg.chat;
     let pc = inst.api.promptConfig ? inst.api.promptConfig() : null;
@@ -1376,6 +1383,7 @@ function renderSettingsTab() {
             configRow("Chat Config", cc ? cc.name : null, "settings", "chatConfig"),
             configRow("Prompt", (pc && pc.name) || (pt && pt.name) || null, "edit_note", "promptTemplate")
         ])),
+        panelSection("Workflow", m(WorkflowSessionPanel.SettingsView, { chatRequestObjectId: inst.api.objectId(), turnKey: turnKey() })),
         panelSection("Model", m("div", { class: "rounded-lg bg-gray-50 dark:bg-gray-800/60 px-2 py-1" }, [
             infoRow("Model", cc ? cc.model : null, "model"),
             infoRow("Rating", cc && cc.rating ? String(cc.rating).toUpperCase() : null, "rating"),
@@ -1480,6 +1488,7 @@ function renderPanelTab(info) {
         case "characters": return renderCharactersTab();
         case "debug": return m("div", { class: "p-3", "data-testid": "chat-llm-debug-drawer" }, [
             renderBiometricsDebug(),
+            inst ? m(WorkflowSessionPanel.TraceView, { chatRequestObjectId: inst.api.objectId(), turnKey: turnKey() }) : null,
             info ? m(LLMDebugPanel.SessionView, { info: info }) : null
         ]);
         default: return renderSettingsTab();
@@ -2488,6 +2497,7 @@ function _sessionsOpen(v) { if (v !== undefined) sessionsOpen = !!v; return sess
 // ── Route export ────────────────────────────────────────────────────
 
 export const routes = {
+    ...workflowRoutes,
     "/chat": {
         oninit: function() { chatView.oninit(); },
         onremove: function() { chatView.onremove(); },

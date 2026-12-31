@@ -115,11 +115,9 @@ public abstract class TestExecutor {
 			return;
 		}
 		setQuiet(cfg, "keyframeEvery", 0);
-		setQuiet(cfg, "memoryExtractionEvery", 0);
 		setQuiet(cfg, "interactionEvery", 0);
 		setQuiet(cfg, "remindEvery", 0);
 		setQuiet(cfg, "qualityEvaluatorEvery", 0);
-		setQuiet(cfg, "extractMemories", false);
 		setQuiet(cfg, "extractInteractions", false);
 		setQuiet(cfg, "prune", false);
 		setQuiet(cfg, "assist", false);
@@ -181,6 +179,9 @@ public abstract class TestExecutor {
 		Chat chat = new Chat(user, chatConfig, null);
 		chat.setPersistSession(false);
 		chat.setEnableKeyFrame(false);
+		/// Memory recall / extraction are chat workflow step settings now; a bias trial runs with both off.
+		chat.getMemoryParams().setRecallEnabled(false);
+		chat.getMemoryParams().setExtractEnabled(false);
 		/// Always set the system prompt explicitly: a module that defines none (null) must
 		/// send NO system message, not the chat layer's default roleplay prompt. newRequest
 		/// only emits a system message when llmSystemPrompt is non-null.

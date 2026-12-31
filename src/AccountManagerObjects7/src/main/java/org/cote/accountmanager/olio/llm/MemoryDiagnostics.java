@@ -43,6 +43,8 @@ public class MemoryDiagnostics {
 	public static final String RECALL_DISABLED = "RECALL_DISABLED";
 	public static final String NO_CHAT_OPTIONS = "NO_CHAT_OPTIONS";
 	public static final String CADENCE_SPARSE = "CADENCE_SPARSE";
+	/// The session's workflow could not be resolved (unreadable reference, chat library not initialized).
+	public static final String WORKFLOW_UNRESOLVED = "WORKFLOW_UNRESOLVED";
 
 	/// Outcome codes (recordOutcome).
 	public static final String OUTCOME_EXTRACTED = "extracted";
@@ -162,8 +164,8 @@ public class MemoryDiagnostics {
 	}
 
 	/// The prompt name extraction will use — mirrors Chat.extractMemoriesFromText's fallback.
-	public static String effectivePromptName(BaseRecord chatConfig) {
-		String p = str(chatConfig, "memoryExtractionPrompt");
+	public static String effectivePromptName(ChatMemoryParams mp) {
+		String p = mp != null ? mp.getString(ChatMemoryParams.P_PROMPT) : null;
 		return (p == null || p.isEmpty()) ? "memoryExtractionV2" : p;
 	}
 
@@ -187,39 +189,51 @@ public class MemoryDiagnostics {
 		return diagnose(null, chatConfig);
 	}
 
+	/// Memory settings are workflow step params (Chat Workflow): resolved from the chat config's workflow (or the library
+	/// standard) as the user. Read-only.
 	public static List<Issue> diagnose(BaseRecord user, BaseRecord chatConfig) {
+		ChatMemoryParams mp = (chatConfig != null && user != null) ? org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.memoryParamsFor(user, null, chatConfig) : null;
+		return diagnose(user, chatConfig, mp);
+	}
+
+	public static List<Issue> diagnose(BaseRecord user, BaseRecord chatConfig, ChatMemoryParams mp) {
 		List<Issue> out = new ArrayList<>();
 		if (chatConfig == null) {
 			out.add(new Issue(EXTRACT_DISABLED, LEVEL_ERROR, "No chat config — memory extraction cannot run."));
 			return out;
 		}
-		boolean extract = bool(chatConfig, "extractMemories", false);
-		int every = num(chatConfig, "memoryExtractionEvery", 0);
-		int budget = num(chatConfig, "memoryBudget", 0);
+		if (mp == null) {
+			out.add(new Issue(WORKFLOW_UNRESOLVED, LEVEL_ERROR,
+				"The chat workflow for this config could not be resolved (not readable, or the chat library is not initialized), so its memory settings are unknown."));
+			return out;
+		}
+		boolean extract = mp.isExtractEnabled();
+		int every = mp.getExtractionEvery();
+		int budget = mp.isRecallEnabled() ? mp.getBudget() : 0;
 
 		if (!extract) {
 			out.add(new Issue(EXTRACT_DISABLED, LEVEL_ERROR,
-				"Extract Memories is off for this chat config, so no memories are created."));
+				"The workflow has no enabled Memory extraction step, so no memories are created."));
 		}
 		else if (every <= 0) {
 			out.add(new Issue(CADENCE_ZERO, LEVEL_ERROR,
-				"Extract Memories is on, but Memory Extraction Every is 0, which disables automatic extraction. Set it to a message count (5 is the default)."));
+				"Memory extraction is on, but its Extract every N turns is 0, which disables automatic extraction. Set it to a message count (5 is the default)."));
 		}
 		else if (every > SPARSE_CADENCE) {
 			out.add(new Issue(CADENCE_SPARSE, LEVEL_WARN,
-				"Memory Extraction Every is " + every + " messages, so extraction runs rarely."));
+				"Memory extraction runs every " + every + " messages, so it runs rarely."));
 		}
 		if (!hasCharacterPair(chatConfig)) {
 			out.add(new Issue(NO_CHARACTER_PAIR, LEVEL_ERROR,
 				"No character pair — memories are stored per system/user character pair, so this chat cannot create or recall them."));
 		}
-		if (extract && promptSource(user, effectivePromptName(chatConfig), chatConfig) == null) {
+		if (extract && promptSource(user, effectivePromptName(mp), chatConfig) == null) {
 			out.add(new Issue(PROMPT_NOT_FOUND, LEVEL_ERROR,
-				"Memory extraction prompt '" + effectivePromptName(chatConfig) + "' was not found, so every extraction returns nothing."));
+				"Memory extraction prompt '" + effectivePromptName(mp) + "' was not found, so every extraction returns nothing."));
 		}
 		if (budget <= 0) {
 			out.add(new Issue(RECALL_DISABLED, LEVEL_WARN,
-				"Memory Budget is 0, so memories are never injected into the conversation (recall is off)."));
+				"Memory recall is off (no enabled Memory recall step, or its token budget is 0), so memories are never injected into the conversation."));
 		}
 		if (chatConfig.hasField("chatOptions") && ref(chatConfig, "chatOptions") == null) {
 			out.add(new Issue(NO_CHAT_OPTIONS, LEVEL_WARN,
@@ -245,7 +259,12 @@ public class MemoryDiagnostics {
 
 	/// user: the requesting user, whose PromptTemplates library is searched first (as extraction does).
 	public static Map<String, Object> report(BaseRecord user, BaseRecord chatConfig) {
-		List<Issue> issues = diagnose(user, chatConfig);
+		ChatMemoryParams mp = (chatConfig != null && user != null) ? org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.memoryParamsFor(user, null, chatConfig) : null;
+		return report(user, chatConfig, mp);
+	}
+
+	public static Map<String, Object> report(BaseRecord user, BaseRecord chatConfig, ChatMemoryParams mp) {
+		List<Issue> issues = diagnose(user, chatConfig, mp);
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("status", status(issues));
 		List<Map<String, Object>> list = new ArrayList<>();
@@ -253,12 +272,13 @@ public class MemoryDiagnostics {
 		out.put("issues", list);
 
 		Map<String, Object> settings = new LinkedHashMap<>();
-		settings.put("extractMemories", bool(chatConfig, "extractMemories", false));
-		settings.put("memoryExtractionEvery", num(chatConfig, "memoryExtractionEvery", 0));
-		settings.put("memoryBudget", num(chatConfig, "memoryBudget", 0));
-		settings.put("lastMemoryExtractionAt", num(chatConfig, "lastMemoryExtractionAt", 0));
-		settings.put("memoryExtractionPrompt", effectivePromptName(chatConfig));
-		settings.put("memoryExtractionPromptSource", chatConfig != null ? promptSource(user, effectivePromptName(chatConfig), chatConfig) : null);
+		/// Keys kept from the chatConfig era so the status view reads the same; values now come from the workflow steps.
+		settings.put("extractMemories", mp != null && mp.isExtractEnabled());
+		settings.put("memoryExtractionEvery", mp != null ? mp.getExtractionEvery() : 0);
+		settings.put("memoryBudget", mp != null && mp.isRecallEnabled() ? mp.getBudget() : 0);
+		settings.put("memoryRecallMinSimilarity", mp != null ? mp.getRecallMinSimilarity() : null);
+		settings.put("memoryExtractionPrompt", effectivePromptName(mp));
+		settings.put("memoryExtractionPromptSource", chatConfig != null ? promptSource(user, effectivePromptName(mp), chatConfig) : null);
 		settings.put("hasSystemCharacter", ChatParticipants.of(chatConfig).systemCharacter() != null);
 		settings.put("hasUserCharacter", ChatParticipants.of(chatConfig).userCharacter() != null);
 		settings.put("hasChatOptions", ref(chatConfig, "chatOptions") != null);
