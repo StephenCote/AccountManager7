@@ -60,6 +60,8 @@ Classes: **1** evidence (run logs, classify output, probe JSON) · **2** looked-
     (class 2). Default: delete both after Stephen replies to the hand-back. The Docker container `am7test-am7-1` was hot-patched
     (Objects7 jar, `VectorService.class`, Ux752 `dist/`) — a recreate reverts it to the image (dockerDevSetup.md §13 lesson).
 
+11. **Git stashes (2026-12-31)** — one stash, `WIP on main: 6a7b4aa3 Mark`, made 2026-08-03 12:28 -0500 (5 Ux752 PictureBook files: `pictureBook.js`, `sceneExtractor.js`, `SdConfigPanel.js`, two tests; +418/−189). Not Stephen's; most likely left by an earlier session. Stephen: "after I push I'm good with clearing them out". Run `bash scratch/cleanup/git-stashes-2026-12-31.sh` (dry run lists the stashes and how far `main` is ahead of `origin/main`), then `--delete` after the push — it refuses while `main` is ahead. `git stash clear` is irreversible.
+
 ## History
 
 - 2026-12-30 (Chat Workflow W0): wrote `scratch/w0/` (rows above), `scratch/w0-verify/` and the untracked `chat-golden/` test resources. Nothing outside the repo; no `C:\tmp`.
