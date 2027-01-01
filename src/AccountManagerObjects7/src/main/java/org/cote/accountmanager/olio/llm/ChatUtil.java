@@ -430,7 +430,7 @@ public class ChatUtil {
 			/// Memory fields moved to the workflow memory.recall / memory.extract step params (Chat Workflow).
 			String[] boolFields = {"prune", "assist", "stream", "includeScene"};
 			/// requestTimeout moved to the system.connection sub-record (ConnectionRefactorPlan) — no longer a chatConfig field.
-			String[] intFields = {"messageTrim", "keyframeEvery", "remindEvery", "analyzeTimeout", "summaryWorkers"};
+			String[] intFields = {"messageTrim", "remindEvery", "analyzeTimeout", "summaryWorkers"};
 			String[] stringFields = {"rating", "policyTemplate"};
 
 			for(String f : boolFields) {
@@ -494,7 +494,7 @@ public class ChatUtil {
 
 	/// --- Prompt Template Templates (new composable format) ---
 	private static final String PROMPT_TEMPLATE_TEMPLATE_PREFIX = "olio/llm/templates/promptTemplate.";
-	public static final String MEMORY_EXTRACTION_V2 = "memoryExtractionV2";
+	public static final String MEMORY_EPISODE = "memoryEpisode";
 	public static final String MEMORY_EXTRACTION_MULTI_ASPECT = "memoryExtractionMultiAspect";
 	private static final String[] PROMPT_TEMPLATE_TEMPLATE_NAMES = {
 		"contentAnalysis", "coding", "summary",
@@ -518,7 +518,7 @@ public class ChatUtil {
 		"rpg", "openChat", "sms", "memoryChat",
 		/// Memory extraction (2026-12-29). Until then these were classpath-only (olio/llm/prompts/), so no org could
 		/// customize them. Chat.resolveExtractionTemplate reads the library copy first, then this resource.
-		MEMORY_EXTRACTION_V2, MEMORY_EXTRACTION_MULTI_ASPECT
+		MEMORY_EXTRACTION_MULTI_ASPECT, MEMORY_EPISODE
 	};
 
 
@@ -2649,7 +2649,7 @@ public class ChatUtil {
 
 	/**
 	 * Populate ephemeral display fields on a message.
-	 * Sets hasThoughts, hasMetrics, hasKeyframe flags and builds displayContent
+	 * Sets hasThoughts, hasMetrics flags and builds displayContent
 	 * with internal markers stripped (mirrors client-side pruneAll logic).
 	 */
 	private static void populateDisplayFields(OpenAIMessage msg) {
@@ -2662,11 +2662,9 @@ public class ChatUtil {
 			String lower = content.toLowerCase();
 			boolean hasThoughts = lower.contains("<think>") || lower.contains("<thought>") || lower.contains("<private>");
 			boolean hasMetrics = content.contains("(Metrics");
-			boolean hasKeyframe = content.contains("(KeyFrame") || (content.contains("<mcp:context") && content.contains("/keyframe/"));
 
 			msg.set("hasThoughts", hasThoughts);
 			msg.set("hasMetrics", hasMetrics);
-			msg.set("hasKeyframe", hasKeyframe);
 
 			// Build displayContent by stripping internal markers
 			String display = content;
@@ -2679,7 +2677,6 @@ public class ChatUtil {
 			display = stripBetween(display, "--- CITATION", "END CITATIONS ---");
 			display = stripAtMark(display, "(Metrics");
 			display = stripAtMark(display, "(Reminder");
-			display = stripAtMark(display, "(KeyFrame");
 			display = display.replace("[interrupted]", "");
 			display = display.trim();
 
@@ -2821,6 +2818,10 @@ public class ChatUtil {
 
 			chat = new Chat(user, cchatConfig, promptConfig, promptTemplate);
 			chat.setDeferRemote(deferRemote);
+			/// W2: memories a Chat built for a session writes (forced extraction, DIRECT callers) are keyed to that
+			/// session (conversationId = chatRequest objectId, §10.1 #32), not to the chatConfig.
+			String reqOid = req.get(FieldNames.FIELD_OBJECT_ID);
+			if (reqOid != null) chat.setChatRequestObjectId(reqOid);
 			/// Chat Workflow: memory settings are workflow step params now. A Chat built for a session carries the params
 			/// of the workflow that session resolves to, so callers outside a turn (forced extraction, DIRECT continueChat)
 			/// use the same values a turn would; a turn's engine re-applies them per step at turn start.
@@ -3039,7 +3040,7 @@ public class ChatUtil {
 		return maxTokenField;
 	}
 
-	/// Field to receive a per-call OUTPUT cap (title 200, scene 256, keyframe 1024, evaluator caps).
+	/// Field to receive a per-call OUTPUT cap (title 200, scene 256, evaluator caps).
 	/// Same resolution as getMaxTokenField, except when that resolves to `num_ctx` (native Ollama):
 	/// `num_ctx` is the context window, not an output limit, and since the wire-shape fix it is
 	/// honored inside `options` — writing 200 there shrank the model's context to 200 tokens and
@@ -3468,7 +3469,7 @@ public class ChatUtil {
 	}
 	
 	/// Overload that accepts an explicit start index for scoping the content window
-	/// (e.g. to only include messages since the last keyframe).
+	/// (e.g. to only include messages since the last memory extraction).
 	public static List<String> getFormattedChatHistory(OpenAIRequest req, BaseRecord chatConfig, int startIndex) {
 		return getFormattedChatHistoryFrom(req, chatConfig, startIndex);
 	}
@@ -3493,16 +3494,8 @@ public class ChatUtil {
 		for (int i = startIndex; i < endIndex; i++) {
 			OpenAIMessage msg = req.getMessages().get(i);
 			String cont = msg.getContent();
-			/// OI-14: Skip keyframe messages (MCP format and legacy text format)
-			if (cont != null && cont.contains("<mcp:context") && cont.contains("/keyframe/")) {
-				continue;
-			}
-			/// Legacy: skip old (KeyFrame: messages still present in existing histories
-			if (cont != null && cont.startsWith("(KeyFrame")) {
-				continue;
-			}
 			if(cont != null) {
-				/// Strip MCP blocks (reminders, keyframes, etc.)
+				/// Strip MCP blocks (reminders, etc.)
 				cont = McpContextParser.stripAll(cont);
 				/// Legacy: strip old (Reminder: text still present in existing histories
 				int remIdx = cont.indexOf("(Reminder");

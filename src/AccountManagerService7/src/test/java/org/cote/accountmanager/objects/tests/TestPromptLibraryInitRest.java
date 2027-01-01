@@ -131,9 +131,9 @@ public class TestPromptLibraryInitRest extends BaseTest {
 		assertTrue("the fresh organization has its own row", okBody.contains("\"path\":\"" + orgPath + "\""));
 		ServiceUtil.clearCache();
 		assertTrue("the fresh organization's prompt template library was populated", ChatLibraryUtil.isPromptTemplateLibraryPopulated(acct));
-		assertTrue("memoryExtractionV2 seeded into the other organization", libraryTemplateExists(acct, "memoryExtractionV2"));
+		assertTrue("memoryEpisode seeded into the other organization", libraryTemplateExists(acct, "memoryEpisode"));
 		assertTrue("memoryExtractionMultiAspect seeded into the other organization", libraryTemplateExists(acct, "memoryExtractionMultiAspect"));
-		assertTrue("and into /System itself", libraryTemplateExists(sysAdmin, "memoryExtractionV2"));
+		assertTrue("and into /System itself", libraryTemplateExists(sysAdmin, "memoryEpisode"));
 	}
 
 	private BaseRecord readTemplate(BaseRecord orgUser, String name) {

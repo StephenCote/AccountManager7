@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.cote.accountmanager.olio.llm.MemoryMarkerStore;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.ParameterList;
 import org.cote.accountmanager.io.Query;
@@ -271,6 +272,61 @@ public final class ChatWorkflowUtil {
 		return new InstanceState(user, inst, null).clear();
 	}
 
+	/// A memory of this session was deleted: rewind the memory.extract cadence marker(s) of the session's instance to 0
+	/// so the next trigger re-extracts from the start. `conversationId` is the memory's conversationId — the chatRequest
+	/// objectId for memories written since W2. Older memories carry a chatConfig objectId; no session matches and
+	/// nothing is written. Returns the number of step markers rewound.
+	/// instance.state key of the manual-extraction marker on a workflow with no memory.extract step.
+	public static final String MANUAL_EXTRACT_KEY = "manualExtract";
+
+	public static int resetMemoryMarker(BaseRecord user, String conversationId) {
+		int n = 0;
+		for (MemoryMarkerStore ms : extractionMarkers(user, conversationId)) {
+			if (ms.set(0)) n++;
+		}
+		return n;
+	}
+
+	/// The session's memory.extract cadence marker (the first enabled memory.extract step of the resolved workflow), for
+	/// callers outside a turn (POST /memory/extract). Null when the session has no instance or no such step.
+	public static MemoryMarkerStore extractionMarker(BaseRecord user, String chatRequestObjectId) {
+		List<MemoryMarkerStore> l = extractionMarkers(user, chatRequestObjectId);
+		return l.isEmpty() ? null : l.get(0);
+	}
+
+	private static List<MemoryMarkerStore> extractionMarkers(BaseRecord user, String chatRequestObjectId) {
+		List<MemoryMarkerStore> out = new java.util.ArrayList<>();
+		if (user == null || chatRequestObjectId == null || chatRequestObjectId.isBlank()) return out;
+		BaseRecord chatReq = findChatRequest(user, chatRequestObjectId);
+		if (chatReq == null) return out;
+		BaseRecord inst = findInstanceById(user, idOf(chatReq.get("workflowInstance")));
+		if (inst == null) return out;
+		BaseRecord cfg = null;
+		BaseRecord cfgRef = chatReq.get("chatConfig");
+		if (idOf(cfgRef) > 0L) {
+			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, idOf(cfgRef));
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+			q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID, "workflow"});
+			q.setCache(false);
+			cfg = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		}
+		BaseRecord wf;
+		try {
+			wf = resolveWorkflow(user, chatReq, cfg);
+		}
+		catch (WorkflowException e) {
+			return out;
+		}
+		InstanceState st = new InstanceState(user, inst, safeParse(inst.get("state")));
+		for (StepInstance si : WorkflowEngine.resolveSteps(user, wf)) {
+			if (si.isEnabled() && "memory.extract".equals(si.getStepType())) out.add(st.markerStore(si.getKey()));
+		}
+		/// No memory.extract step (an episode workflow: standard, rpg): manual extraction keeps its own marker, so repeated
+		/// POST /memory/extract calls continue from where the last one stopped instead of re-extracting from message 1.
+		if (out.isEmpty()) out.add(st.markerStore(MANUAL_EXTRACT_KEY));
+		return out;
+	}
+
 	// ---------------------------------------------------------------------------------------------- shipped definitions
 
 	public static String[] getResourceWorkflowNames() {
@@ -411,7 +467,8 @@ public final class ChatWorkflowUtil {
 
 	/// The memory params a workflow gives a Chat: its memory.recall / memory.extract steps' effective params, each
 	/// feature on only when its step is present and enabled (what the engine's configure does at turn start). Used where
-	/// a Chat runs outside a turn (forced extraction, status, ChatUtil.getChat for DIRECT callers).
+	/// a Chat runs outside a turn (forced extraction, status, ChatUtil.getChat for DIRECT callers). A memory.episode step
+	/// only marks episodeEnabled and its cadence / prompt (for status); it never turns memory.extract on.
 	public static org.cote.accountmanager.olio.llm.ChatMemoryParams memoryParams(BaseRecord user, BaseRecord workflow) {
 		org.cote.accountmanager.olio.llm.ChatMemoryParams mp = org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults();
 		mp.setRecallEnabled(false);
@@ -420,6 +477,15 @@ public final class ChatWorkflowUtil {
 		for (StepInstance si : WorkflowEngine.resolveSteps(user, workflow)) {
 			boolean recall = "memory.recall".equals(si.getStepType());
 			boolean extract = "memory.extract".equals(si.getStepType());
+			if ("memory.episode".equals(si.getStepType())) {
+				Map<String, Object> ep = si.getParams();
+				if (ep != null) {
+					mp.set(org.cote.accountmanager.olio.llm.ChatMemoryParams.P_EPISODE_EVERY, ep.get(org.cote.accountmanager.olio.llm.ChatMemoryParams.P_EPISODE_EVERY));
+					mp.set(org.cote.accountmanager.olio.llm.ChatMemoryParams.P_EPISODE_PROMPT, ep.get(org.cote.accountmanager.olio.llm.ChatMemoryParams.P_EPISODE_PROMPT));
+				}
+				mp.setEpisodeEnabled(si.isEnabled() && si.getErrors().isEmpty());
+				continue;
+			}
 			if (!recall && !extract) continue;
 			mp.setAll(si.getParams());
 			boolean on = si.isEnabled() && si.getErrors().isEmpty();
@@ -574,6 +640,18 @@ public final class ChatWorkflowUtil {
 			BaseRecord wf = resolveWorkflow(user, chatReq, cfg);
 			out.put("resolved", summary(wf));
 			out.put("source", resolutionSource(chatReq, cfg));
+			/// Gossip settings (item 11): the memory.gossip step's params; absent or disabled step = gossip off.
+			Map<String, Object> gossip = new LinkedHashMap<>();
+			gossip.put("enabled", false);
+			for (StepInstance si : WorkflowEngine.resolveSteps(user, wf)) {
+				if ("memory.gossip".equals(si.getStepType()) && si.isEnabled()) {
+					gossip.put("enabled", true);
+					gossip.put("threshold", si.param("gossipThreshold"));
+					gossip.put("maxSuggestions", si.param("gossipMaxSuggestions"));
+					break;
+				}
+			}
+			out.put("gossip", gossip);
 		}
 		catch (WorkflowException e) {
 			out.put("resolved", null);

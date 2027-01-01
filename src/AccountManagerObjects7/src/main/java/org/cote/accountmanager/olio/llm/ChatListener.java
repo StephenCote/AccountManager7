@@ -300,7 +300,7 @@ public class ChatListener implements IChatListener, org.cote.accountmanager.olio
 				}
 			}
 
-			/// Chat Workflow: the POST phase (policy, save, keyframe, memory extraction, interactions, title) is the
+			/// Chat Workflow: the POST phase (policy, save, memory extraction, episodes, title) is the
 			/// engine's, registered on the Chat when the turn started (WorkflowEngine.run). Runs here, on the stream's
 			/// completion thread, before chatComplete fires.
 			java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> completion = chat.getTurnCompletion();

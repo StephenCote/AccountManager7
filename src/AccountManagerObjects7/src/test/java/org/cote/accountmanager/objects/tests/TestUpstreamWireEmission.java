@@ -65,7 +65,7 @@ import com.sun.net.httpserver.HttpServer;
  * Case C  dialect=OLLAMA                          (native wire shape: sampling params INSIDE `options`,
  *                                                  `think` top-level - Ollama ignores top-level copies)
  * Case C2 dialect=OLLAMA, chatOptions at defaults (the default values must reach `options` too)
- * Case D  dialect=OLLAMA + an analyze/keyframe path that overrides the token value
+ * Case D  dialect=OLLAMA + the analyze path that overrides the token value
  * </pre>
  *
  * <p><b>Case B is the non-vacuous half and matters as much as A.</b> If A passed and B also sent
@@ -77,11 +77,12 @@ import com.sun.net.httpserver.HttpServer;
  * writes the analyze CONTEXT over the resolved token field. If the new {@code num_ctx} emission
  * landed after it, an analyze call would silently run at the full conversational context - a
  * regression in cost and latency that nothing else would surface. The per-call OUTPUT caps
- * (title 200, scene 256, keyframe {@code KEYFRAME_MAX_TOKENS}, the evaluators) go through
- * {@code ChatUtil.getOutputCapField} instead, which is empty on native Ollama: now that
- * {@code num_ctx} is honored inside {@code options}, writing a cap there would shrink the
- * context window. D asserts the keyframe cap leaves {@code num_ctx} alone on native Ollama and
- * still lands in {@code max_tokens} on the proxied dialect.</p>
+ * (title 200, scene 256, analyze {@code ANALYZE_MAX_TOKENS}, the evaluators) go through
+ * {@code ChatUtil.getOutputCapField} instead (max_tokens on native Ollama since LLM lane item 7, renamed
+ * to {@code options.num_predict} on the wire), never into {@code num_ctx}: now that {@code num_ctx} is
+ * honored inside {@code options}, writing a cap there would shrink the context window. D asserts the
+ * analyze path keeps {@code num_ctx} at the analyze context; M1/M2 assert the cap on the native and
+ * proxied wire.</p>
  */
 public class TestUpstreamWireEmission extends BaseTest {
 
@@ -723,13 +724,12 @@ public class TestUpstreamWireEmission extends BaseTest {
 	/// CASE D - the deliberate per-path token overrides must SURVIVE the new num_ctx emission.
 	///
 	/// Exercises the REAL private Chat.applyAnalyzeOptions (reflection, the idiom
-	/// TestTierBTracingUnit uses for buildTracingHeaders) and the REAL private
-	/// Chat.buildKeyframeRequest. Both call applyChatOptions FIRST - which now emits num_ctx from
-	/// chatOptions - and THEN write their own value over the resolved token field. On the native
+	/// TestTierBTracingUnit uses for buildTracingHeaders). It calls applyChatOptions FIRST - which now emits num_ctx from
+	/// chatOptions - and THEN writes its own value over the resolved token field. On the native
 	/// OLLAMA path that field IS num_ctx, so ordering is the whole question: if the new emission
 	/// ran last, an analyze call would quietly run at the full conversational context.
 	@Test
-	public void caseD_nativeOllamaAnalyzeAndKeyframeOverridesSurvive() throws Exception {
+	public void caseD_nativeOllamaAnalyzeOverridesSurvive() throws Exception {
 		String base = startCaptureServer();
 		String nonce = UUID.randomUUID().toString().substring(0, 8);
 		BaseRecord user = getCreateUser("ki72WireUserD");
@@ -774,61 +774,13 @@ public class TestUpstreamWireEmission extends BaseTest {
 		assertEquals("analyze request must carry ANALYZE_MAX_TOKENS in max_tokens on native Ollama",
 			Chat.ANALYZE_MAX_TOKENS, (int) (Integer) areq.get("max_tokens"));
 
-		/// --- keyframe path: an OUTPUT cap, which must NOT shrink the context window ---
-		/// Before the wire-shape fix the keyframe cap was written into num_ctx (the only token
-		/// field getMaxTokenField resolves on native Ollama) and rode top-level, where Ollama ignored
-		/// it. Once num_ctx was relocated into `options` and honored, that same write would have
-		/// pinned the context window to KEYFRAME_MAX_TOKENS tokens, so for a while caps were kept INERT
-		/// on native Ollama (getOutputCapField returned "" there; recorded 2026-09-28).
-		/// KI-72 follow-up (2026-10-07, LLM lane item 7) reverses that: getOutputCapField resolves
-		/// max_tokens on native Ollama too, Chat.chatInternal keeps it on the native wire copy, and
-		/// nestNativeOllamaOptions renames it to options.num_predict. The invariant this case guards is
-		/// unchanged: the cap lands in the OUTPUT field and num_ctx stays at the analyze context.
+		/// --- output-cap field on native Ollama ---
+		/// KI-72 follow-up (2026-10-07, LLM lane item 7): getOutputCapField resolves max_tokens on native Ollama,
+		/// Chat.chatInternal keeps it on the native wire copy, and nestNativeOllamaOptions renames it to
+		/// options.num_predict (caseM1). The keyframe half of this case (a cap distinct from the analyze context,
+		/// driven through Chat.buildKeyframeRequest) was removed with the keyframe pipeline in Chat Workflow W2.
 		assertEquals("precondition: on native Ollama the output-cap field is now max_tokens (item 7)",
 			"max_tokens", ChatUtil.getOutputCapField(cfg, LLMServiceEnumType.OLLAMA));
-		assertTrue("non-vacuity: the cap and the analyze context must differ or the assertion below"
-			+ " could not tell a stomp from a no-op", Chat.KEYFRAME_MAX_TOKENS != Chat.ANALYZE_NUM_CTX);
-		Method kf = Chat.class.getDeclaredMethod("buildKeyframeRequest", OpenAIRequest.class, int.class);
-		kf.setAccessible(true);
-		OpenAIRequest kfReq = (OpenAIRequest) kf.invoke(chat, plain, 0);
-		assertNotNull("buildKeyframeRequest returned null - the fixture has no formattable history,"
-			+ " so this half of case D did not exercise anything", kfReq);
-		int kfNumCtx = kfReq.get("num_ctx");
-		logger.info("[KI-72][WIRE][D] keyframe num_ctx=" + kfNumCtx + " max_tokens=" + kfReq.get("max_tokens")
-			+ " (KEYFRAME_MAX_TOKENS=" + Chat.KEYFRAME_MAX_TOKENS + ", ANALYZE_NUM_CTX=" + Chat.ANALYZE_NUM_CTX + ")");
-		assertEquals("the keyframe OUTPUT cap was written into num_ctx on native Ollama - that shrinks"
-			+ " the model's context window to " + Chat.KEYFRAME_MAX_TOKENS + " tokens",
-			Chat.ANALYZE_NUM_CTX, kfNumCtx);
-		assertEquals("native keyframe request must carry its output cap in max_tokens (item 7)",
-			Chat.KEYFRAME_MAX_TOKENS, (int) (Integer) kfReq.get("max_tokens"));
-
-		/// CONTROL - the same keyframe builder on a PROXIED dialect (OPENAI_COMPAT, upstream OLLAMA)
-		/// must apply the cap to max_tokens and leave num_ctx at the ANALYZE context. Item 5 parity:
-		/// applyAnalyzeOptions now pins num_ctx = ANALYZE_NUM_CTX on EVERY Ollama upstream, so a
-		/// proxied analyze/keyframe call no longer runs at the full conversational chatOptions.num_ctx
-		/// (the earlier revision of this control asserted DISTINCT_NUM_CTX here - that was the
-		/// native/proxied asymmetry item 5 removes).
-		BaseRecord pconn = persistConnection(user, "KI72 D Proxied Conn " + nonce, base,
-			ConnectionDialectEnumType.OPENAI_COMPAT, ConnectionUpstreamEnumType.OLLAMA);
-		BaseRecord pcfg = chatConfigWithDistinctOptions(user, "KI72 D Proxied " + nonce);
-		pcfg.set("connection", pconn);
-		Chat pchat = new Chat(user, pcfg, null);
-		assertEquals(LLMServiceEnumType.OPENAI_COMPAT, pchat.getServiceType());
-		assertEquals("max_tokens", ChatUtil.getOutputCapField(pcfg, LLMServiceEnumType.OPENAI_COMPAT));
-		OpenAIRequest pplain = pchat.newRequest(pchat.getModel());
-		pchat.newMessage(pplain, "hello there", Chat.userRole);
-		pchat.newMessage(pplain, "hi, how can I help?", Chat.assistantRole);
-		assertEquals("precondition: a normal proxied request carries the chatOptions num_ctx",
-			DISTINCT_NUM_CTX, (int) (Integer) pplain.get("num_ctx"));
-		OpenAIRequest pkf = (OpenAIRequest) kf.invoke(pchat, pplain, 0);
-		assertNotNull("proxied buildKeyframeRequest returned null", pkf);
-		assertEquals("proxied keyframe request lost its output cap - the num_ctx guard must not"
-			+ " suppress max_tokens on OPENAI_COMPAT", Chat.KEYFRAME_MAX_TOKENS, (int) (Integer) pkf.get("max_tokens"));
-		assertEquals("proxied keyframe request's num_ctx must be the ANALYZE context (item 5 parity),"
-			+ " not the conversational chatOptions value and not the cap",
-			Chat.ANALYZE_NUM_CTX, (int) (Integer) pkf.get("num_ctx"));
-		logger.info("[KI-72][WIRE][D] proxied keyframe max_tokens=" + pkf.get("max_tokens")
-			+ " num_ctx=" + pkf.get("num_ctx"));
 
 		/// The Ollama extensions must STILL be applied on the analyze request - the override is
 		/// scoped to the token field only.
@@ -1960,11 +1912,13 @@ public class TestUpstreamWireEmission extends BaseTest {
 	// ------------------------------------------------------------------------------------------
 
 	/// CASE M1 - the per-call OUTPUT CAP reaches native Ollama. Drives the REAL private
-	/// Chat.buildKeyframeRequest and dispatches the result, asserting options.num_predict ==
-	/// KEYFRAME_MAX_TOKENS and options.num_ctx == ANALYZE_NUM_CTX on the captured body. Before
-	/// item 7 the keyframe request carried no cap at all on native Ollama (caseD pinned that).
+	/// Chat.applyAnalyzeOptions and dispatches the result, asserting options.num_predict ==
+	/// ANALYZE_MAX_TOKENS and options.num_ctx == ANALYZE_NUM_CTX on the captured body (the native counterpart
+	/// of M2). This case drove Chat.buildKeyframeRequest until the keyframe pipeline was removed (Chat
+	/// Workflow W2). Note ANALYZE_MAX_TOKENS == ANALYZE_NUM_CTX (8192), so this case proves the cap is
+	/// renamed into options.num_predict, not that the two values cannot be confused.
 	@Test
-	public void caseM1_nativeKeyframeCapArrivesAsNumPredict() throws Exception {
+	public void caseM1_nativeAnalyzeCapArrivesAsNumPredict() throws Exception {
 		String base = startCaptureServer();
 		String nonce = UUID.randomUUID().toString().substring(0, 8);
 		BaseRecord user = getCreateUser("ki72WireUserM");
@@ -1980,16 +1934,17 @@ public class TestUpstreamWireEmission extends BaseTest {
 		chat.newMessage(plain, "hello there", Chat.userRole);
 		chat.newMessage(plain, "hi, how can I help?", Chat.assistantRole);
 
-		Method kf = Chat.class.getDeclaredMethod("buildKeyframeRequest", OpenAIRequest.class, int.class);
-		kf.setAccessible(true);
-		OpenAIRequest kfReq = (OpenAIRequest) kf.invoke(chat, plain, 0);
-		assertNotNull("buildKeyframeRequest returned null", kfReq);
-		kfReq.setStream(false);
-		JsonNode body = dispatchPrepared("/api/chat", chat, kfReq);
+		OpenAIRequest areq = new OpenAIRequest();
+		Method m = Chat.class.getDeclaredMethod("applyAnalyzeOptions", OpenAIRequest.class, OpenAIRequest.class);
+		m.setAccessible(true);
+		m.invoke(chat, plain, areq);
+		areq.setStream(false);
+		chat.newMessage(areq, "summarize", Chat.userRole);
+		JsonNode body = dispatchPrepared("/api/chat", chat, areq);
 		JsonNode options = assertNativeOptionsShape(body, "M1");
-		assertEquals("item 7: the keyframe output cap must arrive as options.num_predict",
-			Chat.KEYFRAME_MAX_TOKENS, options.get("num_predict").asInt());
-		assertEquals("item 5: the keyframe context is the analyze context, not shrunk by the cap",
+		assertEquals("item 7: the analyze output cap must arrive as options.num_predict",
+			Chat.ANALYZE_MAX_TOKENS, options.get("num_predict").asInt());
+		assertEquals("item 5: the analyze context is ANALYZE_NUM_CTX, not the chatOptions value",
 			Chat.ANALYZE_NUM_CTX, options.get("num_ctx").asInt());
 		assertHasNot(body, "max_tokens", "renamed, not duplicated");
 		assertEquals("analyze temperature", Chat.ANALYZE_TEMPERATURE, options.get("temperature").asDouble(), 0.0001);

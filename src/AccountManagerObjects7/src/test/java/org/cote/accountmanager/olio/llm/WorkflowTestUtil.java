@@ -26,6 +26,7 @@ public final class WorkflowTestUtil {
 	public static final class Spec {
 		final Map<String, Map<String, Object>> params = new LinkedHashMap<>();
 		final Map<String, Boolean> enabled = new LinkedHashMap<>();
+		final Map<String, String> swaps = new LinkedHashMap<>();
 		String base = ChatWorkflowUtil.STANDARD;
 
 		public Spec base(String resourceName) { this.base = resourceName; return this; }
@@ -34,9 +35,16 @@ public final class WorkflowTestUtil {
 			return this;
 		}
 		public Spec enable(String stepType, boolean on) { enabled.put(stepType, on); return this; }
-		/// Memory recall + extraction both off (what most chat tests had as extractMemories=false and a default budget
-		/// unless stated).
-		public Spec noExtract() { return enable("memory.extract", false); }
+		/// Replace the step of type `fromType` with a step of type `toType` in place (same key, edges and ordinal; params
+		/// reset to the new type's defaults before any param(toType, ...) overrides apply).
+		public Spec swap(String fromType, String toType) { swaps.put(fromType, toType); return this; }
+		boolean extractPath;
+		/// Pin the pre-W2 extraction path: the library's memory.episode step becomes a memory.extract step keyed "extract"
+		/// (edges follow), as standard shipped before W2. For tests about memory.extract cadence/params and the goldens.
+		public Spec extractPath() { extractPath = true; return this; }
+		/// Background extraction off: the extract path pinned and disabled (what most chat tests had as
+		/// extractMemories=false and a default budget unless stated). Identical to the pre-W2 standard with extract off.
+		public Spec noExtract() { return extractPath().enable("memory.extract", false); }
 	}
 
 	public static Spec spec() { return new Spec(); }
@@ -45,8 +53,29 @@ public final class WorkflowTestUtil {
 	public static BaseRecord template(Spec spec) throws Exception {
 		BaseRecord tpl = ChatWorkflowUtil.loadResourceWorkflow(spec.base);
 		List<BaseRecord> steps = tpl.get("steps");
+		if (spec.extractPath) {
+			for (BaseRecord s : steps) {
+				if (!"memory.episode".equals(s.get("stepType"))) continue;
+				String oldKey = s.get("key");
+				s.setValue("stepType", "memory.extract");
+				s.setValue("key", "extract");
+				s.setValue("label", "Memory extraction");
+				s.setValue("params", "{}");
+				List<BaseRecord> edges = tpl.get("edges");
+				for (BaseRecord e : edges) {
+					if (oldKey.equals(e.get("from"))) e.setValue("from", "extract");
+					if (oldKey.equals(e.get("to"))) e.setValue("to", "extract");
+				}
+			}
+		}
 		for (BaseRecord s : steps) {
 			String type = s.get("stepType");
+			String to = spec.swaps.get(type);
+			if (to != null) {
+				s.setValue("stepType", to);
+				s.setValue("params", "{}");
+				type = to;
+			}
 			Map<String, Object> over = spec.params.get(type);
 			if (over != null) {
 				Map<String, Object> p = ChatWorkflowUtil.parseObject(s.get("params"));

@@ -183,7 +183,7 @@ adds new keys only for information that had no key before: `test.llm.route`, `te
 LiteLLM when routed, the direct URL otherwise) and `test.llm.model.{analysis,pb}` (the model names to
 put on a chatConfig for that connection — LiteLLM aliases when routed). Tests not yet migrated to the
 `test.llm.connection.*` / `test.llm.model.*` keys (`TestPromptTemplate`, `TestPromptLibrary`,
-`TestPageIndex`, `TestKeyframeMemory`, `TestMemoryPhase2`, `TestAutoTitleEndToEnd`,
+`TestPageIndex`, `TestMemoryPhase2`,
 `TestPictureBookService`) still read the direct keys and therefore talk to Ollama
 directly, not through LiteLLM — coherent within one run, but do not assume every LLM test shares one
 route. Reason: `resource.properties` keys are read by Objects7, Console7 and the Playwright

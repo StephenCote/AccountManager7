@@ -27,6 +27,7 @@ import { ChatExport } from '../chat/ChatExport.js';
 import { am7imageTokens } from '../chat/imageTokens.js';
 import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
 import { WorkflowSessionPanel } from '../chat/WorkflowSessionPanel.js';
+import { gossipSettings, timelineNoteFromInfo, relationshipFromInfo } from '../chat/chatTimeline.js';
 import { contextMenu } from '../components/contextMenu.js';
 import { Dialog } from '../components/dialogCore.js';
 import { isEnabled } from '../features.js';
@@ -1289,8 +1290,12 @@ function sessionDebugInfo() {
     let cc = chatCfg.chat;
     let ctx = ContextPanel.getData();
     let session = inst.entity ? inst.entity.session : null;
+    /// Last turn's memory.timeline note and memory.relationship lines (workflow trace detail); null when absent.
+    let wfInfo = WorkflowSessionPanel.cachedInfo(inst.api.objectId());
     return {
         sessionId: inst.api.objectId(),
+        timelineNote: timelineNoteFromInfo(wfInfo),
+        relationship: relationshipFromInfo(wfInfo),
         requestId: session && session.objectId ? session.objectId : null,
         name: meta.chatTitle || meta.name || (inst.api.name ? inst.api.name() : null),
         model: cc && cc.model ? cc.model : null,
@@ -1761,15 +1766,18 @@ function renderComposerTools() {
         toggleBioCamera,
         { active: bioCamera, size: 18, attrs: { "data-testid": "chat-biometrics", "aria-pressed": bioCamera ? "true" : "false" } }));
     /// Gossip = the system character's memories with characters OTHER than this chat's user character (Ux7
-    /// view/chat.js loadGossipResults). Only when the chat config enables it; this pair's own memories are in the
-    /// Memories panel. A picked memory goes into the message as a gossip context block, not as the user's words.
-    if (chatCfg.system && chatCfg.user && chatCfg.chat && chatCfg.chat.gossipEnabled) {
+    /// view/chat.js loadGossipResults). Only when the session's workflow has an enabled memory.gossip step (its
+    /// settings arrive as `gossip` on GET /rest/chat/workflow/session/{oid}, cached per session by
+    /// WorkflowSessionPanel); this pair's own memories are in the Memories panel. A picked memory goes into the
+    /// message as a gossip context block, not as the user's words.
+    let gossip = gossipSettings(WorkflowSessionPanel.sessionInfo(inst.api.objectId()));
+    if (chatCfg.system && chatCfg.user && gossip.enabled) {
         tools.push(m("div", { class: "relative" }, [
             iconButton("psychology_alt", "Gossip: " + (chatCfg.system.name || "the character") + "'s memories from other conversations", function() {
                 GossipPanel.toggle(chatCfg.system.objectId, {
                     excludePairPersonId: chatCfg.user.objectId,
-                    limit: chatCfg.chat.gossipMaxSuggestions || 5,
-                    threshold: chatCfg.chat.gossipThreshold || 0.65
+                    limit: gossip.maxSuggestions,
+                    threshold: gossip.threshold
                 }, function(mem) {
                     let input = document.querySelector("[name='chatmessage']");
                     if (input) {

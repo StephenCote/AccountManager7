@@ -28,7 +28,7 @@ public class LLMConnectionManager {
 
 	/// Thread-local label set by callers BEFORE invoking Chat.chat() so the
 	/// internal registerStream call knows what kind of LLM call this is
-	/// (chat / memory:keyframe / memory:extract / interaction / compliance / autotune / titleIcon).
+	/// (chat / memory:extract / memory:episode / compliance / autotune / titleIcon).
 	/// Cleared in finally by the caller. Defaults to "chat" if not set.
 	private static final ThreadLocal<String> currentCallLabel = new ThreadLocal<>();
 

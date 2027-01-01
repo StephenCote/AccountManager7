@@ -6,7 +6,6 @@
 	"stream": true,
 	"includeScene": false,
 	"messageTrim": 20,
-	"keyframeEvery": 30,
 	"remindEvery": 8,
 	"autoTitle": true,
 	"chatOptions": {

@@ -1,6 +1,6 @@
 /**
  * E2E test for the "0 value gets reset to schema default" bug on chat config
- * int fields (keyframeEvery, remindEvery, etc).
+ * int fields (complianceCheckEvery, remindEvery, etc).
  *
  * Root cause: clearing a number input briefly sends v="" through handleChange,
  * which let parseInt("") = NaN flow into the entity. NaN -> JSON null on save
@@ -94,7 +94,7 @@ test.describe('Chat config — int fields accept 0 and round-trip correctly', ()
         await login(page, { user: 'admin', password: 'password' });
     });
 
-    test('keyframeEvery: typing 0 results in input showing 0 (not snapping to default)', async ({ page }) => {
+    test('complianceCheckEvery: typing 0 results in input showing 0 (not snapping to default)', async ({ page }) => {
         test.setTimeout(90000);
 
         await page.goto('/#!/view/olio.llm.chatConfig/' + configObjectId);
@@ -105,34 +105,34 @@ test.describe('Chat config — int fields accept 0 and round-trip correctly', ()
         // to prior value -> user types "0" -> input shows "60" or "06"
         // (depending on cursor position) -> entity gets a wrong number, never 0.
         // With the fix, typed value is exactly what the user typed.
-        let result = await setFieldViaUi(page, 'keyframeEvery', 0);
+        let result = await setFieldViaUi(page, 'complianceCheckEvery', 0);
         expect(result.error).toBeNull();
         expect(result.typed).toBe('0');
 
-        await screenshot(page, 'chat-config-keyframeEvery-0-typed');
+        await screenshot(page, 'chat-config-complianceCheckEvery-0-typed');
 
         // SECONDARY ASSERTION: round-trip through reload. Even if the typing
         // works, the value needs to actually persist and come back as 0 (not
         // get clobbered to the schema default on re-read).
         await page.reload();
         await page.waitForTimeout(2500);
-        let displayed = await readFieldFromUi(page, 'keyframeEvery');
+        let displayed = await readFieldFromUi(page, 'complianceCheckEvery');
         expect(displayed).toBe('0');
     });
 
-    test('keyframeEvery: typing 5 results in input showing 5 after reload', async ({ page }) => {
+    test('complianceCheckEvery: typing 5 results in input showing 5 after reload', async ({ page }) => {
         test.setTimeout(90000);
 
         await page.goto('/#!/view/olio.llm.chatConfig/' + configObjectId);
         await page.waitForTimeout(2500);
 
-        let result = await setFieldViaUi(page, 'keyframeEvery', 5);
+        let result = await setFieldViaUi(page, 'complianceCheckEvery', 5);
         expect(result.error).toBeNull();
         expect(result.typed).toBe('5');
 
         await page.reload();
         await page.waitForTimeout(2500);
-        let displayed = await readFieldFromUi(page, 'keyframeEvery');
+        let displayed = await readFieldFromUi(page, 'complianceCheckEvery');
         expect(displayed).toBe('5');
     });
 

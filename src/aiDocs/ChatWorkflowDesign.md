@@ -583,7 +583,7 @@ With no compatibility requirement the phases are ordered to **shrink the surface
 |---|---|---|---|
 | **W0: Capture + dead-code sweep** | Remove the chain surface (§2.2); `enroleReader` → `registerUser` (KI-115). Golden **wire-request capture** over `LlmEmulator` for ~10 fixtures (memory, RAG doc, PageIndex, characters, reminders, prune, policy), taken **before** anything changes. §11 group-1 deletions (dead code with no live callers). `ChatTurnRunner` (REST and WS call it). `ChatParticipants` accessor. | none intended (dead code only) | golden fixtures identical; chat JUnit + `e2e/chat*.spec.js` green; Agent7 compiles (moot after W0: Agent7 moved to `src/deprecated/` and is no longer built). **Status 2026-12-30: implemented, in review (not committed).** Goldens: `TestChatGoldenWire` (13 fixtures, `src/test/resources/chat-golden/`, uncommitted) identical after B–F; REST fixtures now run through `ChatTurnRunner` BUFFER. `ChatTurnRunner` (`olio/llm/ChatTurnRunner.java`) is the pure move: one entry point, BUFFER/STREAM modes keep each transport's former step order; interaction history stays STREAM-only (Q6). `ChatParticipants` routes every chatConfig character **read** (Objects7, Service7, Console7 `OlioAction`); writes untouched (W6). Group-1 outcome per item: §11.1.1. |
 | **W1: Models + engine + standard workflow** | 5 models; `WorkflowStepRegistry`; `WorkflowEngine` (phases, `GraphUtil` extracted from `PbGraphUtil`); `TurnContext` slots; **parallel ready-set dispatch, buffered slot commits with ordinal-ordered accumulator merge, the per-connection limiter (queue / skip), fan-out caps, the per-thread step wrapper (call label, cancel scope, `LAST_CALL_*` capture) and the single per-instance state writer** (§4.2.1); step classes as **thin adapters** over the existing `Chat` methods. Adapters that still depend on the memory thread-locals are marked **thread-affine** (run on one thread, in order) until W2 replaces those thread-locals with slots; parallel dispatch is on for everything else; library `standard` workflow resource reproducing today's defaults; `workflowInstance` created on the turn. Chat runs **only** through the engine from here on. | none intended | golden fixtures identical via `standard`; `TestWorkflowValidation` (cycle, phase, missing slot, unreadable config as another user); PB tests green after the `GraphUtil` extraction; the §4.2.1 parallel tests (a)–(e); golden fixtures re-run with randomised step delays, byte-identical |
-| **W2: Move logic into steps; strip chatConfig** | **Delete the keyframe pipeline**; add `memory.timeline` + extended `memory.episode` (§4.11: event on `chatRequest`, interaction `segmentStart`/`End`, memories `conversationId` = chatRequest); **episode-structured memory** (§4.12: memories as facets of their interaction, OUTCOME type retired, `memory.relationship`, episode-distance recency); move memory recall/extract, interaction, title, policy, compliance, autotune, vectors (incremental), reminders, prune, wire injections out of `Chat` / `ChatListener` into step classes. Cadence state goes to `instance.state` with no copy from chatConfig. Slot-backed replacements replace the memory thread-locals, which **lifts the W1 thread-affinity**: from here `pre` runs fully parallel. `memory.episode` (one combined episode + facets call) replaces `memory.extract` in the character / rpg library workflows. **Remove the §4.9 chatConfig fields** as each step takes ownership. `forceExtractMemories` and `MemoryService` delete use the step's own marker (they use the keyframe counters today). Remove V2 extraction. | **yes**: per-session cadence; chatConfig fields gone; V2 gone; REST gets interaction history | golden fixtures (the V2 fixture is re-baselined deliberately and recorded); `TestKeyframeMemory`, `TestMemoryPhase2`, `TestAutoTitleEndToEnd` rewritten and green on the real LLM (quote `[LLM-GATE]`); new test: two sessions on one config keep independent cadence; **interaction load-bearing acceptance (§4.11 items 1–5)**: the ~12-turn scripted conversation puts a timeline note about the early episode into a later turn's wire request and gives `memory.relationship` negative valence; the control run with `memory.episode` off produces neither; Playwright Timeline view. Producer and consumers merge together or not at all. If this fails on the 8B model, the kill criterion applies (memory-only short-term notes) |
+| **W2: Move logic into steps; strip chatConfig** | **Delete the keyframe pipeline**; add `memory.timeline` + extended `memory.episode` (§4.11: event on `chatRequest`, interaction `segmentStart`/`End`, memories `conversationId` = chatRequest); **episode-structured memory** (§4.12: memories as facets of their interaction, OUTCOME type retired, `memory.relationship`, episode-distance recency); move memory recall/extract, interaction, title, policy, compliance, autotune, vectors (incremental), reminders, prune, wire injections out of `Chat` / `ChatListener` into step classes. Cadence state goes to `instance.state` with no copy from chatConfig. Slot-backed replacements replace the memory thread-locals, which **lifts the W1 thread-affinity**: from here `pre` runs fully parallel. `memory.episode` (one combined episode + facets call) replaces `memory.extract` in the character / rpg library workflows. **Remove the §4.9 chatConfig fields** as each step takes ownership. `forceExtractMemories` and `MemoryService` delete use the step's own marker (they use the keyframe counters today). Remove V2 extraction. | **yes**: per-session cadence; chatConfig fields gone; V2 gone; REST gets interaction history | golden fixtures (the V2 fixture is re-baselined deliberately and recorded); `TestKeyframeMemory`, `TestMemoryPhase2`, `TestAutoTitleEndToEnd` rewritten and green on the real LLM (quote `[LLM-GATE]`); new test: two sessions on one config keep independent cadence; **interaction load-bearing acceptance (§4.11 items 1–5)**: the ~12-turn scripted conversation puts a timeline note about the early episode into a later turn's wire request and gives `memory.relationship` negative valence; the control run with `memory.episode` off produces neither; Playwright Timeline view. Producer and consumers merge together or not at all. If this fails on the 8B model, the kill criterion applies (memory-only short-term notes) **Status 2026-12-31: partly done, in review (not committed).** *Done* (decisions §10.1 #29–#51): keyframe pipeline deleted (no migration; new memories `am7://conversation/<chatRequest>`); `memory.interaction` and V2 extraction gone; `olio.interaction.segmentStart/End` and memory `conversationId` = chatRequest; `memory.episode`, `memory.timeline`, `memory.relationship` steps; episode-distance recency; OUTCOME retired; R3 incremental vectors; R7 durable post steps; gossip as `memory.gossip` params; memory thread-locals replaced by `MemoryTokens` / slots; `forceExtract` / delete use the step marker; retired steps / params in stored workflows tolerated (#48); REST `…/session/{oid}/interactions`, Memories → Timeline, LLM Debug lines; Q19 scoping; acceptance passed on qwen3:8b, so `standard` and `rpg` use `memory.episode` (#49); memory status understands episodes (#50); verifier fixes #52 (pairHistory read as the user, forceExtract keyed to the session and given a marker on episode workflows, relationship slice, replay / retry, vector read errors, state writes). Removed chatConfig fields: memory*, keyframe*, interaction*, gossip*. Goldens: 11 of the 12 remaining fixtures byte-identical; f13 re-baselined for the pairHistory fix (#53, one line); no fixture held V2 (f10 was multi-aspect); f11_keyframeRest deleted. *Not done:* (1) the §4.9 fields other than memory / keyframe / interaction / gossip are still on chatConfig (`usePageIndex`, `prune`, `remindEvery`, `messageTrim`, `policy`, `policyTemplate`, `echoSuppression*`, `deferralPressureThreshold`, `asyncLLMSerializeAllPerChat`, `qualityEvaluatorEvery`, `autoTitle`, `autoTune*`, `compliance*`, `summaryWorkers`, `analyzeModel`, `apiVersion`, `serviceType`, `promptTemplate`, `userPrompt`, `population/animalDescription`); (2) policy, compliance, autotune, reminders, prune and the wire injections still live in `Chat` / `ChatListener` behind thin step adapters (not moved into step classes); (3) existing orgs' library rows are not re-seeded, so they run the pre-W2 graphs (#51, Stephen's call); (4) `verify.sh --quick` ran for ISO42001 / Service7 only: Service7 passed; ISO42001 had 2 failures outside the W2 code paths (the LLM service is switched off in that test DB, `TestISO42001Lifecycle`; `TestISO42001Models.testCertificationRequestCrud` READ as creator), not yet checked against HEAD; the Objects7 full suite was not run (hours of live-LLM tests, with known-red tests in it). |
 | **W3: Per-step chatConfig + `llm.call`** | Steps build `Chat` from their own config, resolved as the user; engine limiter keyed per (step config, instance) (R11); `llm.call`; **remove `analyzeModel`**; library `contentAnalysis` config referenced by side-task steps; §8 A2 / A6 audit-only. | yes: side tasks use the library analysis config | JUnit: memory extraction routed to a second config on a different connection (verify in the Langfuse trace); user B cannot reference user A's config |
 | **W4: Remove promptConfig** | §4.10 in full: composer upgrades (conditions, `numbered`, `join`, slot tokens, `extends` scoping), hand-port the library promptConfig content verbatim into templates and step templates, the `prompt.analyze` / `narrate` / `reduce` / `reminder` steps, remove the model, endpoints, Console7 options and **Ux consumers** (chat, magic8, cardGame, wordGame, moodRing, ISO campaigns, chapBook, pictureBook, test harness), **plus the minimal Agent7 refactor** (§2.2). | **yes**: promptConfig gone everywhere | golden fixtures (template path); `TestPromptTemplate` / `TestPromptLibrary` rewritten; new tests: reminders fire on a template-only session, the race `contains` condition, numbered rules, the slash commands no longer NPE, `extends` cannot resolve another org's template; Agent7 compiles and its tests are no worse; vitest + affected Playwright specs green |
 | **W5: RAG steps** | Split `getDataCitations` into `rag.*` steps; add `rag.query` / `rerank` / `dedup`; citations as message metadata (R2, no dual format); §8 A4 plus the **two-user per-record search test** | yes: citations no longer inline in stored messages | golden fixtures (doc, tags, character, chat-history); workflow without RAG steps sends no citations even with contextRefs |
@@ -815,6 +815,139 @@ clears a pointer.
     (no-ops once `event` left the model) and their test copies; `NarrativeUtil.describePopulation` (it read
     `chatConfig.event`, so it never did anything) and its three callers. `populationDescription` / `animalDescription`
     stay on the chatConfig model — nothing writes them now; dropping them is a schema change left for Stephen.
+
+**W2 (2026-12-31):**
+
+29. **Keyframe pipeline deleted, no migration.** `memory.keyframe`, the keyframe code in `Chat`, `keyframeEvery` /
+    `lastKeyframeAt` / `keyframeSkipEchoThreshold`, the `memory:keyframe` label and memoryEvents, the `hasKeyframe`
+    message field, the `(KeyFrame` history skips in `ChatUtil`, `chatOperations.keyframeSystem/User`, the MCP
+    `/keyframe/` bucket (`McpContextBuilder.addKeyframe`, `McpFilterResult.keyframes`) and `keyframeEvery` in the
+    shipped templates and library workflows are gone. Existing `am7://keyframe/...` memories keep their sourceUri
+    (✓ Stephen: "drop it"); new memories use `am7://conversation/<chatRequest objectId>`. Removed chatConfig fields
+    stay as orphan columns.
+30. **`memory.interaction` is gone too** (with `extractInteractions` / `interactionEvery` / `lastInteractionAt` and
+    `InteractionExtractor`, `prompts/interactionExtraction.json`, `TestInteractionExtractor`): `memory.episode`
+    produces the interactions. The actor is the system character, the interactor the user character.
+31. **`olio.interaction.segmentStart` / `segmentEnd`** (nullable int, boot patch). INT columns get DDL `default 0`, so
+    `<= 0` means "unknown"; old rows are not rewritten and never count as scrolled out.
+32. **conversationId = the chatRequest objectId** for every memory written since W2 (extract, episode,
+    forceExtract). Locks, retry counts and the async slot key are per session (`Chat.memoryLockKey()` /
+    `asyncSlotKey()`: the instance marker's lock key, else the chatRequest, else the chatConfig).
+33. **`forceExtract` and the memory delete use the memory.extract step's marker.** `POST /memory/extract/{oid}` binds
+    `ChatWorkflowUtil.extractionMarker(user, oid)` (workflowInstance.state of the session's first enabled
+    memory.extract step), starts there, chunks by `memoryExtractionEvery`, and on a chunk failure leaves the marker at
+    that chunk's start. `DELETE /memory/{oid}` calls `ChatWorkflowUtil.resetMemoryMarker(user, conversationId)`:
+    for a W2 memory that rewinds that session's memory.extract marker(s) to 0; a pre-W2 memory carries a chatConfig
+    objectId, matches no session and writes nothing.
+34. **Memory thread-locals replaced by `MemoryTokens`** (immutable; context, relationship, facts, decisions, emotions,
+    lastSession, systemIncluded). `memory.recall` publishes them on the `memory.tokens` slot; `prompt.compose` passes
+    them explicitly through `PromptTemplateComposer.compose(..., MemoryTokens)` /
+    `PromptUtil.getChatPromptTemplate(..., MemoryTokens)`. The seven `PromptUtil` memory ThreadLocals and
+    `clearMemoryThreadLocals` are deleted. `memory.recall` and `prompt.compose` are now `.parallel()`: the W1
+    thread-affinity is lifted. The `chatTime` ThreadLocal stays — it is set and cleared inside one call, not turn
+    state. No new ThreadLocals.
+35. **`InstanceState` writes are read-modify-write.** Each mutation re-reads the instance as the user, applies the op
+    to the fresh state and PATCHes it, so two post steps (extract, episode) writing different keys in one turn do not
+    overwrite each other. Markers and pending ranges live at `state[stepKey].lastAt` / `.pending` ("s-e" strings).
+36. **Durable post steps (R7).** memory.extract and memory.episode record their window in `state[key].pending`
+    before launching and remove it when done; the next turn replays what is left (the `PbRecoveryUtil` pattern).
+    Replays are idempotent per range: an in-JVM in-flight set skips a range already running;
+    `MemoryUtil.hasConversationMemoryForContext(convId, "messages:s-e")` and `EpisodeExtractor`'s
+    segment check skip a range that already produced output; memory.episode gives up after 3 failed attempts.
+37. **memory.episode** is one structured call (`promptTemplate.memoryEpisode.json`, outputFormat `episodes`): several
+    episodes per window (type, description, both claims, outcomes, threats, reasons), each with up to 3 memories.
+    Interactions are created as the user (two-phase: `AccessPoint.create`, then the `$flex` actor/interactor refs
+    through `RecordUtil` — §4.11 item 5 only), attached to the session's conversation event, and each memory links
+    its interaction. OUTCOME memories are dropped at parse. It is the first `ownConfig` step (W3's per-step config
+    applies). BETRAY, THREATEN, COMBAT, COERCE, CONFLICT and OPPOSE are typed **hostile**.
+38. **memory.timeline** (pre, reads `prompt.wire`): this event's interactions read through `AccessPoint` as the user,
+    sorted by `segmentEnd`; only those with `0 < segmentEnd <= wireStart` (scrolled out of the wire window); rendered
+    deterministically through the step's `header` / `entryTemplate` params (newest `maxEntries`); injected wire-only
+    before the last user message (one-shot, like the recall note); published as `memory.timeline`.
+39. **memory.relationship** (pre, parallel) derives valence (episode-distance weighted, half-life param), trend,
+    last negative episode and counts on the fly — nothing persisted. It publishes `memory.relationship` and the
+    `${relationship.valence|state|trend|episodes|negative|threats|lastNegative|summary}` tokens, and replaces the
+    RELATIONSHIP 0.40 recall slice when present (`ChatMemoryParams.relationshipDerived`). The RELATIONSHIP memory type
+    keeps durable facts only.
+40. **Recall recency by episode distance** (`memoryRecencyHalfLifeEpisodes`, default 2): a memory linked to one of
+    this conversation's episodes decays by how many episodes ago it happened, times a salience boost for its
+    interaction's valence / threat / hostile type; wall-clock time is only a 1e-4 tiebreak. Unlinked memories keep
+    the wall-clock multiplier.
+41. **V2 array extraction removed** (`ChatUtil.MEMORY_EXTRACTION_V2`, `promptTemplate.memoryExtractionV2.json`,
+    `memoryExtractionMaxPerSegment`); the default prompt is `memoryExtractionMultiAspect` and a non-multi-aspect
+    extraction template fails with PROMPT_NOT_FOUND. `MemoryUtil.extractMemoriesFromResponse` stays. **Golden diff:**
+    no fixture ever captured the V2 prompt — f10 already ran multi-aspect, because the memory.extract step passes that
+    prompt name as a param — so nothing is re-baselined for V2. `f11_keyframeRest` and its fixture are deleted: its
+    only subject was the keyframe request. All other fixtures must stay byte-identical (result in the W2 status).
+42. **Incremental chat-history vectors (R3).** `olio.llm.vectorChatHistory.messageStart` / `messageEnd` (nullable
+    int, boot patch). A turn embeds only `[highest messageEnd, message count)`; a store with any chunk at
+    `messageEnd <= 0` (pre-R3) or whose highest `messageEnd` exceeds the message count (history trimmed) is rebuilt
+    once, then incremental (`ChatHistoryVectorUtil`). One lock per request so concurrent saves cannot double-embed.
+43. **Gossip is a params-only `memory.gossip` step** (gossipThreshold, gossipMaxSuggestions; enabled = gossip on;
+    disabled in every library workflow, matching the old `gossipEnabled=false` default). `GET
+    /chat/workflow/session/{oid}` returns `gossip {enabled, threshold, maxSuggestions}`; the Ux passes threshold and
+    limit to `/memory/gossip`.
+44. **Q19 "Sim filters chat events"** (✓ Stephen). `InteractionUtil.scopeToWorld(query, world)` restricts an
+    `olio.interaction` query to the world's interaction group; `PriceUtil.calculateArtistryModifier` and
+    `GameUtil.getSituation` use it (no world group → neutral / no list). Chat episodes live in the user's
+    `~/Interactions`, so the sim never counts them. `GameUtil.getInteractionHistoryContext` is a chat reader
+    (`memory.pairHistory`) and keeps seeing them.
+45. **Library workflows:** every shipped workflow loses the keyframe and interaction steps (save→extract→title) and
+    `memoryExtractionMaxPerSegment`, and gains `relationship` (event→relationship→compose), `timeline`
+    (compose→timeline→generate) and a disabled `gossip`; `analysis` has relationship/timeline off with recall.
+46. **`REST GET /chat/workflow/session/{oid}/interactions`** returns `ChatTimelineUtil.history`: episodes in segment
+    order with claims, outcomes, threats, valence, "N replies ago" and linked memories, plus the derived relationship.
+    The session is authorized through `AccessPoint` first; 404 when not readable.
+47. **Test seam:** `LlmEmulator.observe` — the test-only wire tap now also sees requests to a real server (from
+    `Chat.openOutboundStream`), so live-LLM tests assert on the exact wire request. Null in Service7.
+48. **Stored pre-W2 workflows keep running.** Library rows are seeded create-only and users copied them, so stored
+    workflows still carry `memory.keyframe`, `memory.interaction` and `memoryExtractionMaxPerSegment`. The engine
+    treats those as retired (`WorkflowEngine.RETIRED_STEP_TYPES` / `RETIRED_PARAMS`): validation and resolution skip
+    them, and `edges()` splices each retired key out (save→keyframe→extract→interaction→title runs as
+    save→extract→title). Without this, every turn on such a workflow was a 409 (TestChatWorkflow caught it).
+    `TestChatEpisodes.preW2StoredWorkflowStillValidates`.
+49. **Acceptance passed on the 8B model; the kill criterion did not trigger** (✓ items 3 / 14). 12 scripted turns,
+    betrayal in turn 2, wire window trimmed to 6 messages, `memory.episode` every 4 messages, `qwen3:8b` on the local
+    container: the turn-6 wire request carries a timeline note naming the turn-2 episode ("betray — Stephen broke
+    into Senna's strongbox…"), `memory.relationship` valence −0.16; the control run (memory.extract path) produced
+    no note and no episodes. So **`memory.episode` replaces `memory.extract` in the `standard` and `rpg` library
+    workflows** (key `episode`, label "Episodes", edges save→episode→title; rpg keeps its memory types and states
+    `memoryEpisodeEvery` 6, the step default; standard takes the defaults). `generalChat`, `behavioral`, `coding`
+    and `analysis` keep `memory.extract`. Tests whose subject is memory.extract pin it with
+    `WorkflowTestUtil.Spec.extractPath()` (the episode step turned back into the pre-W2 `extract` step, same key and
+    edges), and `noExtract()` implies it, so every golden stays on the exact pre-switch template.
+50. **Memory status understands episodes.** `ChatMemoryParams.episodeEnabled` / `getEpisodeEvery()` /
+    `getEpisodePrompt()` are filled by `ChatWorkflowUtil.memoryParams` from an enabled memory.episode step (which
+    never turns `extractEnabled` on). `MemoryDiagnostics` no longer reports EXTRACT_DISABLED for an episode workflow,
+    checks the episode prompt resolves (PROMPT_NOT_FOUND otherwise), flags a sparse episode cadence, and the status
+    `settings` gain `episodes`, `memoryEpisodeEvery`, `memoryEpisodePrompt` (the chatConfig-era keys are kept).
+51. **Existing orgs' library rows are not refreshed.** Seeding is create-only, so an org initialized before W2 keeps
+    its old `standard` / `rpg` rows: they run (decision 48) but get neither `memory.episode` nor the relationship /
+    timeline / gossip steps until the rows are re-seeded. Re-seeding overwrites stored workflow records, so it is left
+    to Stephen (not done here); a new org, or a user's new copy of a re-seeded row, gets the W2 graph.
+52. **Verifier review fixes (2026-12-31).** (a) `memory.pairHistory` read interactions by character pair only, with
+    a raw search, so two users chatting with the same (shared) characters saw each other's episodes — now
+    `GameUtil.getInteractionHistoryContext(user, actor, target)` lists through `AccessPoint` as the user with
+    `organizationId` + `ownerId` conditions (§4.11 item 4); the game chat keeps the user-less read. The same query
+    returned only the default query fields, so every history line read "unknown: unknown" for every caller; it now
+    requests type / description / state / outcomes. (b) `ChatUtil.getChat` sets the Chat's chatRequest objectId, so
+    `POST /memory/extract` memories get conversationId = chatRequest (#32). (c) On a workflow with no memory.extract
+    step (standard, rpg) manual extraction keeps `instance.state[manualExtract]`, which memory delete rewinds; it
+    re-extracted from message 1 on every call before. (d) Recall drops the RELATIONSHIP slice only when
+    memory.relationship AND memory.episode are on (`ChatMemoryParams.dropsRelationshipSlice`; memory.episode's
+    `configure` sets `episodeEnabled`) — generalChat / behavioral / coding lost the slice with nothing replacing it.
+    (e) A failed memory window behind the marker (a replayed R7 range) stays pending instead of rolling the marker
+    back over later windows; a window at the marker rolls back and drops its pending entry (one retry path, not two).
+    (f) A throwing episode extractor counts as a failed attempt (gives up after 3). (g) A vector-store read error
+    embeds nothing that turn instead of planning a rebuild (delete); locks are a fixed striped array. (h)
+    `InstanceState` applies a mutation locally only after the write succeeded. Tests: `TestChatW2Units` (new),
+    `TestChatEpisodes.manualExtractKeepsAMarkerOnEpisodeWorkflows` / `relationshipSliceFollowsTheEpisodeStep`.
+53. **Golden `f13_interactionHistoryWs` re-baselined** (✓ Stephen, 2026-12-31: "Fix + re-baseline"). Its golden
+    had captured the pairHistory projection bug (#52 a). One line changes, the injected history entry:
+    `- unknown: unknown (result: unknown, Stephen: equilibrium, Senna: equilibrium)` →
+    `- BETRAY: Senna sold Stephen's map to the smugglers (result: COMPLETE, Stephen: FAVORABLE, Senna: UNFAVORABLE)`.
+    The owner scoping does not change it (the fixture's interaction is the test user's own). Every other fixture is
+    byte-identical.
 
 ---
 

@@ -79,6 +79,20 @@ public final class MemoryRetrievalScorer {
 		return mems;
 	}
 
+	/// W2: recency measured in EPISODES since the memory's linked episode of this conversation (0 = the latest one).
+	/// Same shape as recencyMultiplier: the newest episode is still in view and weighs least. halfLife <= 0 disables.
+	public static double episodeRecencyMultiplier(int episodesSince, double halfLifeEpisodes) {
+		if (halfLifeEpisodes <= 0.0) return 1.0;
+		int d = Math.max(0, episodesSince);
+		return 1.0 - Math.exp(-(d + 0.5) / halfLifeEpisodes);
+	}
+
+	/// W2: how much a linked episode makes its memory stand out: strongly valenced episodes (either way), episodes in
+	/// which someone faced a threat, and hostile ones (betrayal, threats, violence) are recalled first.
+	public static double salienceBoost(double valence, boolean threat, boolean hostile) {
+		return 1.0 + 0.25 * Math.min(1.0, Math.abs(valence)) + (threat ? 0.15 : 0.0) + (hostile ? 0.1 : 0.0);
+	}
+
 	// ── MMR rerank ──────────────────────────────────────────────────────
 
 	/// Maximal Marginal Relevance reranking for diversity.

@@ -97,18 +97,16 @@ public class TestMcpLlm extends BaseTest {
 		assertNotNull("MCP context should not be null", mcpContext);
 		assertTrue("Should contain citation context", mcpContext.contains("citations"));
 		assertTrue("Should contain reminder context", mcpContext.contains("reminder"));
-		assertTrue("Should contain keyframe context", mcpContext.contains("keyframe"));
 
 		// Verify it can be parsed
 		List<McpContext> parsed = McpContextParser.parse(mcpContext);
-		assertEquals("Should have 3 context blocks", 3, parsed.size());
+		assertEquals("Should have 2 context blocks", 2, parsed.size());
 
 		// Verify categories
 		McpContextFilter filter = new McpContextFilter();
 		McpFilterResult result = filter.filter(mcpContext);
 		assertEquals("Should have 1 citation", 1, result.getCitations().size());
 		assertEquals("Should have 1 reminder", 1, result.getReminders().size());
-		assertEquals("Should have 1 keyframe", 1, result.getKeyframes().size());
 	}
 
 	@Test

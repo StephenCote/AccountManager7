@@ -14,7 +14,6 @@ import org.cote.accountmanager.util.JSONUtil;
  * Replaces ad-hoc patterns like:
  *   --- BEGIN CITATIONS ---
  *   (Reminder: {...})
- *   (KeyFrame: {...})
  *
  * With unified MCP context blocks:
  *   &lt;mcp:context type="resource" uri="am7://..." ephemeral="true"&gt;
@@ -58,13 +57,6 @@ public class McpContextBuilder {
 	 */
 	public void addReminder(String uri, List<Map<String, String>> items) {
 		addResource(uri, "urn:am7:narrative:reminder", Map.of("items", items), true);
-	}
-
-	/**
-	 * Add a keyframe context block.
-	 */
-	public void addKeyframe(String uri, Map<String, Object> state) {
-		addResource(uri, "urn:am7:narrative:keyframe", Map.of("state", state), true);
 	}
 
 	/**

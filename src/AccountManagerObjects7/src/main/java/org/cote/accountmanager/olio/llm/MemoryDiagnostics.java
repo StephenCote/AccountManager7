@@ -166,13 +166,13 @@ public class MemoryDiagnostics {
 	/// The prompt name extraction will use — mirrors Chat.extractMemoriesFromText's fallback.
 	public static String effectivePromptName(ChatMemoryParams mp) {
 		String p = mp != null ? mp.getString(ChatMemoryParams.P_PROMPT) : null;
-		return (p == null || p.isEmpty()) ? "memoryExtractionV2" : p;
+		return (p == null || p.isEmpty()) ? ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT : p;
 	}
 
 	/// Where extraction would load the prompt from: MemoryExtractionPrompt.SOURCE_LIBRARY / SOURCE_RESOURCE,
 	/// or null when nothing resolves. Uses MemoryExtractionPrompt.resolve, the same chain as
 	/// Chat.extractMemoriesFromText. Until 2026-12-29 this checked only the legacy prompts/<name>.json file,
-	/// so a template in templates/ or in the PromptTemplates library (memoryExtractionV2,
+	/// so a template in templates/ or in the PromptTemplates library (
 	/// memoryExtractionMultiAspect) was reported PROMPT_NOT_FOUND while extraction found and used it.
 	/// user may be null: the library step is then skipped and only the shipped resources count.
 	static String promptSource(BaseRecord user, String promptName, BaseRecord chatConfig) {
@@ -208,12 +208,20 @@ public class MemoryDiagnostics {
 			return out;
 		}
 		boolean extract = mp.isExtractEnabled();
+		boolean episodes = mp.isEpisodeEnabled();
 		int every = mp.getExtractionEvery();
 		int budget = mp.isRecallEnabled() ? mp.getBudget() : 0;
 
-		if (!extract) {
+		if (!extract && episodes) {
+			/// W2: the Episodes step creates the memories (each linked to its episode); its cadence is range-checked >= 1.
+			if (mp.getEpisodeEvery() > SPARSE_CADENCE) {
+				out.add(new Issue(CADENCE_SPARSE, LEVEL_WARN,
+					"Episodes are recorded every " + mp.getEpisodeEvery() + " messages, so memories are created rarely."));
+			}
+		}
+		else if (!extract) {
 			out.add(new Issue(EXTRACT_DISABLED, LEVEL_ERROR,
-				"The workflow has no enabled Memory extraction step, so no memories are created."));
+				"The workflow has no enabled Memory extraction or Episodes step, so no memories are created."));
 		}
 		else if (every <= 0) {
 			out.add(new Issue(CADENCE_ZERO, LEVEL_ERROR,
@@ -230,6 +238,10 @@ public class MemoryDiagnostics {
 		if (extract && promptSource(user, effectivePromptName(mp), chatConfig) == null) {
 			out.add(new Issue(PROMPT_NOT_FOUND, LEVEL_ERROR,
 				"Memory extraction prompt '" + effectivePromptName(mp) + "' was not found, so every extraction returns nothing."));
+		}
+		if (episodes && promptSource(user, mp.getEpisodePrompt(), chatConfig) == null) {
+			out.add(new Issue(PROMPT_NOT_FOUND, LEVEL_ERROR,
+				"Episode prompt '" + mp.getEpisodePrompt() + "' was not found, so no episodes or memories are recorded."));
 		}
 		if (budget <= 0) {
 			out.add(new Issue(RECALL_DISABLED, LEVEL_WARN,
@@ -275,6 +287,9 @@ public class MemoryDiagnostics {
 		/// Keys kept from the chatConfig era so the status view reads the same; values now come from the workflow steps.
 		settings.put("extractMemories", mp != null && mp.isExtractEnabled());
 		settings.put("memoryExtractionEvery", mp != null ? mp.getExtractionEvery() : 0);
+		settings.put("episodes", mp != null && mp.isEpisodeEnabled());
+		settings.put("memoryEpisodeEvery", mp != null && mp.isEpisodeEnabled() ? mp.getEpisodeEvery() : 0);
+		settings.put("memoryEpisodePrompt", mp != null && mp.isEpisodeEnabled() ? mp.getEpisodePrompt() : null);
 		settings.put("memoryBudget", mp != null && mp.isRecallEnabled() ? mp.getBudget() : 0);
 		settings.put("memoryRecallMinSimilarity", mp != null ? mp.getRecallMinSimilarity() : null);
 		settings.put("memoryExtractionPrompt", effectivePromptName(mp));

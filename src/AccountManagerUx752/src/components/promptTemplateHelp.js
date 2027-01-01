@@ -65,8 +65,6 @@ const CONDITION_FIELDS = [
     ['universeName', 'string', ''],
     ['worldName', 'string', ''],
     ['usePageIndex', 'boolean', ''],
-    ['gossipEnabled', 'boolean', ''],
-    ['extractInteractions', 'boolean', ''],
     ['complianceCheck', 'boolean', '']
 ];
 

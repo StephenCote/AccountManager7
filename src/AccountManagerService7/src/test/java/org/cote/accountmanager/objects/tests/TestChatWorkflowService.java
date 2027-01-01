@@ -244,6 +244,41 @@ public class TestChatWorkflowService extends BaseTest {
 
 	// ── fixtures ──
 
+	/// W2: GET /chat/workflow/session/{oid}/interactions (the session's episode history) and the gossip settings that
+	/// sessionInfo now carries from the memory.gossip step. The owner reads both; a stranger gets 404.
+	@Test
+	@SuppressWarnings("unchecked")
+	public void TestInteractionsHistoryAndGossipSettings() {
+		String wfOid = createOwn("svcGossip-" + sfx);
+		BaseRecord req = chatRequest(owner, "svcHist-" + sfx, wfOid);
+		String reqOid = req.get(FieldNames.FIELD_OBJECT_ID);
+
+		Response h = svc.interactions(reqOid, as(owner));
+		assertEquals("" + h.getEntity(), 200, h.getStatus());
+		Map<String, Object> hb = body(h);
+		assertEquals("no episodes yet", 0, ((List<Object>) hb.get("interactions")).size());
+		assertNotNull("relationship block present", hb.get("relationship"));
+		assertEquals("a stranger cannot read the history", 404, svc.interactions(reqOid, as(other)).getStatus());
+
+		Map<String, Object> g0 = (Map<String, Object>) body(svc.getSession(reqOid, as(owner))).get("gossip");
+		assertNotNull("sessionInfo carries gossip", g0);
+		assertEquals("library default: gossip off", Boolean.FALSE, g0.get("enabled"));
+
+		BaseRecord wf = ChatWorkflowUtil.findWorkflow(owner, wfOid);
+		List<BaseRecord> steps = wf.get("steps");
+		BaseRecord gossip = steps.stream().filter(st -> "memory.gossip".equals(st.get("stepType"))).findFirst().orElse(null);
+		assertNotNull("the standard workflow ships a memory.gossip step", gossip);
+		gossip.setValue("enabled", true);
+		gossip.setValue("params", "{\"gossipThreshold\":0.8,\"gossipMaxSuggestions\":3}");
+		Map<String, Object> saved = ChatWorkflowUtil.updateWorkflow(owner, wfOid, wf);
+		assertEquals("saved valid: " + saved.get("errors"), "valid", saved.get("workflowStatus"));
+
+		Map<String, Object> g1 = (Map<String, Object>) body(svc.getSession(reqOid, as(owner))).get("gossip");
+		assertEquals(Boolean.TRUE, g1.get("enabled"));
+		assertEquals(0.8, ((Number) g1.get("threshold")).doubleValue(), 1e-9);
+		assertEquals(3, ((Number) g1.get("maxSuggestions")).intValue());
+	}
+
 	private String createOwn(String name) {
 		return createFor(owner, name);
 	}

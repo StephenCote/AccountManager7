@@ -222,11 +222,11 @@ public class TestChatWorkflow extends BaseTest {
 				WorkflowEngine.validate(user, ChatWorkflowUtil.loadResourceWorkflow(n)).isEmpty());
 		}
 		expectError(user, wf -> stepOf(wf, "recall").setValue("stepType", "no.such.step"), "unknown step type");
-		expectError(user, wf -> stepOf(wf, "extract").setValue("key", "recall"), "duplicate step key");
+		expectError(user, wf -> stepOf(wf, "episode").setValue("key", "recall"), "duplicate step key");
 		expectError(user, wf -> stepOf(wf, "generate").setValue("enabled", false), "exactly one enabled generate step");
 		expectError(user, wf -> stepOf(wf, "recall").setValue("phase", "post"), "goes backward");
 		expectError(user, wf -> stepOf(wf, "save").setValue("phase", "pre"), "cannot run in the pre phase");
-		expectError(user, wf -> stepOf(wf, "extract").setValue("params", "{\"memoryExtractionEvery\":0}"), "below the minimum 1");
+		expectError(user, wf -> stepOf(wf, "episode").setValue("params", "{\"memoryEpisodeEvery\":0}"), "below the minimum 1");
 		expectError(user, wf -> stepOf(wf, "recall").setValue("params", "{\"memoryRecallMinSimilarity\":1.5}"), "above the maximum 1");
 		expectError(user, wf -> stepOf(wf, "recall").setValue("params", "{\"nope\":1}"), "unknown param 'nope'");
 		expectError(user, wf -> stepOf(wf, "compose").setValue("promptTemplateRef", UUID.randomUUID().toString()), "is not readable by this user");
@@ -279,8 +279,8 @@ public class TestChatWorkflow extends BaseTest {
 			OlioTestUtil.ConnectionTarget target = (connection != null ? connection : new OlioTestUtil.ConnectionTarget("emulator://" + SET, null, ConnectionDialectEnumType.EMULATOR, null, 60));
 			BaseRecord c = OlioTestUtil.getCreateChatConfig(user, "WF " + tag + " " + sfx, target, MODEL, 60, false);
 			c = OlioUtil.getFullRecord(c, false);
-			for (String f : new String[] {"autoTitle", "complianceCheck", "extractInteractions", "autoTunePrompts", "autoTuneChatOptions", "assist", "prune", "usePageIndex"}) c.set(f, false);
-			for (String f : new String[] {"keyframeEvery", "interactionEvery", "qualityEvaluatorEvery"}) c.set(f, 0);
+			for (String f : new String[] {"autoTitle", "complianceCheck", "autoTunePrompts", "autoTuneChatOptions", "assist", "prune", "usePageIndex"}) c.set(f, false);
+			for (String f : new String[] {"qualityEvaluatorEvery"}) c.set(f, 0);
 			c.set("setting", "A quiet fishing village at dawn");
 			c.set("systemCharacter", sysChar);
 			c.set("userCharacter", usrChar);
@@ -413,7 +413,7 @@ public class TestChatWorkflow extends BaseTest {
 	@SuppressWarnings("unchecked")
 	public void extractCadenceParamMovesTheInstanceMarker() throws Exception {
 		BaseRecord user = getCreateUser("wfext" + sfx, getTestOrganization("/Development/ChatWorkflow"));
-		Session every1 = new Session(user).build("ext1", WorkflowTestUtil.spec().param("memory.extract", "memoryExtractionEvery", 1)
+		Session every1 = new Session(user).build("ext1", WorkflowTestUtil.spec().extractPath().param("memory.extract", "memoryExtractionEvery", 1)
 			.param("memory.recall", "memoryBudget", 0));
 		every1.turn("I left the spare oars in the boathouse.");
 		every1.turn("And the lantern is on the hook by the door.");
@@ -422,7 +422,7 @@ public class TestChatWorkflow extends BaseTest {
 		assertNotNull("every=1: the extract step wrote its marker", st1.get("extract"));
 		assertTrue(((Number) ((Map<String, Object>) st1.get("extract")).get("lastAt")).intValue() > 0);
 
-		Session every5 = new Session(user).build("ext5", WorkflowTestUtil.spec().param("memory.extract", "memoryExtractionEvery", 5)
+		Session every5 = new Session(user).build("ext5", WorkflowTestUtil.spec().extractPath().param("memory.extract", "memoryExtractionEvery", 5)
 			.param("memory.recall", "memoryBudget", 0));
 		every5.turn("I left the spare oars in the boathouse.");
 		every5.turn("And the lantern is on the hook by the door.");

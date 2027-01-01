@@ -69,8 +69,14 @@ public class TestMemoryStatusAndCustomizeRoutes extends BaseTest {
 		assertNotNull(b.get("settings"));
 		@SuppressWarnings("unchecked")
 		Map<String, Object> settings = (Map<String, Object>) b.get("settings");
-		assertEquals("extraction on, from the config's workflow: " + settings, Boolean.TRUE, settings.get("extractMemories"));
-		assertEquals("cadence from the config's workflow: " + settings, 5, ((Number) settings.get("memoryExtractionEvery")).intValue());
+		/// W2: the shipped standard workflow records episodes (memory.episode) instead of running memory.extract; the
+		/// status must say so and must not report "no memories are created".
+		assertEquals("memory.extract is off in standard since W2: " + settings, Boolean.FALSE, settings.get("extractMemories"));
+		assertEquals("episodes on, from the config's workflow: " + settings, Boolean.TRUE, settings.get("episodes"));
+		assertEquals("episode cadence from the config's workflow: " + settings, 6, ((Number) settings.get("memoryEpisodeEvery")).intValue());
+		assertEquals("memoryEpisode", settings.get("memoryEpisodePrompt"));
+		assertFalse("episodes count as creating memories: " + b.get("issues"), codes(b).contains(MemoryDiagnostics.EXTRACT_DISABLED));
+		assertFalse("the shipped episode prompt resolves: " + b.get("issues"), codes(b).contains(MemoryDiagnostics.PROMPT_NOT_FOUND));
 		assertFalse("the workflow resolved: " + b.get("issues"), codes(b).contains(MemoryDiagnostics.WORKFLOW_UNRESOLVED));
 	}
 
@@ -129,9 +135,9 @@ public class TestMemoryStatusAndCustomizeRoutes extends BaseTest {
 			ParameterList cp = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/Chat");
 			cp.parameter(FieldNames.FIELD_NAME, name);
 			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_CHAT_CONFIG, user, null, cp);
-			/// Chat Workflow: extraction on, every 5 is a memory.extract step setting now (was chatConfig.extractMemories /
-			/// memoryExtractionEvery). The config gets the user's own copy of the shipped standard workflow (extract
-			/// enabled, every 5), so the status route resolves its memory settings without a seeded library.
+			/// Chat Workflow: memory settings are workflow step settings (were chatConfig.extractMemories /
+			/// memoryExtractionEvery). The config gets the user's own copy of the shipped standard workflow (memory.episode
+			/// every 6 since W2), so the status route resolves its memory settings without a seeded library.
 			BaseRecord wf = ChatWorkflowUtil.createWorkflow(user, ChatWorkflowUtil.loadResourceWorkflow(ChatWorkflowUtil.STANDARD), name + " workflow", ChatWorkflowUtil.USER_WORKFLOW_PATH);
 			assertNotNull("workflow create failed", wf);
 			cfg.set("workflow", wf);

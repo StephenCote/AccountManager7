@@ -140,14 +140,16 @@ describe("chatConfig templates and memory", () => {
         }
     });
 
-    it("every shipped workflow with an enabled extract step has a positive cadence", () => {
+    it("every shipped workflow has one memory.extract or memory.episode step, and an enabled one has a positive cadence", () => {
         for (const wf of ["standard", "generalChat", "rpg", "behavioral", "coding", "analysis"]) {
             const json = JSON.parse(readFileSync(resolve(WORKFLOW_DIR, "workflow." + wf + ".json"), "utf8"));
-            const ex = json.steps.filter(s => s.stepType === "memory.extract")[0];
-            expect(ex, wf + " has a memory.extract step").toBeTruthy();
-            if (ex.enabled === false) continue;
-            const p = ex.params ? JSON.parse(ex.params) : {};
-            if (p.memoryExtractionEvery !== undefined) expect(p.memoryExtractionEvery, wf).toBeGreaterThan(0);
+            const ex = json.steps.filter(s => s.stepType === "memory.extract" || s.stepType === "memory.episode");
+            expect(ex.length, wf + " has exactly one memory.extract / memory.episode step").toBe(1);
+            /// W2: the role-play workflows record episodes; the rest keep memory.extract.
+            expect(ex[0].stepType, wf).toBe(["standard", "rpg"].includes(wf) ? "memory.episode" : "memory.extract");
+            if (ex[0].enabled === false) continue;
+            const p = ex[0].params ? JSON.parse(ex[0].params) : {};
+            for (const k of ["memoryExtractionEvery", "memoryEpisodeEvery"]) if (p[k] !== undefined) expect(p[k], wf + "." + k).toBeGreaterThan(0);
         }
     });
 });

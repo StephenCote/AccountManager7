@@ -1014,7 +1014,7 @@ import Base64 from './base64.js';
 				/// (parseInt("") = NaN), which serializes to null in JSON, which
 				/// the server persists as "unset" — so on next read the field
 				/// returns null and the client falls back to the schema default
-				/// (e.g. keyframeEvery=0 typed by the user comes back as 6).
+				/// (e.g. remindEvery=0 typed by the user comes back as 6).
 				///
 				/// Skip the update AND suppress Mithril's auto-redraw while
 				/// the input is empty / mid-typing / not yet a valid number.

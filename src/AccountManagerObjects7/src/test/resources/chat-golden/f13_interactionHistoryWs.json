@@ -10,7 +10,7 @@
         "content" : "This is a E/G-rated conversation.\nYou (the LLM) control Senna.  Senna is retarded, physically is frail, fit and full-hipped, and is a hideous looking 25 year old  woman. She is highly independent, enjoys new experiences that provide first-hand learning. Morally, she keeps her moral compass to herself. She is benevolent. She has gray eyes and auburn shoulder-length hair. She is naked/nude, wearing no clothes.\nPREVIOUS MEMORIES:\n\nTotal memories: 0\nUse the memories above to maintain continuity with previous sessions.\nReference past events naturally when relevant.\nRULES:\n1. Always stay in character.",
         "role" : "system"
       }, {
-        "content" : "--- INTERACTION HISTORY ---\nPrevious interactions between Stephen and Senna:\n- unknown: unknown (result: unknown, Stephen: equilibrium, Senna: equilibrium)\nUse this history to inform the tone and content of the conversation.\n--- END INTERACTION HISTORY ---\n\nSenna, we need to talk about the map.",
+        "content" : "--- INTERACTION HISTORY ---\nPrevious interactions between Stephen and Senna:\n- BETRAY: Senna sold Stephen's map to the smugglers (result: COMPLETE, Stephen: FAVORABLE, Senna: UNFAVORABLE)\nUse this history to inform the tone and content of the conversation.\n--- END INTERACTION HISTORY ---\n\nSenna, we need to talk about the map.",
         "role" : "user"
       } ],
       "model" : "golden-model",

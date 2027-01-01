@@ -255,7 +255,7 @@ public class TestChatLibrarySeedAndPersona extends BaseTest {
 		ChatMemoryParams mp = ChatWorkflowUtil.memoryParamsFor(u, null, lib);
 		assertNotNull(mp);
 		mp.setExtractEnabled(true);
-		for (String name : new String[] {ChatUtil.MEMORY_EXTRACTION_V2, ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT}) {
+		for (String name : new String[] {ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT}) {
 			mp.set(ChatMemoryParams.P_PROMPT, name);
 			List<String> c = codes(MemoryDiagnostics.diagnose(u, lib, mp));
 			assertFalse(name + " resolves for extraction, so it is not PROMPT_NOT_FOUND: " + c, c.contains(MemoryDiagnostics.PROMPT_NOT_FOUND));

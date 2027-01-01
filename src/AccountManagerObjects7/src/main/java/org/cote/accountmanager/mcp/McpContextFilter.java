@@ -66,8 +66,6 @@ public class McpContextFilter {
 			result.getCitations().add(ctx);
 		} else if (uri != null && uri.contains("/reminder/")) {
 			result.getReminders().add(ctx);
-		} else if (uri != null && uri.contains("/keyframe/")) {
-			result.getKeyframes().add(ctx);
 		} else if (uri != null && uri.contains("/metrics/")) {
 			result.getMetrics().add(ctx);
 		} else if ("reasoning".equals(type)) {

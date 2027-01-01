@@ -41,11 +41,11 @@ public class TestMemoryExtractionPrompt extends BaseTest {
 
 	@Test
 	public void shippedResourceIsUsedWithoutAUser() {
-		MemoryExtractionPrompt v2 = MemoryExtractionPrompt.resolve(null, ChatUtil.MEMORY_EXTRACTION_V2, null, null);
-		assertNotNull("V2 resolves", v2);
-		assertEquals(MemoryExtractionPrompt.SOURCE_RESOURCE, v2.getSource());
-		assertEquals(MemoryExtractionPrompt.FORMAT_ARRAY, v2.getOutputFormat());
-		assertTrue(v2.getSystemPrompt().contains("SINGLE MOST IMPORTANT"));
+		MemoryExtractionPrompt ep = MemoryExtractionPrompt.resolve(null, ChatUtil.MEMORY_EPISODE, null, null);
+		assertNotNull("memoryEpisode resolves", ep);
+		assertEquals(MemoryExtractionPrompt.SOURCE_RESOURCE, ep.getSource());
+		assertEquals(MemoryExtractionPrompt.FORMAT_EPISODES, ep.getOutputFormat());
+		assertTrue("episode outputFormat comes from the template", ep.isEpisodes());
 
 		MemoryExtractionPrompt ma = MemoryExtractionPrompt.resolve(null, ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT, null, null);
 		assertNotNull("multi-aspect resolves", ma);
@@ -53,14 +53,17 @@ public class TestMemoryExtractionPrompt extends BaseTest {
 		assertTrue("multi-aspect outputFormat comes from the template", ma.isMultiAspect());
 
 		MemoryExtractionPrompt blank = MemoryExtractionPrompt.resolve(null, null, null, null);
-		assertNotNull("a blank name defaults to V2", blank);
-		assertEquals(ChatUtil.MEMORY_EXTRACTION_V2, blank.getName());
+		assertNotNull("a blank name defaults to multi-aspect", blank);
+		assertEquals(ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT, blank.getName());
+		assertTrue(blank.isMultiAspect());
 	}
 
 	@Test
 	public void legacyPromptNoLongerResolves() {
 		/// W0 (§11.1) removed the LEGACY prompts/ step and prompts/memoryExtraction.json with it.
 		assertNull("the removed legacy memoryExtraction prompt resolves to nothing", MemoryExtractionPrompt.resolve(null, "memoryExtraction", null, null));
+		/// W2 removed the V2 array template (promptTemplate.memoryExtractionV2.json).
+		assertNull("the removed memoryExtractionV2 template resolves to nothing", MemoryExtractionPrompt.resolve(null, "memoryExtractionV2", null, null));
 		assertNull("an unknown name resolves to nothing", MemoryExtractionPrompt.resolve(null, "noSuchExtraction-" + UUID.randomUUID(), null, null));
 	}
 
@@ -73,9 +76,10 @@ public class TestMemoryExtractionPrompt extends BaseTest {
 		assertEquals("the seeded library copy is used, not the classpath", MemoryExtractionPrompt.SOURCE_LIBRARY, ma.getSource());
 		assertTrue("the seeded copy carries outputFormat=multiAspect", ma.isMultiAspect());
 
-		MemoryExtractionPrompt v2 = MemoryExtractionPrompt.resolve(u, ChatUtil.MEMORY_EXTRACTION_V2, null, null);
-		assertEquals(MemoryExtractionPrompt.SOURCE_LIBRARY, v2.getSource());
-		assertEquals(MemoryExtractionPrompt.FORMAT_ARRAY, v2.getOutputFormat());
+		MemoryExtractionPrompt ep = MemoryExtractionPrompt.resolve(u, ChatUtil.MEMORY_EPISODE, null, null);
+		assertNotNull(ep);
+		assertEquals(MemoryExtractionPrompt.SOURCE_LIBRARY, ep.getSource());
+		assertEquals(MemoryExtractionPrompt.FORMAT_EPISODES, ep.getOutputFormat());
 	}
 
 	@Test

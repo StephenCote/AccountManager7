@@ -13,6 +13,7 @@ import org.cote.accountmanager.exceptions.ModelNotFoundException;
 import org.cote.accountmanager.exceptions.ValueException;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.ParameterList;
+import org.cote.accountmanager.io.Query;
 import org.cote.accountmanager.io.Queue;
 import org.cote.accountmanager.olio.actions.Actions;
 import org.cote.accountmanager.olio.schema.OlioFieldNames;
@@ -550,6 +551,18 @@ public class InteractionUtil {
 			case VERY_UNFAVORABLE: return -1.0;
 			default: return 0.0;
 		}
+	}
+
+	/// Restrict an olio.interaction query to the world's own interaction group (ChatWorkflowDesign Q19, "Sim filters
+	/// chat events"): chat episodes live in the user's ~/Interactions and hang off a "Conversation <oid>" event; the
+	/// simulation must never count them. Returns false when the world has no interaction group, in which case the
+	/// caller must not run the query (an unscoped query would include chat episodes).
+	public static boolean scopeToWorld(Query q, BaseRecord world) {
+		BaseRecord grp = (world != null && world.hasField(OlioFieldNames.FIELD_INTERACTIONS)) ? world.get(OlioFieldNames.FIELD_INTERACTIONS) : null;
+		Long gid = (grp != null ? grp.get(FieldNames.FIELD_ID) : null);
+		if (gid == null || gid <= 0L) return false;
+		q.field(FieldNames.FIELD_GROUP_ID, gid);
+		return true;
 	}
 
 }

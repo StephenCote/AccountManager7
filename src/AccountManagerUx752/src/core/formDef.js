@@ -5492,11 +5492,6 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
                 layout: "one",
                 label: "Remind Every"
             },
-            keyframeEvery: {
-                layout: "one",
-                label: "Keyframe Every",
-                hint: "Legacy keyframe summary cadence. 0 = disabled (recommended). Memory creation is a step of the chat workflow (Memory extraction) — edit it under Chat → Workflows."
-            },
             messageTrim: {
                 layout: "one",
                 label: "Message Trim"
@@ -5535,20 +5530,6 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
                 layout: "one",
                 label: "Compliance Check Every",
                 hint: "Evaluate every Nth response. 1=every (expensive), 3=recommended, 0=disabled."
-            },
-            gossipEnabled: {
-                layout: "one",
-                label: "Enable Gossip"
-            },
-            gossipThreshold: {
-                layout: "one",
-                label: "Gossip Threshold",
-                hint: "Minimum relevance for gossip suggestions (0.0-1.0)"
-            },
-            gossipMaxSuggestions: {
-                layout: "one",
-                label: "Gossip Max Suggestions",
-                hint: "Maximum gossip memories to suggest (1-20)"
             }
         }
     };
@@ -5565,11 +5546,6 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
                 label: "Echo Steering Temp Boost",
                 hint: "Added to temperature for one turn when echo-steering fires (0–1)."
             },
-            keyframeSkipEchoThreshold: {
-                layout: "one",
-                label: "Keyframe Skip-on-Echo",
-                hint: "Skip a keyframe extraction when segment echo exceeds this. 1.0=never skip."
-            },
             qualityEvaluatorEvery: {
                 layout: "one",
                 label: "Quality Evaluator Every",
@@ -5578,7 +5554,7 @@ import { openPromptTemplateHelp } from '../components/promptTemplateHelp.js';
             analyzeTimeout: {
                 layout: "one",
                 label: "Analyze Timeout (sec)",
-                hint: "Timeout (seconds) for background keyframe, memory-extraction and scene-description calls. 0 = built-in default (120)."
+                hint: "Timeout (seconds) for background memory-extraction and scene-description calls. 0 = built-in default (120)."
             },
             summaryWorkers: {
                 layout: "one",

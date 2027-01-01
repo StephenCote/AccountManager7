@@ -139,15 +139,14 @@ test.describe('WebSocket chirp routing — memory-extraction is not a policy vio
         expect(texts.some(t => /policy violation/i.test(t))).toBe(false);
     });
 
-    test('in-progress memory phases (keyframe, memoryExtract) render NO toast at all', async ({ page }) => {
+    test('the in-progress memory phase (memoryExtract) renders NO toast at all', async ({ page }) => {
         await page.evaluate(() => {
-            window.__injectChirp(['evalProgress', 'keyframe', '']);
             window.__injectChirp(['evalProgress', 'memoryExtract', '']);
         });
         // Give any (incorrect) toast a chance to render, then assert none did.
         await page.waitForTimeout(1000);
         const texts = await page.evaluate(() => window.__toastTexts.slice());
-        expect(texts, 'in-progress phases must not toast (they drive the bg activity indicator)').toEqual([]);
+        expect(texts, 'the in-progress phase must not toast (it drives the bg activity indicator)').toEqual([]);
     });
 
     test('a genuine policyEvent is handled by the policy branch — not the progress branch — and does not crash the app', async ({ page }) => {

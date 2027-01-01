@@ -186,23 +186,9 @@ public class MemoryService {
 
 		boolean deleted = IOSystem.getActiveContext().getAccessPoint().delete(user, rec);
 		if (deleted && conversationId != null && !conversationId.isEmpty()) {
-			resetLastKeyframeAt(user, conversationId);
+			org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.resetMemoryMarker(user, conversationId);
 		}
 		return Response.status(deleted ? 200 : 404).entity(deleted).build();
-	}
-
-	private void resetLastKeyframeAt(BaseRecord user, String chatConfigObjectId) {
-		try {
-			BaseRecord cfg = findByObjectId(user, "olio.llm.chatConfig", chatConfigObjectId);
-			if (cfg != null) {
-				cfg.setValue("lastKeyframeAt", 0);
-				IOSystem.getActiveContext().getAccessPoint().update(user, cfg.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastKeyframeAt" }));
-				logger.info("Reset lastKeyframeAt for chatConfig " + chatConfigObjectId);
-			}
-		} catch (Exception e) {
-			logger.warn("Failed to reset lastKeyframeAt: " + e.getMessage());
-		}
 	}
 
 	@RolesAllowed({"admin","user"})
@@ -291,6 +277,12 @@ public class MemoryService {
 		Chat chat = ChatUtil.getChat(user, chatReq, false);
 		if (chat == null) {
 			return Response.status(500).entity("{\"error\":\"Failed to initialize Chat\"}").build();
+		}
+
+		/// Resume from, and advance, the session's memory.extract step marker (workflowInstance.state), not a Chat-local one.
+		org.cote.accountmanager.olio.llm.MemoryMarkerStore marker = org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil.extractionMarker(user, chatRequestObjectId);
+		if (marker != null) {
+			chat.setMemoryMarkerStore(marker);
 		}
 
 		try {

@@ -54,7 +54,7 @@ public final class MemoryFormatter {
 
 		/// Display text — content if present, else summary, else "".
 		/// Content first because stored summaries are a fixed-length cut of the content
-		/// (Chat.truncateToSentence: 100 chars for extracted memories, 200 for keyframes,
+		/// (Chat.truncateToSentence: 100 chars for extracted and episode memories,
 		/// often ending in "..."), and retrieveRelevantMemories budgets on content length,
 		/// so injecting content makes what is sent match what was counted.
 		public String displayText() {

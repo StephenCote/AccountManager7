@@ -30,13 +30,19 @@ public class ChatMemoryParams {
 	public static final String P_MIN_SIMILARITY = "memoryRecallMinSimilarity";
 	public static final String P_INJECTION_STYLE = "memoryInjectionStyle";
 	public static final String P_RECALL_IN_SYSTEM = "memoryRecallInSystemPrompt";
+	/// W2: recency of a memory linked to an episode of THIS conversation is measured in episodes, not minutes; its
+	/// weight reaches ~0.63 after this many later episodes. Wall-clock (P_HALF_LIFE) applies to the rest.
+	public static final String P_EPISODE_HALF_LIFE = "memoryRecencyHalfLifeEpisodes";
 
 	public static final String P_EVERY = "memoryExtractionEvery";
 	public static final String P_SKIP_ECHO = "memorySkipEchoThreshold";
 	public static final String P_PROMPT = "memoryExtractionPrompt";
-	public static final String P_MAX_PER_SEGMENT = "memoryExtractionMaxPerSegment";
 	public static final String P_TYPES = "memoryExtractionTypes";
 	public static final String P_MAX_CONVERSATION = "maxConversationMemories";
+	/// W2 memory.episode params, carried here only so status / diagnostics can describe an episode workflow.
+	public static final String P_EPISODE_EVERY = "memoryEpisodeEvery";
+	public static final String P_EPISODE_PROMPT = "memoryEpisodePrompt";
+	public static final int DEFAULT_EPISODE_EVERY = 6;
 
 	private static final Map<String, Object> RECALL_DEFAULTS;
 	private static final Map<String, Object> EXTRACT_DEFAULTS;
@@ -50,12 +56,12 @@ public class ChatMemoryParams {
 		r.put(P_MIN_SIMILARITY, DEFAULT_RECALL_MIN_SIMILARITY);
 		r.put(P_INJECTION_STYLE, "systemSection");
 		r.put(P_RECALL_IN_SYSTEM, false);
+		r.put(P_EPISODE_HALF_LIFE, 2.0);
 		RECALL_DEFAULTS = Collections.unmodifiableMap(r);
 		Map<String, Object> e = new LinkedHashMap<>();
 		e.put(P_EVERY, 5);
 		e.put(P_SKIP_ECHO, 0.7);
 		e.put(P_PROMPT, ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT);
-		e.put(P_MAX_PER_SEGMENT, 1);
 		e.put(P_TYPES, "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT");
 		e.put(P_MAX_CONVERSATION, 100);
 		EXTRACT_DEFAULTS = Collections.unmodifiableMap(e);
@@ -67,6 +73,12 @@ public class ChatMemoryParams {
 	private final Map<String, Object> values = new LinkedHashMap<>();
 	private boolean recallEnabled = true;
 	private boolean extractEnabled = true;
+	/// Set by the memory.relationship step: the relationship is derived from the episodes, so recall drops its
+	/// RELATIONSHIP budget slice (RELATIONSHIP memories still compete for the remaining budget).
+	private boolean relationshipDerived = false;
+	/// The workflow records episodes (memory.episode step present and enabled): memories are created by the episode
+	/// pass, not by memory.extract. Only status / diagnostics read it; the episode step drives itself.
+	private boolean episodeEnabled = false;
 
 	public ChatMemoryParams() {
 		values.putAll(RECALL_DEFAULTS);
@@ -83,6 +95,21 @@ public class ChatMemoryParams {
 	/// Replaces chatConfig.extractMemories.
 	public boolean isExtractEnabled() { return extractEnabled; }
 	public void setExtractEnabled(boolean extractEnabled) { this.extractEnabled = extractEnabled; }
+	public boolean isRelationshipDerived() { return relationshipDerived; }
+	public boolean isEpisodeEnabled() { return episodeEnabled; }
+	/// Recall drops its RELATIONSHIP 0.40 slice only when the relationship is derived AND memory.episode produces the
+	/// episodes it is derived from; with memory.extract alone (generalChat, behavioral, coding) nothing replaces it.
+	public boolean dropsRelationshipSlice() { return relationshipDerived && episodeEnabled; }
+	public void setEpisodeEnabled(boolean episodeEnabled) { this.episodeEnabled = episodeEnabled; }
+	public int getEpisodeEvery() {
+		Object v = values.get(P_EPISODE_EVERY);
+		return (v instanceof Number) ? ((Number) v).intValue() : DEFAULT_EPISODE_EVERY;
+	}
+	public String getEpisodePrompt() {
+		String p = getString(P_EPISODE_PROMPT);
+		return (p == null || p.isBlank()) ? ChatUtil.MEMORY_EPISODE : p;
+	}
+	public void setRelationshipDerived(boolean relationshipDerived) { this.relationshipDerived = relationshipDerived; }
 
 	/// Unknown names are kept (a step may carry params this class does not read); known names are coerced to the
 	/// default's type so a JSON integer for a double param (or "5" from a form) still reads correctly.
@@ -106,6 +133,7 @@ public class ChatMemoryParams {
 		Map<String, Object> m = new LinkedHashMap<>(values);
 		m.put("recallEnabled", recallEnabled);
 		m.put("extractEnabled", extractEnabled);
+		m.put("relationshipDerived", relationshipDerived);
 		return m;
 	}
 

@@ -32,11 +32,6 @@
 			"name": "hasMetrics",
 			"type": "boolean",
 			"ephemeral": true
-		},
-		{
-			"name": "hasKeyframe",
-			"type": "boolean",
-			"ephemeral": true
 		}
 	]
 }

@@ -96,7 +96,7 @@ public class TestChatDuelLong extends BaseTest {
 	private static final String CHAT_MODEL =
 			System.getProperty("duel.chatModel", "qwen3:8b");
 
-	/// Analyze model for memory extraction / keyframe / etc.
+	/// Analyze model for memory extraction / etc.
 	private static final String ANALYZE_MODEL =
 			System.getProperty("duel.analyzeModel", "qwen3:8b");
 
@@ -124,18 +124,10 @@ public class TestChatDuelLong extends BaseTest {
 	/// prune=true marks older as pruned, they're dropped from the wire
 	/// payload but kept in memory for extraction. 20 (default) means about
 	/// 10 turns of recent context survive, the rest go through the
-	/// memory/keyframe pipeline. Lower = stresses the prune-and-retrieve
+	/// memory pipeline. Lower = stresses the prune-and-retrieve
 	/// loop harder. Higher = fewer prunes.
 	private static final int OPT_MESSAGE_TRIM =
 			Integer.parseInt(System.getProperty("duel.messageTrim", "20"));
-
-	/// keyframeEvery: legacy OUTCOME-summary cadence. Post
-	/// MemoryKeyframeDecouplingPlan this is now independent of memory
-	/// extraction. Default 0 in the duel (disabled) so the duel exercises
-	/// ONLY the new memory pipeline. Set to a positive number to also
-	/// exercise the legacy keyframe summary path.
-	private static final int OPT_KEYFRAME_EVERY =
-			Integer.parseInt(System.getProperty("duel.keyframeEvery", "0"));
 
 	/// memoryExtractionEvery: number of messages between automatic memory
 	/// extractions when extractMemories is true. Default 5 mirrors the
@@ -145,8 +137,7 @@ public class TestChatDuelLong extends BaseTest {
 			Integer.parseInt(System.getProperty("duel.memoryExtractionEvery", "5"));
 
 	/// memorySkipEchoThreshold: skip memory extraction when the segment
-	/// is itself an echo. Independent of keyframeSkipEchoThreshold so
-	/// memory and keyframe gates can be tuned separately.
+	/// is itself an echo. Applies to memory extraction only.
 	private static final double OPT_MEMORY_SKIP_ECHO_THRESHOLD =
 			Double.parseDouble(System.getProperty("duel.memorySkipEchoThreshold", "-1"));
 
@@ -165,16 +156,10 @@ public class TestChatDuelLong extends BaseTest {
 
 	/// Phase 3 (ConversationQualityPlan): memoryExtractionPrompt
 	/// override. Defaults to memoryExtractionMultiAspect so the test
-	/// exercises the new typed-aspect path. Set to "memoryExtractionV2"
-	/// to compare against the prior single-memory path.
+	/// exercises the new typed-aspect path. (The V2 array
+	/// prompt was removed in Chat Workflow W2.)
 	private static final String OPT_MEMORY_EXTRACTION_PROMPT =
 			System.getProperty("duel.memoryExtractionPrompt", "memoryExtractionMultiAspect");
-
-	/// Phase 3 (ConversationQualityPlan): keyframe skip-on-echo
-	/// threshold override. Negative = use schema default; 1.0 = never
-	/// skip. Allows isolated before/after comparison.
-	private static final double OPT_KEYFRAME_SKIP_ECHO_THRESHOLD =
-			Double.parseDouble(System.getProperty("duel.keyframeSkipEchoThreshold", "-1"));
 
 	/// Phase 2 (ConversationQualityPlan): retrieval-scoring overrides.
 	/// Negative = use schema defaults. 0 disables the recency penalty;
@@ -428,7 +413,7 @@ public class TestChatDuelLong extends BaseTest {
 				/// every message (system, user, assistant) and every chat
 				/// option that was set on the wire — what you'd actually
 				/// send to Ollama. Useful for verifying template substitution,
-				/// MCP block injection (reminders/keyframes/memories), prune
+				/// MCP block injection (reminders/memories), prune
 				/// markers, and response content.
 				logger.info("[DUEL] === Full conversation reqA (" + convIdA + ") ===");
 				logger.info(reqA.toFullString());
@@ -443,8 +428,8 @@ public class TestChatDuelLong extends BaseTest {
 				logger.info("[DUEL] === Per-message readout reqB (" + convIdB + ") ===");
 				dumpMessages(reqB, usrName, sysName);
 
-				/// Async keyframe/interaction/memory-extraction pipelines were
-				/// spawned via flushPendingKeyframe in runOneTurn. Drain by
+				/// Async memory-extraction pipelines were
+				/// spawned via flushPendingMemory in runOneTurn. Drain by
 				/// polling memory counts every 5s until they stabilize for
 				/// 3 consecutive checks (15s of no growth), or until
 				/// ASYNC_DRAIN_SECONDS elapses. This catches slow extraction
@@ -535,24 +520,12 @@ public class TestChatDuelLong extends BaseTest {
 						logger.warn("[DUEL] handleResponse failed: " + he.getMessage());
 					}
 
-					/// IMPORTANT: production ChatListener.oncomplete is what
-					/// triggers flushPendingKeyframe and flushPendingInteraction
-					/// after each turn. Our DuelStreamListener is a minimal
-					/// CountDownLatch wrapper and doesn't flush. Without these
-					/// calls, the keyframe pipeline (and the memory-extraction
-					/// pipeline that consumes keyframes) never runs, so the
-					/// prune+memory-recall loop only exercises prune. The
-					/// flushes spawn CompletableFutures that run extraction
-					/// async — sleep briefly to give them a chance to land
-					/// before the next turn fires retrieveRelevantMemories.
-					try { chat.flushPendingKeyframe(req); }
-					catch (Exception fe) { logger.warn("[DUEL] flushPendingKeyframe failed: " + fe.getMessage()); }
+					/// IMPORTANT: our DuelStreamListener is a minimal CountDownLatch wrapper and does not run the production
+					/// post-turn workflow steps (the keyframe / interaction pipelines were removed in Chat Workflow W2).
 					/// Memory extraction is its own deferred pipeline (memory.extract step in production): flush it too, or the
 					/// trigger fires every N messages and nothing is ever extracted (0 memories, measured 2026-12-31).
 					try { chat.flushPendingMemory(req); }
 					catch (Exception fe) { logger.warn("[DUEL] flushPendingMemory failed: " + fe.getMessage()); }
-					try { chat.flushPendingInteraction(req); }
-					catch (Exception fe) { logger.warn("[DUEL] flushPendingInteraction failed: " + fe.getMessage()); }
 
 					List<OpenAIMessage> msgs = req.getMessages();
 					String last = msgs.isEmpty() ? null
@@ -818,12 +791,8 @@ public class TestChatDuelLong extends BaseTest {
 			cfg.set("prune", true);
 			cfg.set("messageTrim", OPT_MESSAGE_TRIM);
 			cfg.set("rating", ESRBEnumType.E);
-			cfg.set("keyframeEvery", OPT_KEYFRAME_EVERY);
 			if (OPT_ECHO_SUPPRESSION_THRESHOLD >= 0.0) {
 				cfg.set("echoSuppressionThreshold", OPT_ECHO_SUPPRESSION_THRESHOLD);
-			}
-			if (OPT_KEYFRAME_SKIP_ECHO_THRESHOLD >= 0.0) {
-				cfg.set("keyframeSkipEchoThreshold", OPT_KEYFRAME_SKIP_ECHO_THRESHOLD);
 			}
 			/// Chat Workflow: the memory.* settings are step params now; duelMemoryParams() hands them to each Chat.
 			if (OPT_QUALITY_EVALUATOR_EVERY >= 0) {

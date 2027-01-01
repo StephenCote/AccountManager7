@@ -488,7 +488,7 @@ public class WebSocketService  extends HttpServlet implements IChatHandler {
 		msg.getChirps().addAll(Arrays.asList(chirps));
 		if(sync) {
 			/// Synchronize on session — Jakarta WebSocket BasicRemote is not thread-safe.
-			/// Background threads (keyframe, compliance, interaction, auto-title, memory)
+			/// Background threads (compliance, auto-title, memory extract/episode)
 			/// can fire chirps concurrently, causing TEXT_FULL_WRITING IllegalStateException.
 			synchronized(session) {
 				if (!session.isOpen()) {

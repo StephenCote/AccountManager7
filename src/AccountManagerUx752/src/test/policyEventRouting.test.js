@@ -81,12 +81,11 @@ describe('LLMConnector.handleEvalProgress behavior', () => {
     });
     afterEach(() => { vi.restoreAllMocks(); LLMConnector.setBgActivity(null, null); });
 
-    it('keyframe drives the bgActivity indicator and does NOT toast', () => {
+    /// The keyframe pipeline was removed (ChatWorkflowDesign §4.11); a stray legacy phase is a no-op.
+    it('a legacy keyframe phase is ignored: no bgActivity, no toast', () => {
         LLMConnector.handleEvalProgress('keyframe', '');
-        expect(LLMConnector.bgActivity).toEqual({ icon: 'psychology', label: 'Memorizing conversation…' });
-        expect(toastCalls.filter(t => t.level === 'warn')).toHaveLength(0);
-        LLMConnector.handleEvalProgress('keyframeDone', '');
         expect(LLMConnector.bgActivity).toBeNull();
+        expect(toastCalls).toHaveLength(0);
     });
 
     it('memoryExtract sets bgActivity(neurology); it never emits a policy-violation warn', () => {

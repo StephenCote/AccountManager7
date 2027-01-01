@@ -18,16 +18,19 @@ import org.cote.accountmanager.schema.FieldNames;
 /// (A third, LEGACY step that read olio/llm/prompts/<name>.json was removed in W0, ChatWorkflowDesign §11.1:
 /// it resolved only for "memoryExtraction", a name nothing sets.)
 ///
-/// The response parser is chosen by the template's outputFormat ("multiAspect" or "array"), so a customized
-/// copy saved under another name still parses correctly. A template with no outputFormat (a library copy seeded
-/// before the field existed, or a legacy resource) falls back to the name: memoryExtractionMultiAspect means
-/// multiAspect, anything else means array — the behaviour before this change.
+/// The response parser is chosen by the template's outputFormat ("multiAspect", "episodes", or the retired "array"),
+/// so a customized copy saved under another name still parses correctly. A template with no outputFormat (a library
+/// copy seeded before the field existed) falls back to the name: memoryExtractionMultiAspect means multiAspect,
+/// memoryEpisode means episodes, anything else means array — which memory.extract refuses since W2 (the V2 array
+/// extraction was removed; ChatWorkflowDesign §10.1).
 public class MemoryExtractionPrompt {
 
 	private static final Logger logger = LogManager.getLogger(MemoryExtractionPrompt.class);
 
 	public static final String FORMAT_ARRAY = "array";
 	public static final String FORMAT_MULTI_ASPECT = "multiAspect";
+	/// The memory.episode step's combined episodes + memories object (promptTemplate.memoryEpisode).
+	public static final String FORMAT_EPISODES = "episodes";
 
 	public static final String SOURCE_LIBRARY = "library";
 	public static final String SOURCE_RESOURCE = "resource";
@@ -49,10 +52,11 @@ public class MemoryExtractionPrompt {
 	public String getOutputFormat() { return outputFormat; }
 	public String getSource() { return source; }
 	public boolean isMultiAspect() { return FORMAT_MULTI_ASPECT.equalsIgnoreCase(outputFormat); }
+	public boolean isEpisodes() { return FORMAT_EPISODES.equalsIgnoreCase(outputFormat); }
 
 	/// Null when no step yields a non-blank system prompt. user may be null (skips the library step).
 	public static MemoryExtractionPrompt resolve(BaseRecord user, String promptName, BaseRecord promptConfig, BaseRecord chatConfig) {
-		if (promptName == null || promptName.isBlank()) promptName = ChatUtil.MEMORY_EXTRACTION_V2;
+		if (promptName == null || promptName.isBlank()) promptName = ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT;
 
 		/// 1. Library
 		if (user != null) {
@@ -100,10 +104,14 @@ public class MemoryExtractionPrompt {
 		}
 		catch (Exception e) { /* treat as unset */ }
 		if (f == null || f.isBlank()) return defaultFormat(promptName);
-		return FORMAT_MULTI_ASPECT.equalsIgnoreCase(f.trim()) ? FORMAT_MULTI_ASPECT : FORMAT_ARRAY;
+		if (FORMAT_MULTI_ASPECT.equalsIgnoreCase(f.trim())) return FORMAT_MULTI_ASPECT;
+		if (FORMAT_EPISODES.equalsIgnoreCase(f.trim())) return FORMAT_EPISODES;
+		return FORMAT_ARRAY;
 	}
 
 	static String defaultFormat(String promptName) {
-		return ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT.equals(promptName) ? FORMAT_MULTI_ASPECT : FORMAT_ARRAY;
+		if (ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT.equals(promptName)) return FORMAT_MULTI_ASPECT;
+		if (ChatUtil.MEMORY_EPISODE.equals(promptName)) return FORMAT_EPISODES;
+		return FORMAT_ARRAY;
 	}
 }

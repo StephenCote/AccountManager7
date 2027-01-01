@@ -62,19 +62,6 @@ public class TestMcpContextFilter extends BaseTest {
 	}
 
 	@Test
-	public void TestCategorizeKeyframes() {
-		logger.info("TestCategorizeKeyframes");
-
-		String content = "<mcp:context type=\"resource\" uri=\"am7://keyframe/scene-1\" ephemeral=\"true\">keyframe data</mcp:context>";
-		McpContextFilter filter = new McpContextFilter();
-
-		McpFilterResult result = filter.filter(content);
-
-		assertNotNull("Result should not be null", result);
-		assertEquals("Should have 1 keyframe", 1, result.getKeyframes().size());
-	}
-
-	@Test
 	public void TestCategorizeMetrics() {
 		logger.info("TestCategorizeMetrics");
 
@@ -191,7 +178,6 @@ public class TestMcpContextFilter extends BaseTest {
 		assertEquals("Content should be unchanged", content, result.getContent());
 		assertTrue("No citations", result.getCitations().isEmpty());
 		assertTrue("No reminders", result.getReminders().isEmpty());
-		assertTrue("No keyframes", result.getKeyframes().isEmpty());
 		assertTrue("No metrics", result.getMetrics().isEmpty());
 		assertTrue("No reasoning", result.getReasoning().isEmpty());
 	}

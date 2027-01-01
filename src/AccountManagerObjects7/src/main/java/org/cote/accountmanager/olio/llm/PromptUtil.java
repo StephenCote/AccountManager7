@@ -30,70 +30,31 @@ public class PromptUtil {
 
 	private static SecureRandom rand = new SecureRandom();
 
-	/// Thread-local memory context set by Chat.java before template processing.
-	/// Consumed and cleared by buildMemoryReplacements().
-	private static final ThreadLocal<String> pendingMemoryContext = new ThreadLocal<>();
-	private static final ThreadLocal<String> pendingMemoryRelationship = new ThreadLocal<>();
-	private static final ThreadLocal<String> pendingMemoryFacts = new ThreadLocal<>();
-	private static final ThreadLocal<String> pendingMemoryDecisions = new ThreadLocal<>();
-	private static final ThreadLocal<String> pendingMemoryEmotions = new ThreadLocal<>();
-	private static final ThreadLocal<String> pendingMemoryLastSession = new ThreadLocal<>();
-	private static final ThreadLocal<Integer> pendingMemoryCount = new ThreadLocal<>();
-
-	public static void setMemoryContext(String memoryContext) {
-		pendingMemoryContext.set(memoryContext);
-	}
-
-	public static void setMemoryRelationship(String value) {
-		pendingMemoryRelationship.set(value);
-	}
-
-	public static void setMemoryFacts(String value) {
-		pendingMemoryFacts.set(value);
-	}
-
-	public static void setMemoryDecisions(String value) {
-		pendingMemoryDecisions.set(value);
-	}
-
-	public static void setMemoryEmotions(String value) {
-		pendingMemoryEmotions.set(value);
-	}
-
-	public static void setMemoryLastSession(String value) {
-		pendingMemoryLastSession.set(value);
-	}
-
-	public static void setMemoryCount(int count) {
-		pendingMemoryCount.set(count);
-	}
-
-	/// Drop any memory token values set on this thread and not yet consumed. The workflow engine calls it at the end of
-	/// every PRE phase (a turn ended by a slash command, or prompt.compose with memoryTokens off, would otherwise leave
-	/// them for the next request served by this pooled thread).
-	public static void clearMemoryThreadLocals() {
-		pendingMemoryContext.remove();
-		pendingMemoryRelationship.remove();
-		pendingMemoryFacts.remove();
-		pendingMemoryDecisions.remove();
-		pendingMemoryEmotions.remove();
-		pendingMemoryLastSession.remove();
-		pendingMemoryCount.remove();
-	}
+	/// ${memory.*} token values are passed explicitly as a MemoryTokens (W2; the memory ThreadLocals that used to live
+	/// here are gone). A call without one resolves every ${memory.*} token blank.
 	
 	public static String composeTemplate(List<String> list) {
 		return list.stream().collect(Collectors.joining(System.lineSeparator()));
 	}
 
 	public static String getSystemChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig) {
-		return getChatPromptTemplate(promptConfig, chatConfig, ((List<String>)promptConfig.get(Chat.systemRole)).stream().collect(Collectors.joining(System.lineSeparator())));
+		return getSystemChatPromptTemplate(promptConfig, chatConfig, null);
+	}
+	public static String getSystemChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig, MemoryTokens memory) {
+		return getChatPromptTemplate(promptConfig, chatConfig, ((List<String>)promptConfig.get(Chat.systemRole)).stream().collect(Collectors.joining(System.lineSeparator())), false, memory);
 	}
 	public static String getUserChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig) {
-		return getChatPromptTemplate(promptConfig, chatConfig, ((List<String>)promptConfig.get(Chat.userRole)).stream().collect(Collectors.joining(System.lineSeparator())), true);
+		return getUserChatPromptTemplate(promptConfig, chatConfig, null);
+	}
+	public static String getUserChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig, MemoryTokens memory) {
+		return getChatPromptTemplate(promptConfig, chatConfig, ((List<String>)promptConfig.get(Chat.userRole)).stream().collect(Collectors.joining(System.lineSeparator())), true, memory);
 	}
 
 	public static String getAssistChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig) {
-		return getChatPromptTemplate(promptConfig, chatConfig, ((List<String>)promptConfig.get(Chat.assistantRole)).stream().collect(Collectors.joining(System.lineSeparator())), true);
+		return getAssistChatPromptTemplate(promptConfig, chatConfig, null);
+	}
+	public static String getAssistChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig, MemoryTokens memory) {
+		return getChatPromptTemplate(promptConfig, chatConfig, ((List<String>)promptConfig.get(Chat.assistantRole)).stream().collect(Collectors.joining(System.lineSeparator())), true, memory);
 	}
 	
 	public static String getSystemNarrateTemplate(BaseRecord promptConfig, BaseRecord chatConfig) {
@@ -187,6 +148,10 @@ public class PromptUtil {
 	}
 	
 	public static String getChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig, String templ, boolean firstPerson) {
+		return getChatPromptTemplate(promptConfig, chatConfig, templ, firstPerson, null);
+	}
+
+	public static String getChatPromptTemplate(BaseRecord promptConfig, BaseRecord chatConfig, String templ, boolean firstPerson, MemoryTokens memory) {
 		if(promptConfig == null && chatConfig == null) {
 			logger.warn("Both prompt configuration and chat configuration are null");
 			return templ;
@@ -197,6 +162,7 @@ public class PromptUtil {
 		}
 
 	    PromptBuilderContext ctx = new PromptBuilderContext(promptConfig, chatConfig, templ, firstPerson);
+	    ctx.memoryTokens = memory;
 
 	    // === TEMPLATE REPLACEMENT PIPELINE ===
 	    // Stages MUST execute in this order due to data dependencies:
@@ -309,27 +275,14 @@ public class PromptUtil {
 	}
 
 	private static void buildMemoryReplacements(PromptBuilderContext ctx) {
-		// Consume thread-local memory context set by Chat.java
-		String memCtx = pendingMemoryContext.get();
-		if (memCtx != null) {
-			ctx.memoryContext = memCtx;
-			pendingMemoryContext.remove();
-		}
-
-		// Consume categorized memory thread-locals
-		String relationship = pendingMemoryRelationship.get();
-		String facts = pendingMemoryFacts.get();
-		String decisions = pendingMemoryDecisions.get();
-		String emotions = pendingMemoryEmotions.get();
-		String lastSession = pendingMemoryLastSession.get();
-		Integer count = pendingMemoryCount.get();
-
-		pendingMemoryRelationship.remove();
-		pendingMemoryFacts.remove();
-		pendingMemoryDecisions.remove();
-		pendingMemoryEmotions.remove();
-		pendingMemoryLastSession.remove();
-		pendingMemoryCount.remove();
+		MemoryTokens m = ctx.memoryTokens != null ? ctx.memoryTokens : MemoryTokens.EMPTY;
+		if (m.getContext() != null) ctx.memoryContext = m.getContext();
+		String relationship = m.getRelationship();
+		String facts = m.getFacts();
+		String decisions = m.getDecisions();
+		String emotions = m.getEmotions();
+		String lastSession = m.getLastSession();
+		Integer count = m.getCount();
 
 		ctx.replace(TemplatePatternEnumType.MEMORY_CONTEXT, ctx.memoryContext != null ? ctx.memoryContext : "");
 		ctx.replace(TemplatePatternEnumType.MEMORY_RELATIONSHIP, relationship != null ? relationship : "");

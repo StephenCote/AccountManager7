@@ -24,7 +24,7 @@ public final class AsyncLLMSlotRegistry {
 	}
 
 	/// `kind` is recorded into the slot marker for diagnostics (e.g.,
-	/// "keyframe", "compliance"). Returns true if the caller now holds
+	/// "episode", "compliance"). Returns true if the caller now holds
 	/// the slot.
 	public boolean tryAcquire(String key, String kind, long nowMs) {
 		if (key == null) return true; // null key = ungated

@@ -42,6 +42,18 @@
 			"baseModel": "olio.llm.promptConfig",
 			"type": "model",
 			"foreign": true
+		},
+		{
+			"name": "messageStart",
+			"type": "int",
+			"allowNull": true,
+			"description": "First message index (inclusive) this chunk was embedded from. 0 on chunks written before incremental vectorization (R3)."
+		},
+		{
+			"name": "messageEnd",
+			"type": "int",
+			"allowNull": true,
+			"description": "Message index (exclusive) this chunk was embedded through. 0 = written before R3; such a store is rebuilt once."
 		}
 	]
 }

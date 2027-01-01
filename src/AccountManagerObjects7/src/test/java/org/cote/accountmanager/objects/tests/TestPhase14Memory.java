@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.cote.accountmanager.factory.Factory;
 import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.ParameterList;
+import org.cote.accountmanager.olio.llm.MemoryTokens;
 import org.cote.accountmanager.olio.llm.PromptUtil;
 import org.cote.accountmanager.olio.llm.TemplatePatternEnumType;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
@@ -267,16 +268,25 @@ public class TestPhase14Memory extends BaseTest {
 		assertFalse("No unreplaced tokens should remain", replaced.contains("${memory."));
 	}
 
-	// --- Group E: PromptUtil thread-local setters ---
+	// --- Group E: MemoryTokens passed explicitly to PromptUtil (replaced the thread-local setters in W2) ---
 
 	@Test
-	public void testPromptUtilMemoryDecisionsThreadLocal() {
-		PromptUtil.setMemoryDecisions("Decided to go north; Chose diplomacy over combat");
-	}
+	public void testPromptUtilMemoryDecisionsAndEmotionsTokens() {
+		try {
+			BaseRecord cfg = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG);
+			BaseRecord pcfg = RecordFactory.newInstance(OlioModelNames.MODEL_PROMPT_CONFIG);
+			MemoryTokens tokens = new MemoryTokens(null, null, null,
+				"Decided to go north; Chose diplomacy over combat",
+				"Grief over father's death; Joy at reunion", null, 0);
+			String out = PromptUtil.getChatPromptTemplate(pcfg, cfg, "Decisions: ${memory.decisions} | Emotions: ${memory.emotions}", false, tokens);
+			assertEquals("Decisions: Decided to go north; Chose diplomacy over combat | Emotions: Grief over father's death; Joy at reunion", out);
 
-	@Test
-	public void testPromptUtilMemoryEmotionsThreadLocal() {
-		PromptUtil.setMemoryEmotions("Grief over father's death; Joy at reunion");
+			/// No tokens: the memory tokens resolve to empty, never left unreplaced
+			String empty = PromptUtil.getChatPromptTemplate(pcfg, cfg, "D:${memory.decisions}|E:${memory.emotions}", false, null);
+			assertEquals("D:|E:", empty);
+		} catch (Exception e) {
+			fail("Exception: " + e.getMessage());
+		}
 	}
 
 	// --- Group F: New chatConfig fields ---

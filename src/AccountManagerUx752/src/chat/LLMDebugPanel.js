@@ -337,6 +337,26 @@ function contextSummaryControls(info) {
     ];
 }
 
+/// The last turn's short-term recall context (ChatWorkflowDesign §4.11): the wire-only note the memory.timeline step
+/// injected before the last user message, and the memory.relationship step's derived lines. info.timelineNote =
+/// { note, entries } and info.relationship = { lines, valence } (chat/chatTimeline.js); each part hides when absent.
+function recallContextView(info) {
+    let tn = info.timelineNote && info.timelineNote.note ? info.timelineNote : null;
+    let rel = info.relationship && Array.isArray(info.relationship.lines) && info.relationship.lines.length ? info.relationship : null;
+    if (!tn && !rel) return null;
+    return [
+        tn ? [
+            m("div", { class: SECTION + " mt-3" }, "Timeline note" + (tn.entries != null ? " (" + tn.entries + (tn.entries === 1 ? " entry)" : " entries)") : "")),
+            m("div", { class: "whitespace-pre-wrap rounded bg-gray-50 dark:bg-gray-800 px-2 py-1 text-gray-700 dark:text-gray-300", "data-testid": "debug-timeline-note" }, tn.note)
+        ] : null,
+        rel ? [
+            m("div", { class: SECTION + " mt-3" }, "Relationship" + (rel.valence != null ? " (valence " + rel.valence + ")" : "")),
+            m("ul", { class: "list-disc pl-4 text-gray-700 dark:text-gray-300", "data-testid": "debug-relationship-lines" },
+                rel.lines.map(function(l) { return m("li", l); }))
+        ] : null
+    ];
+}
+
 function sessionView(vnode) {
     let info = vnode.attrs.info || {};
     let rows = sessionRows(info);
@@ -357,6 +377,7 @@ function sessionView(vnode) {
             info.onToggleMcp ? toggleRow(!!info.showMcp, "Show MCP context in chat", "Hide MCP context in chat", "Show MCP context in chat", "mcp", info.onToggleMcp) : null
         ]) : null,
         contextSummaryControls(info),
+        recallContextView(info),
         info.onExtractMemories && info.canExtract ? m("div", { class: "mt-3 flex items-center gap-2" }, [
             m("button", {
                 class: "flex items-center gap-1 px-2 py-0.5 rounded border dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50",
@@ -414,7 +435,8 @@ const LLMDebugPanel = {
      * One chat's LLM details: attrs.info = { sessionId (chatRequest objectId), requestId (session objectId),
      * name, model, rating, chatConfigName, promptConfigName, promptTemplateName, contextType,
      * hideThoughts, onToggleThoughts, showMcp, onToggleMcp, summarizing, contextRefs,
-     * onCancelSummarize(objectId|null), onRetrySummarize(objectId), canExtract, extracting, onExtractMemories }.
+     * onCancelSummarize(objectId|null), onRetrySummarize(objectId), canExtract, extracting, onExtractMemories,
+     * timelineNote {note, entries}|null, relationship {lines, valence}|null }.
      * Controls render only when their callback is present (the App Panel passes a callback-free snapshot).
      */
     SessionView: {

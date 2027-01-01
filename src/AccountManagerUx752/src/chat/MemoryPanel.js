@@ -8,6 +8,7 @@ import { page } from '../core/pageClient.js';
 import { am7client } from '../core/am7client.js';
 import { applicationPath } from '../core/config.js';
 import { LLMConnector } from './LLMConnector.js';
+import { normalizeTimeline, repliesAgoLabel, typeGroupClass, typeLabel, outcomeLabel } from './chatTimeline.js';
 
 // ── State ────────────────────────────────────────────────────────────
 
@@ -31,6 +32,12 @@ let _viewMode = "pair";
 let _characterMemories = null;
 let _characterLoading = false;
 let _memoryCount = 0;
+/// "memories" (default) | "timeline" — this conversation's episodes (ChatWorkflowDesign §4.11).
+let _pane = "memories";
+let _timeline = null;          // normalizeTimeline() result for _timelineOid
+let _timelineOid = null;
+let _timelineLoading = false;
+let _timelineUnavailable = false;
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -42,7 +49,8 @@ const MEMORY_TYPES = [
     { id: "DECISION", label: "Decision", icon: "gavel" },
     { id: "DISCOVERY", label: "Discovery", icon: "explore" },
     { id: "INSIGHT", label: "Insight", icon: "psychology" },
-    { id: "OUTCOME", label: "Outcome", icon: "flag" }
+    // OUTCOME is retired (ChatWorkflowDesign W2 item 7): kept so existing OUTCOME rows still show their icon, never offered for new memories.
+    { id: "OUTCOME", label: "Outcome", icon: "flag", retired: true }
 ];
 
 function memoryTypeIcon(type) {
@@ -125,6 +133,43 @@ async function loadCharacterMemories(personObjectId) {
     }
     _characterLoading = false;
     m.redraw();
+}
+
+/// This conversation's interaction timeline (GET /rest/chat/workflow/session/{oid}/interactions), oldest → newest.
+/// A non-200 (404 when the server has no timeline for it, 403 when the caller may not read it) is "unavailable".
+async function loadTimeline() {
+    let oid = _chatRequestObjectId;
+    if (!oid) { _timeline = null; _timelineOid = null; _timelineUnavailable = true; m.redraw(); return; }
+    _timelineOid = oid;
+    _timelineLoading = true;
+    m.redraw();
+    let result = null;
+    try {
+        result = await m.request({
+            method: 'GET',
+            url: applicationPath + "/rest/chat/workflow/session/" + encodeURIComponent(oid) + "/interactions",
+            withCredentials: true,
+            extract: function(xhr) {
+                if (xhr.status !== 200) return null;
+                try { return JSON.parse(xhr.responseText); } catch(e) { return null; }
+            }
+        });
+    } catch (e) {
+        console.warn("[MemoryPanel] Failed to load timeline:", e);
+        result = null;
+    }
+    if (oid !== _timelineOid) return;   // the session changed while loading
+    _timelineUnavailable = !result;
+    _timeline = result ? normalizeTimeline(result) : null;
+    _timelineLoading = false;
+    m.redraw();
+}
+
+function resetTimeline() {
+    _timeline = null;
+    _timelineOid = null;
+    _timelineLoading = false;
+    _timelineUnavailable = false;
 }
 
 // ── Filtering ────────────────────────────────────────────────────────
@@ -562,7 +607,7 @@ function createFormView() {
                 class: "flex-1 text-xs p-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200",
                 value: _createType,
                 onchange: e => { _createType = e.target.value; }
-            }, MEMORY_TYPES.map(t => m("option", { value: t.id }, t.label))),
+            }, MEMORY_TYPES.filter(t => !t.retired).map(t => m("option", { value: t.id }, t.label))),
             m("input", {
                 type: "number",
                 class: "w-14 text-xs p-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200",
@@ -610,20 +655,113 @@ function memoryListView() {
     return filtered.map(memoryItemView);
 }
 
+// ── Timeline (this conversation's episodes) ──────────────────────────
+
+function setPane(p) {
+    _pane = p;
+    if (p === "timeline" && (_timelineOid !== _chatRequestObjectId || !_timeline)) loadTimeline();
+}
+
+/// Memories | Timeline. Only offered when a chat session is loaded (the timeline is per conversation).
+function paneToggleView() {
+    if (!_chatRequestObjectId) return "";
+    let panes = [
+        { id: "memories", label: "Memories", icon: "psychology" },
+        { id: "timeline", label: "Timeline", icon: "timeline" }
+    ];
+    return m("div", { class: "flex gap-1 px-2 py-1", "data-testid": "memory-timeline-toggle" },
+        panes.map(p => m("button", {
+            class: "flex-1 text-xs px-1 py-0.5 rounded " +
+                (_pane === p.id
+                    ? "bg-blue-600 text-white"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700"),
+            "data-pane": p.id,
+            "aria-pressed": _pane === p.id ? "true" : "false",
+            onclick: () => setPane(p.id)
+        }, [
+            m("span", { class: "material-symbols-outlined mr-0.5", style: "font-size: 12px;" }, p.icon),
+            p.label
+        ]))
+    );
+}
+
+function sideLine(label, name, claim, outcome, threat) {
+    let out = outcomeLabel(outcome);
+    let thr = outcomeLabel(threat);
+    if (!claim && !out && !thr) return null;
+    return m("div", { class: "text-gray-600 dark:text-gray-400" }, [
+        m("span", { class: "font-medium" }, (name || label) + ": "),
+        claim ? m("span", { class: "italic", "data-testid": "timeline-claim" }, "\u201C" + claim + "\u201D") : null,
+        out ? m("span", { "data-testid": "timeline-outcome" }, (claim ? " \u2192 " : "") + out) : null,
+        thr ? m("span", { class: "text-gray-400" }, " \u00B7 threat " + thr) : null
+    ]);
+}
+
+function timelineEntryView(it) {
+    let ago = repliesAgoLabel(it.repliesAgo);
+    return m("div", { key: it.objectId, class: "border-b border-gray-100 dark:border-gray-700 px-2 py-1.5 text-xs space-y-0.5", "data-testid": "timeline-entry", "data-type-group": it.typeGroup }, [
+        m("div", { class: "flex items-center gap-1" }, [
+            m("span", { class: "px-1 rounded text-[10px] font-semibold " + typeGroupClass(it.typeGroup), "data-testid": "timeline-type", title: it.typeGroup }, typeLabel(it.type)),
+            m("span", { class: "flex-1" }),
+            ago ? m("span", { class: "text-gray-400", "data-testid": "timeline-replies-ago" }, ago) : null
+        ]),
+        it.description ? m("div", { class: "text-gray-700 dark:text-gray-300" }, it.description) : null,
+        sideLine("Actor", it.actorName, it.actorClaim, it.actorOutcome, it.actorThreat),
+        sideLine("Interactor", it.interactorName, it.interactorClaim, it.interactorOutcome, it.interactorThreat),
+        it.memories.length ? m("div", { class: "pl-2 border-l border-gray-200 dark:border-gray-700 mt-0.5" },
+            it.memories.map(mm => m("div", { key: mm.objectId, class: "flex items-center gap-1 text-gray-500", "data-testid": "timeline-memory" }, [
+                m("span", { class: "material-symbols-outlined flex-shrink-0", style: "font-size: 12px;", title: mm.memoryType || "" }, memoryTypeIcon(String(mm.memoryType || "").toUpperCase())),
+                m("span", { class: "capitalize text-gray-400" }, String(mm.memoryType || "").toLowerCase()),
+                m("span", { class: "truncate" }, mm.summary || (mm.content || "").substring(0, 80))
+            ]))) : null
+    ]);
+}
+
+function timelineView() {
+    let body;
+    if (_timelineLoading && !_timeline) {
+        body = m("div", { class: "text-xs text-gray-500 px-2 py-1" }, "Loading...");
+    } else if (_timelineUnavailable || !_timeline) {
+        body = m("div", { class: "text-xs text-gray-500 px-2 py-1", "data-testid": "timeline-unavailable" }, "Timeline unavailable for this chat");
+    } else {
+        let rel = _timeline.relationship;
+        body = [
+            rel && rel.lines.length ? m("div", { class: "px-2 py-1 text-xs text-gray-600 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700", "data-testid": "timeline-relationship" },
+                rel.lines.map(l => m("div", l))) : null,
+            _timeline.interactions.length
+                ? m("div", { class: "overflow-y-auto max-h-64" }, _timeline.interactions.map(timelineEntryView))
+                : m("div", { class: "text-xs text-gray-500 px-2 py-1", "data-testid": "timeline-empty" }, "No episodes recorded in this chat yet")
+        ];
+    }
+    return m("div", { "data-testid": "memory-timeline" }, [
+        m("div", { class: "flex items-center px-2 pt-1 text-[11px] text-gray-400" }, [
+            m("span", "This chat's episodes, oldest first"),
+            m("span", { class: "flex-1" }),
+            m("button", { class: "text-blue-600 hover:underline", "data-testid": "timeline-refresh", onclick: loadTimeline }, _timelineLoading ? "\u2026" : "Refresh")
+        ]),
+        body
+    ]);
+}
+
 function panelContentView() {
     if (!_systemCharId || !_userCharId) {
         // The status block carries NO_CHARACTER_PAIR (with Customize when offered); keep the plain line
         // only when the status could not be loaded.
         let block = statusBlockView();
-        return block || m("div", { class: "text-xs text-gray-500 px-2 py-1" }, "No character pair set");
+        let head = block || m("div", { class: "text-xs text-gray-500 px-2 py-1" }, "No character pair set");
+        if (!_chatRequestObjectId) return head;
+        return m("div", { class: "flex flex-col" }, [head, paneToggleView(), _pane === "timeline" ? timelineView() : ""]);
     }
 
     return m("div", { class: "flex flex-col" }, [
         statusBlockView(),
-        viewModeSelector(),
-        createFormView(),
-        searchInputView(),
-        m("div", { class: "overflow-y-auto max-h-64" }, memoryListView())
+        paneToggleView(),
+        _pane === "timeline" && _chatRequestObjectId ? timelineView() : [
+            viewModeSelector(),
+            createFormView(),
+            searchInputView(),
+            m("div", { class: "overflow-y-auto max-h-64" }, memoryListView())
+        ]
     ]);
 }
 
@@ -631,7 +769,15 @@ function panelContentView() {
 
 const MemoryPanel = {
     load: loadMemories,
-    refresh: () => { if (_systemCharId && _userCharId) loadMemories(_systemCharId, _userCharId); },
+    refresh: () => {
+        if (_systemCharId && _userCharId) loadMemories(_systemCharId, _userCharId);
+        if (_pane === "timeline" && _chatRequestObjectId) loadTimeline();
+    },
+    /** This conversation's interaction timeline (Memories tab → Timeline). */
+    loadTimeline: loadTimeline,
+    getPane: () => _pane,
+    setPane: setPane,
+    getTimeline: () => _timeline,
     getMemories: () => _memories,
     getMemoryCount: () => _memoryCount,
     toggle: () => { _expanded = !_expanded; },
@@ -652,6 +798,8 @@ const MemoryPanel = {
         if (!evt || !evt.outcome) return;
         _lastEvent = evt;
         loadStatus(_statusOid);
+        // Episodic extraction (memory.episode) writes the interactions together with their memories.
+        if (_pane === "timeline" && _chatRequestObjectId && evt.outcome === "extracted") loadTimeline();
     },
     getLastEvent: () => _lastEvent,
     StatusView: { view: () => statusBlockView() },
@@ -671,6 +819,8 @@ const MemoryPanel = {
         _expandedMemoryId = null;
         _showCreateForm = false;
         _memoryCount = 0;
+        _pane = "memories";
+        resetTimeline();
     },
 
     setConfig: function(cfg) {
@@ -678,7 +828,12 @@ const MemoryPanel = {
     },
 
     loadForSession: function(chatConfig, chatReqObjectId) {
+        let prevOid = _chatRequestObjectId;
         _chatRequestObjectId = chatReqObjectId || null;
+        if (_chatRequestObjectId !== prevOid) {
+            resetTimeline();
+            if (_pane === "timeline" && _chatRequestObjectId) loadTimeline();
+        }
         if (!chatConfig) {
             _memories = null;
             _currentConfig = null;

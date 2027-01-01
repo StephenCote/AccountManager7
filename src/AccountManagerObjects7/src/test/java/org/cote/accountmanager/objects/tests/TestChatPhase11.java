@@ -34,15 +34,13 @@ import org.junit.Before;
 import org.junit.Test;
 
 /**
- * Phase 11 tests: Memory System Hardening & Keyframe Refactor
+ * Phase 11 tests: Memory System Hardening
+ * (P11-3, P11-4 and P11-7 tested the keyframe pipeline, removed in Chat Workflow W2; their tests were deleted.)
  *
  * P11-1: OI-1 — personModel field population
  * P11-2: OI-3 — extractMemoriesFromResponse with person pair IDs
- * P11-3: OI-5 — keyframeEvery minimum floor enforcement
- * P11-4: OI-14 — MCP-only keyframe detection (old format deprecated)
  * P11-5: OI-15 — nlp.command post-Stage-7 reapplication
  * P11-6: OI-19 — migrator condition coverage expansion
- * P11-7: OI-26 — keyframe detection via MCP URI fragment
  */
 public class TestChatPhase11 extends BaseTest {
 
@@ -142,99 +140,6 @@ public class TestChatPhase11 extends BaseTest {
 		} catch (Exception e) {
 			logger.error("P11-2 failed", e);
 			fail("P11-2 Exception: " + e.getMessage());
-		}
-	}
-
-	/// P11-3: OI-5 — keyframeEvery minimum floor when extractMemories=true
-	@Test
-	public void testKeyframeEveryMinimumFloor() {
-		try {
-			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(testUser, "P11-3-Floor-" + UUID.randomUUID().toString().substring(0, 6));
-			assertNotNull("ChatConfig should not be null", chatConfig);
-
-			// keyframeEvery=2 (below the old minimum). extractMemories moved to the workflow memory.extract step (Chat Workflow).
-			chatConfig.set("keyframeEvery", 2);
-			chatConfig.set("assist", true);
-			chatConfig.set("prune", true);
-
-			// Configure minimal LLM settings for Chat constructor
-			chatConfig.set("serviceType", LLMServiceEnumType.OLLAMA);
-			chatConfig.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig.get(FieldNames.FIELD_NAME) + " Connection", "http://localhost:11434", null, 120));
-			chatConfig.set("model", "test");
-
-			chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
-			assertNotNull("Updated chatConfig should not be null", chatConfig);
-
-			// (MIN_KEYFRAME_EVERY_WITH_EXTRACT was never enforced and was removed in W0, ChatWorkflowDesign §11.1.)
-
-			// Verify that keyframeEvery=10 (above floor) is NOT altered
-			BaseRecord chatConfig2 = ChatUtil.getCreateChatConfig(testUser, "P11-3-NoFloor-" + UUID.randomUUID().toString().substring(0, 6));
-			chatConfig2.set("keyframeEvery", 10);
-			chatConfig2.set("serviceType", LLMServiceEnumType.OLLAMA);
-			chatConfig2.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig2.get(FieldNames.FIELD_NAME) + " Connection", "http://localhost:11434", null, 120));
-			chatConfig2.set("model", "test");
-			chatConfig2 = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig2);
-
-			// Without extractMemories, keyframeEvery=2 should be allowed
-			BaseRecord chatConfig3 = ChatUtil.getCreateChatConfig(testUser, "P11-3-NoExtract-" + UUID.randomUUID().toString().substring(0, 6));
-			chatConfig3.set("keyframeEvery", 2);
-			chatConfig3.set("serviceType", LLMServiceEnumType.OLLAMA);
-			chatConfig3.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig3.get(FieldNames.FIELD_NAME) + " Connection", "http://localhost:11434", null, 120));
-			chatConfig3.set("model", "test");
-			chatConfig3 = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig3);
-
-			logger.info("P11-3 passed: keyframeEvery minimum floor constant verified");
-		} catch (Exception e) {
-			logger.error("P11-3 failed", e);
-			fail("P11-3 Exception: " + e.getMessage());
-		}
-	}
-
-	/// P11-4: OI-14 — MCP-only keyframe detection
-	@Test
-	public void testMcpOnlyKeyframeDetection() {
-		try {
-			// Build synthetic messages with MCP keyframes
-			OpenAIRequest req = new OpenAIRequest();
-			req.setMessages(new ArrayList<>());
-
-			OpenAIMessage sysMsg = new OpenAIMessage();
-			sysMsg.setRole("system");
-			sysMsg.setContent("You are a test assistant.");
-			req.addMessage(sysMsg);
-
-			// Add a message with MCP keyframe format
-			OpenAIMessage kfMsg = new OpenAIMessage();
-			kfMsg.setRole("user");
-			kfMsg.setContent("<mcp:context uri=\"am7://keyframe/test-cfg\">{\"summary\":\"test\"}</mcp:context>");
-			req.addMessage(kfMsg);
-
-			// Add a regular message
-			OpenAIMessage regMsg = new OpenAIMessage();
-			regMsg.setRole("assistant");
-			regMsg.setContent("Hello there!");
-			req.addMessage(regMsg);
-
-			// Verify getFormattedChatHistory skips MCP keyframes
-			BaseRecord chatConfig = ChatUtil.getCreateChatConfig(testUser, "P11-4-MCP-" + UUID.randomUUID().toString().substring(0, 6));
-			chatConfig.set("serviceType", LLMServiceEnumType.OLLAMA);
-			chatConfig.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig.get(FieldNames.FIELD_NAME) + " Connection", "http://localhost:11434", null, 120));
-			chatConfig.set("model", "test");
-			chatConfig = IOSystem.getActiveContext().getAccessPoint().update(testUser, chatConfig);
-
-			List<String> history = ChatUtil.getFormattedChatHistory(req, chatConfig, 0, true);
-			assertNotNull("History should not be null", history);
-
-			// The keyframe message should be skipped
-			for (String line : history) {
-				assertFalse("History should not contain keyframe content",
-					line.contains("/keyframe/"));
-			}
-
-			logger.info("P11-4 passed: MCP-only keyframe detection in getFormattedChatHistory");
-		} catch (Exception e) {
-			logger.error("P11-4 failed", e);
-			fail("P11-4 Exception: " + e.getMessage());
 		}
 	}
 
@@ -366,36 +271,4 @@ public class TestChatPhase11 extends BaseTest {
 		}
 	}
 
-	/// P11-7: OI-26 — keyframe detection uses MCP URI fragment
-	@Test
-	public void testKeyframeDetectionMcpUri() {
-		try {
-			// Verify MCP keyframe format is detected
-			String mcpKeyframe = "<mcp:context uri=\"am7://keyframe/test-cfg-123\">"
-				+ "{\"summary\":\"Test summary\",\"analysis\":\"Test analysis\"}"
-				+ "</mcp:context>";
-
-			assertTrue("MCP keyframe should contain keyframe URI fragment",
-				mcpKeyframe.contains("/keyframe/"));
-			assertTrue("MCP keyframe should contain mcp:context tag",
-				mcpKeyframe.contains("<mcp:context"));
-
-			// Verify old format is NOT detected by MCP-only check
-			String oldFormat = "(KeyFrame: Summary of test conversation)";
-			assertFalse("Old format should NOT contain mcp:context",
-				oldFormat.contains("<mcp:context"));
-
-			// Verify reminder MCP format
-			String mcpReminder = "<mcp:context uri=\"am7://reminder/test-cfg-123\">"
-				+ "{\"key\":\"user-reminder\",\"value\":\"Stay in character\"}"
-				+ "</mcp:context>";
-			assertTrue("MCP reminder should contain reminder URI fragment",
-				mcpReminder.contains("/reminder/"));
-
-			logger.info("P11-7 passed: keyframe detection correctly identifies MCP format");
-		} catch (Exception e) {
-			logger.error("P11-7 failed", e);
-			fail("P11-7 Exception: " + e.getMessage());
-		}
-	}
 }

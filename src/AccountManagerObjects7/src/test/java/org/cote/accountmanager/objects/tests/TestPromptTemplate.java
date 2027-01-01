@@ -19,13 +19,13 @@ import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ESRBEnumType;
 import org.cote.accountmanager.olio.llm.LLMServiceEnumType;
+import org.cote.accountmanager.olio.llm.MemoryTokens;
 import org.cote.accountmanager.olio.llm.MigrationReport;
 import org.cote.accountmanager.olio.llm.MigrationResult;
 import org.cote.accountmanager.olio.llm.PromptConditionEvaluator;
 import org.cote.accountmanager.olio.llm.PromptConfigMigrator;
 import org.cote.accountmanager.olio.llm.PromptConfigValidator;
 import org.cote.accountmanager.olio.llm.PromptTemplateComposer;
-import org.cote.accountmanager.olio.llm.PromptUtil;
 import org.cote.accountmanager.olio.llm.ValidationResult;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
@@ -335,10 +335,9 @@ public class TestPromptTemplate extends BaseTest {
 			// memoryChat composes ${memory.context} and ${memory.count}, both inside memoryBudget-gated sections.
 			// Stephen removed ${memory.relationship} / ${memory.facts} / ${memory.lastSession} from the template in
 			// a804bc3b ("Memory patch", 2026-12-26); those tokens are covered below by a test-local template.
-			// The memory thread-locals are consumed by each compose, so they are set before every compose.
-			PromptUtil.setMemoryContext("[Memory: Test session summary about characters meeting]");
-			PromptUtil.setMemoryCount(5);
-			String composed = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig, memOn);
+			// Memory tokens are passed explicitly as an immutable MemoryTokens (the PromptUtil thread-locals were removed in W2).
+			MemoryTokens memTokens = new MemoryTokens("[Memory: Test session summary about characters meeting]", null, null, null, null, null, 5);
+			String composed = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig, memOn, memTokens);
 			assertNotNull("Composed Memory Chat text should not be null", composed);
 			assertTrue("memoryContext section is present (memoryBudget > 0)", composed.contains("PREVIOUS MEMORIES:"));
 			assertTrue("${memory.context} is injected", composed.contains("[Memory: Test session summary about characters meeting]"));
@@ -349,10 +348,7 @@ public class TestPromptTemplate extends BaseTest {
 			logger.info("Composed Memory Chat system (" + composed.length() + " chars)");
 
 			// memoryBudget = 0: both memory sections drop out, and the memory text with them.
-			PromptUtil.setMemoryContext("[Memory: Test session summary about characters meeting]");
-			PromptUtil.setMemoryCount(5);
-			String noBudget = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig, memOff);
-			PromptUtil.setMemoryContext(null);
+			String noBudget = PromptTemplateComposer.composeSystem(template, promptConfig, chatConfig, memOff, memTokens);
 			assertNotNull(noBudget);
 			assertFalse("memoryContext section is gated on memoryBudget", noBudget.contains("PREVIOUS MEMORIES:"));
 			assertFalse("no memory text without a budget", noBudget.contains("Test session summary"));
@@ -365,12 +361,13 @@ public class TestPromptTemplate extends BaseTest {
 				+ "\"REL: ${memory.relationship}\",\"FACTS: ${memory.facts}\",\"LAST: ${memory.lastSession}\",\"CTX: ${memory.context}\",\"COUNT: ${memory.count}\"]}]}",
 				LooseRecord.class, RecordDeserializerConfig.getUnfilteredModule());
 			assertNotNull("test-local memory template should parse", local);
-			PromptUtil.setMemoryContext("[Memory: local context]");
-			PromptUtil.setMemoryRelationship("They are close friends who trust each other");
-			PromptUtil.setMemoryFacts("Character A prefers morning meetings; Character B is allergic to cats");
-			PromptUtil.setMemoryLastSession("Last session they discussed plans for a journey north");
-			PromptUtil.setMemoryCount(3);
-			String localComposed = PromptTemplateComposer.composeSystem(local, promptConfig, chatConfig, memOn);
+			MemoryTokens localTokens = new MemoryTokens("[Memory: local context]",
+				"They are close friends who trust each other",
+				"Character A prefers morning meetings; Character B is allergic to cats",
+				null, null,
+				"Last session they discussed plans for a journey north",
+				3);
+			String localComposed = PromptTemplateComposer.composeSystem(local, promptConfig, chatConfig, memOn, localTokens);
 			assertNotNull(localComposed);
 			assertTrue("${memory.relationship} is injected: " + localComposed, localComposed.contains("REL: They are close friends who trust each other"));
 			assertTrue("${memory.facts} is injected: " + localComposed, localComposed.contains("FACTS: Character A prefers morning meetings; Character B is allergic to cats"));

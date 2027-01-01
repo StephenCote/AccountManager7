@@ -239,7 +239,7 @@ public final class LlmEmulator {
 	private static final ConcurrentHashMap<String, Map<String, byte[]>> ZIP_FIXTURES = new ConcurrentHashMap<>();
 
 	/**
-	 * Test-only observer of every request that reaches {@link #respond}: the connection's pseudo-URL, the
+	 * Test-only observer of every request that reaches {@link #respond} or Chat's real outbound seam: the connection URL, the
 	 * pruned wire request and the exact serialized body (what a real server would receive). Used by the
 	 * chat golden wire-request harness ({@code TestChatGoldenWire}) to capture the full request, options
 	 * included, which {@link #requestKey} does not cover. Null (the default, and always in Service7) means
@@ -255,6 +255,19 @@ public final class LlmEmulator {
 	/** Install (or, with null, remove) the test-only {@link WireTap}. */
 	public static void setWireTap(WireTap tap) {
 		WIRE_TAP = tap;
+	}
+
+	/** Hand a wire request to the test-only {@link WireTap}, if one is installed. Called for emulated requests and, from
+	 *  Chat's outbound seam, for requests to a real server too (so a live-LLM test can assert on what was sent). A no-op
+	 *  when no tap is installed, which is always the case in Service7. Never throws. */
+	public static void observe(String serverUrl, OpenAIRequest wireReq, String serializedReq) {
+		WireTap tap = WIRE_TAP;
+		if (tap == null) return;
+		try {
+			tap.onRequest(serverUrl, wireReq, serializedReq);
+		} catch (Exception e) {
+			logger.warn("LLM wire tap failed (call unaffected): " + e.getClass().getSimpleName() + ": " + e.getMessage());
+		}
 	}
 
 	private LlmEmulator() {
@@ -618,14 +631,7 @@ public final class LlmEmulator {
 	 *                       same information the real transport gets)
 	 */
 	public static CompletableFuture<HttpResponse<Stream<String>>> respond(String serverUrl, OpenAIRequest wireReq, String serializedReq) {
-		WireTap tap = WIRE_TAP;
-		if (tap != null) {
-			try {
-				tap.onRequest(serverUrl, wireReq, serializedReq);
-			} catch (Exception e) {
-				logger.warn("LLM emulator wire tap failed (call unaffected): " + e.getClass().getSimpleName() + ": " + e.getMessage());
-			}
-		}
+		observe(serverUrl, wireReq, serializedReq);
 		Config cfg = CONFIG;
 		if (cfg.fixtureRoot == null) {
 			return deliver(errorResponse(503, "LLM emulator not configured on this deployment"));

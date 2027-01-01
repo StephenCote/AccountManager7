@@ -3,6 +3,7 @@ package org.cote.accountmanager.objects.tests;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -26,8 +27,8 @@ import org.junit.Test;
 /**
  * Phase 2 extraction tests (MemoryRefactor2.md).
  *
- * Verifies max-per-segment enforcement, type filtering, V2 prompt loading,
- * and new chatConfig field defaults.
+ * Verifies max-per-segment enforcement (MemoryUtil parser), type filtering, and the
+ * memory.extract step param defaults. (The V2 prompt test was removed with the V2 template in W2.)
  */
 public class TestMemExtract extends BaseTest {
 
@@ -165,33 +166,6 @@ public class TestMemExtract extends BaseTest {
 		}
 	}
 
-	/// Verify the shipped memoryExtractionV2 template (templates/promptTemplate.memoryExtractionV2.json since
-	/// 2026-12-29; it was prompts/memoryExtractionV2.json) loads as a promptTemplate record.
-	@Test
-	public void testV2PromptLoads() {
-		String json = org.cote.accountmanager.olio.llm.ChatUtil.getPromptTemplateResource("memoryExtractionV2");
-		assertNotNull("V2 prompt JSON should load from resources", json);
-		BaseRecord templateRec = null;
-		try {
-			templateRec = RecordFactory.importRecord(json);
-		} catch (Exception e) {
-			fail("Failed to import V2 prompt as record: " + e.getMessage());
-		}
-		assertNotNull("V2 prompt should load from resources as a record", templateRec);
-		assertEquals("V2 prompt should be a promptTemplate",
-			"olio.llm.promptTemplate", templateRec.getSchema());
-
-		/// Compose the template to verify all sections join correctly
-		String composed = org.cote.accountmanager.olio.llm.PromptTemplateComposer.composeSystem(
-			templateRec, null, null);
-		assertNotNull("Composed prompt should not be null", composed);
-		assertTrue("Composed prompt should contain single memory instruction",
-			composed.contains("SINGLE MOST IMPORTANT"));
-		assertTrue("Composed prompt should contain memoryExtractionTypes token",
-			composed.contains("${memoryExtractionTypes}"));
-		logger.info("testV2PromptLoads passed");
-	}
-
 	/// Create chatConfig record, verify new field defaults.
 	@Test
 	public void testChatConfigNewFields() {
@@ -203,9 +177,10 @@ public class TestMemExtract extends BaseTest {
 			assertFalse("chatConfig no longer carries memoryExtractionMaxPerSegment", cfg.hasField("memoryExtractionMaxPerSegment"));
 			org.cote.accountmanager.olio.llm.workflow.StepDescriptor d = org.cote.accountmanager.olio.llm.workflow.WorkflowStepRegistry.get("memory.extract").descriptor();
 
-			int maxPerSeg = (Integer) d.getParam("memoryExtractionMaxPerSegment").getDefaultValue();
-			assertEquals("memoryExtractionMaxPerSegment should default to 1", 1, maxPerSeg);
-			assertEquals(1, org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults().getInt("memoryExtractionMaxPerSegment"));
+			/// W2 removed the V2 array extraction and its per-segment cap: the param is gone from the step and the params.
+			assertNull("memory.extract no longer declares memoryExtractionMaxPerSegment", d.getParam("memoryExtractionMaxPerSegment"));
+			assertFalse("ChatMemoryParams no longer carries memoryExtractionMaxPerSegment",
+				org.cote.accountmanager.olio.llm.ChatMemoryParams.defaults().asMap().containsKey("memoryExtractionMaxPerSegment"));
 
 			String types = (String) d.getParam("memoryExtractionTypes").getDefaultValue();
 			assertNotNull("memoryExtractionTypes should have a default", types);

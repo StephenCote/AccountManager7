@@ -36,14 +36,31 @@ async function load(oid) {
     state.oid = oid;
     state.loading = true;
     state.error = null;
+    let info = null, error = null;
     try {
-        state.info = await rest('GET', '/chat/workflow/session/' + oid);
+        info = await rest('GET', '/chat/workflow/session/' + oid);
     } catch (e) {
-        state.info = null;
-        state.error = e.message;
+        error = e.message;
     }
+    /// A slower response for a session the user has since left must not overwrite the current one.
+    if (state.oid !== oid) return;
+    state.info = info;
+    state.error = error;
     state.loading = false;
     m.redraw();
+}
+
+/// The cached session info for oid, loading it once when the session changes (features/chat.js reads the gossip
+/// settings from it). Returns null until loaded, and never returns another session's info.
+function sessionInfo(oid) {
+    if (!oid) return null;
+    if (state.oid !== oid) { state.info = null; state.options = null; state.lastKey = null; load(oid); return null; }
+    return state.info;
+}
+
+/// The cached info for oid without triggering a load (debug snapshots).
+function cachedInfo(oid) {
+    return oid && state.oid === oid ? state.info : null;
 }
 
 /// Re-read when the session or its message count changes (a turn finished). The POST phase runs after the reply is
@@ -52,8 +69,10 @@ function sync(oid, key) {
     let k = oid + ':' + key;
     if (state.lastKey === k) return;
     let first = state.oid !== oid;
+    let fresh = !first && state.lastKey === null;   // sessionInfo() already started this session's first read
     state.lastKey = k;
     if (first) { state.info = null; state.options = null; load(oid); return; }
+    if (fresh) return;
     setTimeout(() => load(oid), 1500);
     setTimeout(() => load(oid), 6000);
 }
@@ -201,5 +220,5 @@ const TraceView = {
     }
 };
 
-export const WorkflowSessionPanel = { SettingsView, TraceView, reload: () => state.oid && load(state.oid) };
+export const WorkflowSessionPanel = { SettingsView, TraceView, sessionInfo, cachedInfo, reload: () => state.oid && load(state.oid) };
 export default WorkflowSessionPanel;

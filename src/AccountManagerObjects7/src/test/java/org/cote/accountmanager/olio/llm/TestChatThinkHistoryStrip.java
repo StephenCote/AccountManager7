@@ -129,7 +129,6 @@ public class TestChatThinkHistoryStrip extends BaseTest {
 		opts.set("think", true);
 		opts.set("max_tokens", 2048);
 		cfg.set("prune", false);
-		cfg.set("keyframeEvery", 0);
 		cfg.set("autoTitle", false);
 
 		Chat chat = new Chat(user, cfg, pcfg);

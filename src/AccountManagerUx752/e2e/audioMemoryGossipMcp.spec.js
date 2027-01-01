@@ -162,7 +162,8 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
             log.push('Chars: ' + char1.name + ' + ' + char2.name);
 
             // Memory extraction every turn is a memory.extract step param now (Chat Workflow): create the user's own
-            // workflow from the standard one, set the extract cadence to 1, and attach it to the chatConfig below.
+            // workflow from the standard one, set the extract cadence to 1, and attach it to the chatConfig below. Since W2
+            // standard records episodes (memory.episode); this spec is about memory.extract, so the step is turned back into one.
             await page.makePath('auth.group', 'data', '~/Chat');
             let wfResp = await fetch(applicationPath + '/rest/chat/workflow/create', {
                 method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
@@ -171,7 +172,7 @@ test.describe('Audio, Memory, Gossip, MCP', () => {
             if (!wfResp.ok) return { error: 'Workflow create failed: HTTP ' + wfResp.status, log };
             let wf = await wfResp.json();
             for (let st of wf.steps) {
-                if (st.stepType === 'memory.extract') { st.enabled = true; st.params = JSON.stringify({ memoryExtractionEvery: 1 }); }
+                if (st.stepType === 'memory.extract' || st.stepType === 'memory.episode') { st.stepType = 'memory.extract'; st.enabled = true; st.params = JSON.stringify({ memoryExtractionEvery: 1 }); }
             }
             let wfSave = await fetch(applicationPath + '/rest/chat/workflow/' + wf.objectId, {
                 method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },

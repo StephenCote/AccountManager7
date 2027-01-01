@@ -9134,16 +9134,10 @@
           "description": "When assist is true, the number of user messages before any reminder text is included in the conversation history"
         },
         {
-          "name": "keyframeEvery",
-          "type": "int",
-          "default": 0,
-          "description": "Legacy keyframe summary pipeline. 0 = disabled (default). When enabled and assist+prune are true, runs an analysis LLM call every N messages and stores the result as an OUTCOME memory. Typed memory creation is the memory.extract step of the chat workflow (its memoryExtractionEvery param)."
-        },
-        {
           "name": "messageTrim",
           "type": "int",
           "default": 20,
-          "description": "When prune is true, sets the size of the message history to include in each request. messageTrim and keyframeEvery should be the same size when used in conjunction.  Note: The entire conversation is always preserved and may be used for summarization and analysis, this only affects the number of messages to include when using the chat capability."
+          "description": "When prune is true, sets the size of the message history to include in each request. Note: The entire conversation is always preserved and may be used for summarization and analysis, this only affects the number of messages to include when using the chat capability."
         },
     {
           "name": "policy",
@@ -9190,24 +9184,6 @@
           "description": "Concurrent LLM calls for map-reduce summarization. 0=default (2)."
         },
         {
-          "name": "gossipEnabled",
-          "type": "boolean",
-          "default": false,
-          "description": "Enable cross-character memory recall (gossip)"
-        },
-        {
-          "name": "gossipThreshold",
-          "type": "double",
-          "default": 0.65,
-          "description": "Minimum relevance threshold for gossip suggestions"
-        },
-        {
-          "name": "gossipMaxSuggestions",
-          "type": "int",
-          "default": 5,
-          "description": "Maximum gossip memory suggestions"
-        },
-        {
           "name": "echoSuppressionThreshold",
           "type": "double",
           "default": 0.35,
@@ -9224,25 +9200,17 @@
           "description": "Amount added to temperature for one turn when echo-steering triggers. Applied to the wire request only; the persisted chatConfig.chatOptions.temperature is unchanged."
         },
         {
-          "name": "keyframeSkipEchoThreshold",
-          "type": "double",
-          "default": 0.7,
-          "minValue": 0.0,
-          "maxValue": 1.0,
-          "description": "Skip a keyframe (and its memory-extraction LLM call) when the segment's assistant-message avg pairwise shingle Jaccard exceeds this threshold. Faithful summaries of echo loops just pollute the memory pool. 1.0 = never skip. Default 0.7 catches strong echo while letting partial repetition through."
-        },
-        {
           "name": "deferralPressureThreshold",
           "type": "int",
           "default": 4,
           "minValue": 0,
-          "description": "Skip async keyframe / interaction extraction launches when LLMConnectionManager reports this many or more active streams (Ollama under pressure). 0 = never defer. Better to skip a keyframe than make the user wait for the chat response."
+          "description": "Skip async background LLM task launches when LLMConnectionManager reports this many or more active streams (Ollama under pressure). 0 = never defer. Better to skip a background task than make the user wait for the chat response."
         },
         {
           "name": "asyncLLMSerializeAllPerChat",
           "type": "boolean",
           "default": true,
-          "description": "Phase 5.2 (ConversationQualityPlan) when true, all five async LLM task types (keyframe / interaction / compliance / autotune / titleIcon) share a single per-chatConfig slot so they never stack up on single-slot Ollama. Set to false to fall back to per-type locks (allows multiple types to run concurrently — only safe on multi-slot LLM backends)."
+          "description": "Phase 5.2 (ConversationQualityPlan) when true, all async LLM task types (compliance / autotune / titleIcon / …) share a single per-chatConfig slot so they never stack up on single-slot Ollama. Set to false to fall back to per-type locks (allows multiple types to run concurrently — only safe on multi-slot LLM backends)."
         },
         {
           "name": "qualityEvaluatorEvery",

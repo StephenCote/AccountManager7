@@ -86,7 +86,7 @@ public class Am7Uri {
 		}
 
 		// Strategy: model types contain dots (e.g., "olio.llm.chatConfig", "data.data", "system.user")
-		// or are special keywords ("media", "vector", "reminder", "keyframe", "metrics", "citations").
+		// or are special keywords ("media", "vector", "reminder", "metrics", "citations").
 		// Organization path segments do NOT contain dots.
 		// Parse from the end: last segment = id, second-to-last = type, everything before = org.
 		// For URIs with 3 segments (org/type/id), the simple case applies.

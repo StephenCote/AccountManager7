@@ -83,9 +83,14 @@ public class PriceUtil {
 				return 1.0;
 			}
 			long orgId = actor.get(FieldNames.FIELD_ORGANIZATION_ID);
+			/// Only the world's own interactions count; chat episodes (conversation events) never do.
+			BaseRecord world = (ctx != null ? ctx.getWorld() : null);
 			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_INTERACTION, "actorType", actor.getSchema());
 			q.field("actor.objectId", actorId);
 			q.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+			if (!InteractionUtil.scopeToWorld(q, world)) {
+				return 1.0;
+			}
 			int total = IOSystem.getActiveContext().getSearch().count(q);
 			if (total == 0) {
 				return 1.0;
@@ -94,12 +99,14 @@ public class PriceUtil {
 			Query qf = QueryUtil.createQuery(OlioModelNames.MODEL_INTERACTION, "actorType", actor.getSchema());
 			qf.field("actor.objectId", actorId);
 			qf.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+			InteractionUtil.scopeToWorld(qf, world);
 			qf.field("actorOutcome", OutcomeEnumType.FAVORABLE);
 			int favorable = IOSystem.getActiveContext().getSearch().count(qf);
 
 			Query qvf = QueryUtil.createQuery(OlioModelNames.MODEL_INTERACTION, "actorType", actor.getSchema());
 			qvf.field("actor.objectId", actorId);
 			qvf.field(FieldNames.FIELD_ORGANIZATION_ID, orgId);
+			InteractionUtil.scopeToWorld(qvf, world);
 			qvf.field("actorOutcome", OutcomeEnumType.VERY_FAVORABLE);
 			favorable += IOSystem.getActiveContext().getSearch().count(qvf);
 

@@ -1121,11 +1121,8 @@ public final class SystemCheckUtil {
 			BaseRecord connRef = RecordFactory.newInstance(ModelNames.MODEL_CONNECTION, new String[] { FieldNames.FIELD_ID });
 			connRef.set(FieldNames.FIELD_ID, connId);
 			cfg.set("connection", connRef);
-			for(String f : new String[] { "lastKeyframeAt", "lastInteractionAt",
-				"keyframeEvery", "interactionEvery", "remindEvery" }) {
-				cfg.set(f, 0);
-			}
-			for(String f : new String[] { "extractInteractions", "stream", "assist", "prune", "autoTitle", "complianceCheck" }) {
+			cfg.set("remindEvery", 0);
+			for(String f : new String[] { "stream", "assist", "prune", "autoTitle", "complianceCheck" }) {
 				cfg.set(f, false);
 			}
 

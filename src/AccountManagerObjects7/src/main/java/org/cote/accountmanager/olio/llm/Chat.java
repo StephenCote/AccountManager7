@@ -126,7 +126,6 @@ public class Chat {
 	private boolean streamMode = false;
 	private int remind = 6;
 	private int messageTrim = 20;
-	private int keyFrameEvery = 20;
 	private LLMServiceEnumType serviceType = LLMServiceEnumType.OPENAI;
 	/// KI-72: upstream MODEL-SERVER FAMILY, resolved once in configureChat from
 	/// system.connection.upstream. Left UNKNOWN for an instance that was never configured from a
@@ -145,9 +144,19 @@ public class Chat {
 	/// chatInternal places just before that message on the WIRE only (chatConfig.memoryRecallInSystemPrompt
 	/// false, the default). Built by retrieveRelevantMemories; bound to the request refreshSystemPrompt
 	/// rebuilt (recallNoteRequest) so it never lands on an unrelated call made by this Chat instance
-	/// (memory extraction, keyframes, titles). Never persisted to the session.
+	/// (memory extraction, titles). Never persisted to the session.
 	private String pendingRecallNote = null;
 	private OpenAIRequest recallNoteRequest = null;
+	/// The memory.timeline step's note (episodes that scrolled out of the wire window), placed before the latest user
+	/// message on the WIRE only, ahead of the recall note. Bound to the turn's request like the recall note; one-shot.
+	private volatile String pendingTimelineNote = null;
+	private volatile OpenAIRequest timelineNoteRequest = null;
+
+	public void setTimelineNote(OpenAIRequest req, String note) {
+		boolean has = req != null && note != null && !note.isEmpty();
+		pendingTimelineNote = has ? note : null;
+		timelineNoteRequest = has ? req : null;
+	}
 	/// Phase 0 (ConversationQualityPlan): snapshot of memory `summary`
 	/// strings that were injected on the most recent turn. Read by tests
 	/// and (in later phases) by quality evaluators to compute memUtil —
@@ -164,7 +173,6 @@ public class Chat {
 	/// Exposed for test / observability via wasEchoingLastTurn().
 	private volatile boolean lastEchoDetected = false;
 	private volatile double lastEchoScore = 0.0;
-	private boolean enableKeyFrame = true;
 	private IChatListener listener = null;
 	/// The chatRequest objectId — different from the session/OpenAIRequest objectId.
 	/// Set by ChatListener.sendMessageToServer for use in title/icon event routing.
@@ -525,45 +533,25 @@ public class Chat {
 	}
 	/// Thread-local override so background analyze/extract threads don't mutate the shared requestTimeout field.
 	private ThreadLocal<Integer> analyzeTimeoutOverride = new ThreadLocal<>();
-	/// Guard against duplicate async keyframe generation when messages arrive faster than analysis completes.
-	private volatile boolean asyncKeyframeInProgress = false;
-	/// Global per-chat keyframe lock: prevents multiple concurrent keyframes for the same chat
-	/// across request boundaries (each request creates a new Chat instance, so instance-level
-	/// guards don't protect against simultaneous requests). Key is chatConfig objectId,
-	/// value is acquisition timestamp (ms) for leak detection.
-	private static final ConcurrentHashMap<String, Long> activeKeyframes = new ConcurrentHashMap<>();
-	/// Maximum time (ms) a keyframe lock can be held before it's considered leaked and forcibly removed.
-	private static final long KEYFRAME_LOCK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-	/// Stream tracking delegated to LLMConnectionManager for unified shutdown.
-
-	/// Deferred keyframe: snapshot saved by pruneCount, launched after main response completes.
-	private volatile List<OpenAIMessage> pendingKeyframeSnapshot = null;
-	/// The message index at which the previous keyframe was created (0 if first keyframe).
-	/// Used to scope the keyframe content window to only new messages since the last keyframe.
-	private volatile int pendingKeyframeStartIdx = 0;
 	private int responseCount = 0;
 
-	/// Deferred interaction: snapshot saved by checkInteractionTrigger, launched after main response completes.
-	private volatile List<OpenAIMessage> pendingInteractionSnapshot = null;
-	/// Guard against duplicate async interaction extraction.
-	private volatile boolean asyncInteractionInProgress = false;
-	/// Global per-chat interaction lock: prevents concurrent extractions for the same chat config.
-	private static final ConcurrentHashMap<String, Long> activeInteractions = new ConcurrentHashMap<>();
-	/// Maximum time (ms) an interaction lock can be held before forced removal.
-	private static final long INTERACTION_LOCK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-
-	/// MemoryKeyframeDecouplingPlan: independent memory extraction cadence.
-	/// Mirrors the keyframe deferral pattern but runs on its own per-message
-	/// cadence (memoryExtractionEvery, default 5) — NOT tied to keyframeEvery.
-	/// (memoryExtractionEvery now lives in memoryParams.)
+	/// Memory extraction cadence (the memory.extract step's memoryExtractionEvery, in memoryParams): a snapshot taken
+	/// during the turn, launched after the reply.
 	private volatile List<OpenAIMessage> pendingMemorySnapshot = null;
 	private volatile int pendingMemoryStartIdx = 0;
+	/// The range [start, end) the pending snapshot covers, recorded in the marker store's pending list (R7) so a
+	/// window lost to a restart is replayed on the next turn. null when the snapshot came from nowhere durable.
+	private volatile int[] pendingMemoryRange = null;
+	/// Ranges being extracted in this JVM, keyed memoryLockKey() + ":" + start + "-" + end: a replay skips them.
+	private static final java.util.Set<String> inFlightMemoryRanges = ConcurrentHashMap.newKeySet();
 	private volatile boolean asyncMemoryInProgress = false;
+	/// In-flight extractions, keyed by memoryLockKey(): the conversation's workflow instance + step key in a workflow turn
+	/// (two sessions on one config extract independently), the chatConfig objectId for a bare Chat.
 	private static final ConcurrentHashMap<String, Long> activeMemoryExtractions = new ConcurrentHashMap<>();
 	private static final long MEMORY_LOCK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 	/// Phase 5.2 (ConversationQualityPlan): unified per-chatConfig async-LLM slot.
-	/// All five async LLM call types (keyframe, interaction, compliance, autotune,
+	/// The async LLM call types (memory extraction, compliance, autotune,
 	/// titleIcon) acquire this slot before starting. Only one async LLM call per
 	/// chatConfig may be in flight at a time when chatConfig.asyncLLMSerializeAllPerChat
 	/// is true (default). Prevents stacked LLM calls on single-slot Ollama.
@@ -584,8 +572,6 @@ public class Chat {
 		qualityEvalCounters = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final java.util.concurrent.ConcurrentHashMap<String, org.cote.accountmanager.olio.llm.policy.ConversationQualityEvaluator>
 		qualityEvaluators = new java.util.concurrent.ConcurrentHashMap<>();
-	/// Configured interaction extraction cadence (from chatConfig).
-	private int interactionEvery = 0;
 
 	/// Mid-stream policy evaluation tracking
 	private static final int MID_STREAM_CHECK_INTERVAL = 200;
@@ -611,8 +597,6 @@ public class Chat {
 	/// Called from RestServiceEventListener on server shutdown.
 	public static void shutdown() {
 		LLMConnectionManager.stopAllStreams();
-		activeKeyframes.clear();
-		activeInteractions.clear();
 		activeMemoryExtractions.clear();
 	}
 
@@ -645,7 +629,7 @@ public class Chat {
 			}
 			logger.info("Chat config: model=" + model + " analyzeModel=" + amodel
 				+ " promptConfig=" + hasPromptCfg + " promptTemplate=" + hasPromptTpl
-				+ " analyzeTimeout=" + analyzeTimeout + " keyFrameEvery=" + keyFrameEvery
+				+ " analyzeTimeout=" + analyzeTimeout
 				+ " streamMode=" + streamMode + " serverUrl=" + serverUrl + " serviceType=" + serviceType);
 		}
 	}
@@ -668,6 +652,17 @@ public class Chat {
 		return user;
 	}
 
+	/// A memoryEvent chirp to the transport (the Ux reloads its memory / timeline views on "extracted").
+	public void notifyMemoryEvent(OpenAIRequest req, String type, String data) {
+		if (listener == null) return;
+		try {
+			listener.onMemoryEvent(user, req, type, data);
+		}
+		catch (Exception e) {
+			logger.warn("memoryEvent notify failed: " + e.getMessage());
+		}
+	}
+
 	public IChatListener getListener() {
 		return listener;
 	}
@@ -678,11 +673,6 @@ public class Chat {
 		this.listener = listener;
 	}
 
-
-
-	public void setEnableKeyFrame(boolean enableKeyFrame) {
-		this.enableKeyFrame = enableKeyFrame;
-	}
 
 
 
@@ -801,7 +791,6 @@ public class Chat {
 					+ " setting upstream = OPENAI silences this warning.");
 			}
 			remind = chatConfig.get("remindEvery");
-			keyFrameEvery = chatConfig.get("keyframeEvery");
 			messageTrim = chatConfig.get("messageTrim");
 			streamMode = chatConfig.get("stream");
 			/// Phase 14: Configure analyzeTimeout — separate from requestTimeout for background LLM calls.
@@ -809,12 +798,6 @@ public class Chat {
 			int cfgAnalyzeTimeout = chatConfig.get("analyzeTimeout");
 			if (cfgAnalyzeTimeout > 0) {
 				analyzeTimeout = cfgAnalyzeTimeout;
-			}
-
-			/// Read interaction extraction cadence (independent of keyframes).
-			boolean extractInteractions = chatConfig.get("extractInteractions");
-			if (extractInteractions) {
-				interactionEvery = chatConfig.get("interactionEvery");
 			}
 
 		}
@@ -1001,6 +984,11 @@ public class Chat {
 
 	/// Memory recall computed by the memory.recall step for this turn (null when the step did not run).
 	private String turnRecallCtx = null;
+	/// The ${memory.*} token values of the last recall (categorized summaries, last session, count), replacing the
+	/// PromptUtil memory ThreadLocals (W2 item 12). The memory.recall step publishes them on the `memory.tokens` slot
+	/// and prompt.compose hands them back through PromptOptions.memory, so neither step is tied to the turn thread.
+	private volatile MemoryTokens recallTokens = MemoryTokens.EMPTY;
+	public MemoryTokens getRecallTokens() { return recallTokens; }
 	private boolean turnRecallDone = false;
 	/// Dry run (POST /chat/workflow/{oid}/dryrun): newMessage must not move cadence markers or snapshot work.
 	private boolean suppressTriggers = false;
@@ -1035,9 +1023,8 @@ public class Chat {
 	}
 
 	/// memory.recall: Layer 1-3 memory recall for the character pair, against this turn's user message, with
-	/// memoryParams (the step's params). Sets the ${memory.*} token values for prompt.compose and the wire-only recall
-	/// note. Must run on the same thread as prompt.compose (the token values are PromptUtil thread-locals consumed on
-	/// read), which is why the step is thread-affine.
+	/// memoryParams (the step's params). Produces the ${memory.*} token values (MemoryTokens, published as the
+	/// memory.tokens slot for prompt.compose) and the wire-only recall note. No thread-locals: the step runs in parallel.
 	public String turnRecall(String message) {
 		pendingUserMessage = message;
 		turnRecallDone = true;
@@ -1063,6 +1050,11 @@ public class Chat {
 		public BaseRecord template = null;
 		/// Extra ${name} -> value replacements applied to the composed system prompt and intros.
 		public Map<String, String> extraTokens = new java.util.LinkedHashMap<>();
+		/// The ${memory.*} token values from the memory.recall step's `memory.tokens` slot; null = this Chat's own last
+		/// recall (a direct refresh recalls here).
+		public MemoryTokens memory = null;
+		/// memory.relationship's summary: replaces ${memory.relationship} (the retired RELATIONSHIP recall slice).
+		public String relationshipSummary = null;
 	}
 
 	/// prompt.compose: wardrobe tokens, system prompt / intro refresh, image context, and appending the user message
@@ -1090,9 +1082,6 @@ public class Chat {
 		/// This ensures dynamic tokens (memory, scene, episode, etc.) are always fresh.
 		if (o.refresh) {
 			refreshSystemPrompt(req, o);
-		}
-		else if (!o.memoryTokens || !turnRecallDone) {
-			PromptUtil.clearMemoryThreadLocals();
 		}
 
 		if (message != null && message.length() > 0) {
@@ -1755,9 +1744,13 @@ public class Chat {
 			/// A workflow turn recalled already (memory.recall); otherwise (a direct refresh) recall here as before.
 			memoryCtx = turnRecallDone ? turnRecallCtx : retrieveRelevantMemories(systemChar, userChar);
 		}
+		MemoryTokens mt = MemoryTokens.EMPTY;
 		if (!opts.memoryTokens) {
 			memoryCtx = null;
-			PromptUtil.clearMemoryThreadLocals();
+		}
+		else {
+			mt = (opts.memory != null ? opts.memory : recallTokens).withContext(memoryCtx);
+			if (opts.relationshipSummary != null) mt = mt.withRelationship(opts.relationshipSummary);
 		}
 		Map<String, Object> condVars = promptConditionVars(opts.memoryTokens);
 		/// The recall note (if any) belongs to THIS request's next wire call only.
@@ -1781,23 +1774,17 @@ public class Chat {
 			/// The chatConfig always goes to the composer. Which character text appears is decided by the template's
 			/// section conditions; tokens for an absent character resolve blank (PromptBuilderContext). Passing null
 			/// instead skipped every replacement stage, so rating, episode, memory and rule tokens reached the wire raw.
-			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig, condVars);
+			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig, condVars, mt);
 			if (useAssist) {
-				injectMemoryThreadLocals(memoryCtx);
-				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig, condVars);
+				assistTemp = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig, condVars, mt.contextOnly());
 				warnEmptyAssistantIntro(effectivePromptTemplate, assistTemp);
-				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig, condVars);
+				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig, condVars, mt.contextOnly());
 			}
 		} else if (promptConfig != null) {
-			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
+			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig, mt);
 			if (useAssist) {
-				injectMemoryThreadLocals(memoryCtx);
-				assistTemp = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
-				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig);
+				assistTemp = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig, mt.contextOnly());
+				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig, mt.contextOnly());
 			}
 		}
 		sysTemp = applyExtraTokens(sysTemp, opts.extraTokens);
@@ -1962,7 +1949,9 @@ public class Chat {
 
 	/// Force-run memory extraction on the current conversation without sending a new message.
 	/// Use case: testing prompt changes for analysis by triggering memory creation directly.
-	/// Respects lastKeyframeAt (starts from there) and keyframeEvery (chunk size).
+	/// Starts at the memory.extract step's marker (the same lastAt the automatic cadence uses) and chunks by
+	/// memoryExtractionEvery, so a manual run never re-extracts what the cadence already covered. The marker is
+	/// advanced to the end of the conversation only when every chunk ran without a failure.
 	/// Submits 1..N extraction calls to avoid overwhelming the LLM with the full conversation.
 	public List<BaseRecord> forceExtractMemories(OpenAIRequest req) {
 		lastForceExtractReason = null;
@@ -2002,7 +1991,7 @@ public class Chat {
 			return java.util.Collections.emptyList();
 		}
 
-		String cfgObjId = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
+		String cfgObjId = memoryConversationId();
 
 		/// Total conversation memory cap — prevent unbounded memory growth.
 		/// Hard cap of 100 memories per conversation to avoid resource exhaustion.
@@ -2019,20 +2008,19 @@ public class Chat {
 			}
 		}
 
-		int lastKeyframeAt = 0;
-		try { lastKeyframeAt = chatConfig.get("lastKeyframeAt"); } catch (Exception e) { /* default 0 */ }
-		/// Use keyFrameEvery (the chatConfig keyframeEvery value; no minimum is enforced) as the chunk size.
-		int chunkSize = keyFrameEvery;
-
 		int totalMessages = req.getMessages().size();
+		int lastMemAt = memoryMarkerStore.get();
+		if (lastMemAt > totalMessages) lastMemAt = 0;
+		int chunkSize = memoryParams.getExtractionEvery();
+
 		boolean useAssist = false;
 		try { useAssist = chatConfig.get("assist"); } catch (Exception e) { /* default false */ }
-		int startIdx = lastKeyframeAt > 0 ? lastKeyframeAt : (useAssist ? pruneSkip : 0) + 1;
+		int startIdx = lastMemAt > 0 ? lastMemAt : (useAssist ? pruneSkip : 0) + 1;
 
 		if (startIdx >= totalMessages) {
-			logger.info("forceExtractMemories: no new messages since lastKeyframeAt=" + lastKeyframeAt);
+			logger.info("forceExtractMemories: no new messages since the extraction marker=" + lastMemAt);
 			lastForceExtractReason = new String[] {MemoryDiagnostics.REASON_NO_NEW_MESSAGES,
-				"No messages since the last keyframe (message " + lastKeyframeAt + ")"};
+				"No messages since the last memory extraction (message " + lastMemAt + ")"};
 			return java.util.Collections.emptyList();
 		}
 
@@ -2042,11 +2030,8 @@ public class Chat {
 
 		int remaining = totalMessages - startIdx;
 
-		/// If chunkSize is 0 or covers the remaining messages, extract in one shot
-		if (chunkSize <= 0 || remaining <= chunkSize) {
-			logger.info("forceExtractMemories: chunk 1 of 1 containing " + remaining + " messages");
-			return extractMemoriesFromSegment(req, cfgObjId, systemChar, userChar, startIdx);
-		}
+		/// A cadence of 0 (automatic extraction off) or one covering the remaining messages: one shot.
+		if (chunkSize <= 0 || chunkSize > remaining) chunkSize = remaining;
 
 		/// Chunk the conversation and extract from each chunk
 		int totalChunks = (int) Math.ceil((double) remaining / chunkSize);
@@ -2060,30 +2045,45 @@ public class Chat {
 			logger.info("forceExtractMemories: chunk " + chunkNum + " of " + totalChunks + " containing " + msgCount + " messages [" + chunkStart + ".." + chunkEnd + ")");
 			List<BaseRecord> chunkMemories = extractMemoriesFromRange(req, cfgObjId, systemChar, userChar, chunkStart, chunkEnd);
 			allMemories.addAll(chunkMemories);
+			if (chunkMemories.isEmpty() && memoryExtractionFailure.get() != null) {
+				/// Leave the marker where this chunk started so the cadence (or the next manual run) retries it.
+				persistMemoryMarker(chunkStart);
+				logger.warn("forceExtractMemories: chunk " + chunkNum + " failed (" + memoryExtractionFailure.get()[0] + "); marker left at " + chunkStart);
+				return allMemories;
+			}
 			chunkStart = chunkEnd;
 		}
+		persistMemoryMarker(totalMessages);
 
 		logger.info("forceExtractMemories: extracted " + allMemories.size() + " memories from " + chunkNum + " chunks");
 		return allMemories;
 	}
 
+	/// Embed the chat history incrementally (R3): only the messages since the last embedded range; a legacy or
+	/// trimmed store is rebuilt once. See ChatHistoryVectorUtil.
 	private List<BaseRecord> createNarrativeVector(BaseRecord user, OpenAIRequest req) {
 		List<BaseRecord> vect = new ArrayList<>();
 		int rmc = req.getMessages().size();
-
-		if (VectorUtil.isEmbeddingEnabled() && rmc > 2) {
-			int idx = getMessageOffset(req);
+		if (!VectorUtil.isEmbeddingEnabled() || rmc <= 2) {
+			return vect;
+		}
+		synchronized (ChatHistoryVectorUtil.lockFor(req)) {
+			ChatHistoryVectorUtil.Plan plan = ChatHistoryVectorUtil.plan(ChatHistoryVectorUtil.indexedThrough(req), getMessageOffset(req), rmc);
+			if (plan.isEmpty()) {
+				return vect;
+			}
 			List<String> buff = new ArrayList<>();
-			for (int i = idx; i < rmc; i++) {
+			for (int i = plan.from; i < plan.to; i++) {
 				buff.add(getNarrativeForVector(req.getMessages().get(i)));
 			}
 			String cnt = buff.stream().collect(Collectors.joining(System.lineSeparator()));
+			if (cnt.isBlank()) {
+				return vect;
+			}
 			try {
-
-				int del = IOSystem.getActiveContext().getVectorUtil().deleteVectorStore(req,
-						OlioModelNames.MODEL_VECTOR_CHAT_HISTORY);
-				if (del > 0) {
-					logger.info("Cleaned up previous store with " + del + " chunks");
+				if (plan.rebuild) {
+					int del = IOSystem.getActiveContext().getVectorUtil().deleteVectorStore(req, OlioModelNames.MODEL_VECTOR_CHAT_HISTORY);
+					logger.info("Re-indexing chat history vectors (" + del + " old chunks removed) for messages " + plan);
 				}
 				ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_VECTOR_REFERENCE, req);
 				plist.parameter(FieldNames.FIELD_CHUNK, ChunkEnumType.WORD);
@@ -2096,7 +2096,10 @@ public class Chat {
 				BaseRecord vlist = IOSystem.getActiveContext().getFactory()
 						.newInstance(OlioModelNames.MODEL_VECTOR_CHAT_HISTORY_LIST, user, null, plist);
 				vect = vlist.get(FieldNames.FIELD_VECTORS);
-
+				for (BaseRecord v : vect) {
+					v.setValue(ChatHistoryVectorUtil.FIELD_MESSAGE_START, plan.from);
+					v.setValue(ChatHistoryVectorUtil.FIELD_MESSAGE_END, plan.to);
+				}
 				if (vect.size() > 0) {
 					IOSystem.getActiveContext().getWriter().write(vect.toArray(new BaseRecord[0]));
 				}
@@ -2182,7 +2185,7 @@ public class Chat {
 	}
 
 	/// Phase 12: OI-30 — Analyze operations intentionally use conservative settings for
-	/// deterministic output (summaries, keyframes, narration). These override chatOptions values.
+	/// deterministic output (summaries, narration). These override chatOptions values.
 	public static final double ANALYZE_TEMPERATURE = 0.4;
 	public static final double ANALYZE_TOP_P = 0.5;
 	public static final double ANALYZE_FREQUENCY_PENALTY = 0.0;
@@ -2191,7 +2194,7 @@ public class Chat {
 	/// Output budget for a generic analyze call (narrate/summarize). Historically this was the same
 	/// 8192 written into the dialect's token field — which on OpenAI/Azure/proxied dialects IS the
 	/// output cap (max_tokens), so the value is unchanged there. Specific builders (scene 256,
-	/// keyframe 1024, title 200, evaluator caps) override it through getOutputCapField.
+	/// title 200, evaluator caps) override it through getOutputCapField.
 	public static final int ANALYZE_MAX_TOKENS = 8192;
 
 	/// Analyze-request options, with the SAME two-axis handling as the main path (2026-10-07,
@@ -2873,196 +2876,25 @@ public class Chat {
 		}
 	}
 
-	/// Keyframe-specific max tokens — much lower than generic analyze (8192).
-	/// Keyframes only need ~150 words / ~300 tokens.
-	public static final int KEYFRAME_MAX_TOKENS = 1024;
-
-	/// Build a focused keyframe analysis request with condensed prompts and low token cap.
-	private OpenAIRequest buildKeyframeRequest(OpenAIRequest snapshotReq, int previousKeyframeAt) {
-		/// Scope content window: read backwards from the end.
-		/// Start at previousKeyframeAt if set, otherwise skip system prompt (+1)
-		/// and assist intro messages (pruneSkip if assist mode).
-		boolean useAssist = false;
-		try { useAssist = chatConfig.get("assist"); } catch (Exception e) { /* default false */ }
-		int startIdx = previousKeyframeAt > 0 ? previousKeyframeAt : (useAssist ? pruneSkip : 0) + 1;
-		int msgCount = snapshotReq.getMessages().size();
-		logger.info("buildKeyframeRequest: startIdx=" + startIdx + " msgCount=" + msgCount
-			+ " previousKeyframeAt=" + previousKeyframeAt + " assist=" + useAssist);
-		List<String> lines = ChatUtil.getFormattedChatHistory(snapshotReq, chatConfig, startIdx);
-		if (lines.isEmpty()) return null;
-
-		/// Use promptConfig.systemAnalyze if available — this carries the user's
-		/// CDA/CRA directives and overcorrection training. Fall back to the generic
-		/// chatOperations keyframe prompt only when no analysis config is set.
-		String sys = null;
-		if (promptConfig != null) {
-			sys = PromptUtil.getSystemAnalyzeTemplate(promptConfig, chatConfig);
-		}
-		if (sys == null || sys.isBlank()) {
-			sys = PromptResourceUtil.getString(CHAT_OPS_RESOURCE, "keyframeSystem");
-		}
-		if (sys == null) sys = "You produce brief, factual conversation summaries. Limit to 150 words.";
-		String cmd = null;
-		if (promptConfig != null) {
-			cmd = PromptUtil.getUserAnalyzeTemplate(promptConfig, chatConfig);
-		}
-		if (cmd == null || cmd.isBlank()) {
-			cmd = PromptResourceUtil.getString(CHAT_OPS_RESOURCE, "keyframeUser");
-		}
-		if (cmd == null) cmd = "Summarize this conversation segment: who, what happened, key emotional beats, unresolved tensions.";
-
-		OpenAIRequest kfReq = new OpenAIRequest();
-		applyAnalyzeOptions(snapshotReq, kfReq);
-
-		OpenAIMessage sysMsg = new OpenAIMessage();
-		sysMsg.setRole(systemRole);
-		sysMsg.setContent(sys);
-		kfReq.addMessage(sysMsg);
-
-		StringBuilder body = new StringBuilder();
-		body.append(cmd).append(System.lineSeparator());
-		body.append(lines.stream().collect(Collectors.joining(System.lineSeparator())));
-		OpenAIMessage userMsg = new OpenAIMessage();
-		userMsg.setRole(userRole);
-		userMsg.setContent(body.toString());
-		kfReq.addMessage(userMsg);
-
-		/// Override max tokens to keyframe cap
-		try {
-			String tokField = ChatUtil.getOutputCapField(chatConfig, serviceType);
-			if (tokField != null && !tokField.isEmpty()) {
-				kfReq.set(tokField, KEYFRAME_MAX_TOKENS);
-			}
-		} catch (Exception e) {
-			logger.warn("Failed to set keyframe max tokens", e);
-		}
-
-		return kfReq;
-	}
-
-	/// Phase 14: Async keyframe pipeline (OI-86, OI-87).
-	/// Runs on a background thread. Uses the snapshot for analysis to avoid
-	/// concurrent modification, then persists the result as a durable memory.
-	/// OI-98: No longer injects keyframe messages into the chat history.
-	private void addKeyFrameAsync(OpenAIRequest req, List<OpenAIMessage> snapshot, int previousKeyframeAt) {
-		logger.info("addKeyFrameAsync: START — snapshot size=" + snapshot.size() + " previousKeyframeAt=" + previousKeyframeAt);
-		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
-		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
-		if (systemChar == null || userChar == null) {
-			logger.warn("addKeyFrameAsync: systemCharacter or userCharacter is null — aborting");
-			return;
-		}
-
-		String lab = systemChar.get("firstName") + " and " + userChar.get("firstName");
-		logger.info("addKeyFrameAsync: characters=" + lab);
-
-		/// Step 1: Build a snapshot request for analysis (avoids concurrent modification)
-		OpenAIRequest snapshotReq = new OpenAIRequest();
-		snapshotReq.setModel(req.getModel());
-		snapshotReq.setMessages(new ArrayList<>(snapshot));
-		applyChatOptions(snapshotReq);
-
-		/// Step 1a: Build focused keyframe request and call with analyzeTimeout
-		OpenAIRequest kfReq = buildKeyframeRequest(snapshotReq, previousKeyframeAt);
-		logger.info(kfReq.toFullString());
-		String analysisText = null;
-		if (kfReq == null) {
-			logger.warn("addKeyFrameAsync: buildKeyframeRequest returned null");
-		} else {
-			logger.info("addKeyFrameAsync: calling LLM for keyframe analysis (timeout=" + analyzeTimeout + "s, model=" + kfReq.getModel() + ")");
-			analyzeTimeoutOverride.set(analyzeTimeout);
-			LLMConnectionManager.setCurrentCallLabel("memory:keyframe");
-			try {
-				OpenAIResponse kfResp = chat(kfReq);
-				if (kfResp == null) {
-					logger.warn("addKeyFrameAsync: chat() returned null");
-				} else if (kfResp.getMessage() == null) {
-					logger.warn("addKeyFrameAsync: chat() response has no message");
-				} else {
-					analysisText = kfResp.getMessage().getContent();
-					logger.info("addKeyFrameAsync: analysis received, length=" + (analysisText != null ? analysisText.length() : 0));
-				}
-			} catch (Exception e) {
-				logger.warn("Keyframe analysis failed: " + e.getMessage(), e);
-			} finally {
-				analyzeTimeoutOverride.remove();
-				LLMConnectionManager.clearCurrentCallLabel();
-			}
-		}
-
-		boolean analysisOk = analysisText != null && !analysisText.isBlank();
-		if (!analysisOk) {
-			logger.warn("Keyframe analysis returned empty — will skip memory extraction, rolling back lastKeyframeAt for retry");
-			/// Roll back lastKeyframeAt so the next message can re-trigger the keyframe.
-			/// Without this, a failed analysis consumes the keyframe slot and memories
-			/// are never created until keyFrameEvery more messages accumulate.
-			try {
-				chatConfig.setValue("lastKeyframeAt", 0);
-				IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastKeyframeAt" }));
-			} catch (Exception e) {
-				logger.warn("Failed to roll back lastKeyframeAt: " + e.getMessage());
-			}
-		}
-
-		/// OI-98: Keyframes are now memory-only. The MCP keyframe message is no longer
-		/// injected into the chat history. The lastKeyframeAt counter was already
-		/// eagerly updated in pruneCount to prevent duplicate triggers across requests.
-		String cfgObjId = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
-
-		/// Step 2: Persist keyframe analysis as a durable memory
-		if (analysisOk) {
-			persistKeyframeAsMemory(req, analysisText, lab, cfgObjId, systemChar, userChar);
-		}
-
-		/// Phase 13f: Emit keyframe event (OI-72)
-		if (listener != null) {
-			listener.onMemoryEvent(user, req, "keyframe", lab);
-		}
-
-		/// MemoryKeyframeDecouplingPlan: typed-memory extraction is now a
-		/// standalone pipeline (checkMemoryExtractionTrigger / flushPendingMemory /
-		/// extractMemoriesAsync), driven by extractMemories + memoryExtractionEvery,
-		/// independent of keyframe firings. Keyframe pipeline now only persists
-		/// the OUTCOME summary memory.
-		///
-		/// Step 5 removed: Interaction extraction is also independent
-		/// (checkInteractionTrigger / flushPendingInteraction).
-	}
-
-	/// MemoryKeyframeDecouplingPlan §2.3 #6: the keyframe-coupled
-	/// extractMemoriesIfEnabled(...) wrapper was superseded by extractMemoriesAsync and
-	/// removed 2026-10-07 (it had no remaining callers).
-
-	/// Phase 14b: Dedicated memory extraction — uses a structured prompt to extract
-	/// categorized engrams (FACT, RELATIONSHIP, EMOTION, DECISION, DISCOVERY) from
-	/// the conversation segment, instead of relying on the generic analyze() output.
-	private List<BaseRecord> extractMemoriesFromSegment(OpenAIRequest snapshotReq,
-			String conversationId, BaseRecord systemChar, BaseRecord userChar, int previousKeyframeAt) {
-
-		/// Build the conversation segment text from the snapshot, scoped to new content
-		boolean useAssist = false;
-		try { useAssist = chatConfig.get("assist"); } catch (Exception e) { /* default false */ }
-		int startIdx = previousKeyframeAt > 0 ? previousKeyframeAt : (useAssist ? pruneSkip : 0) + 1;
-		String segment = ChatUtil.getFormattedChatHistory(snapshotReq, chatConfig, startIdx)
-			.stream().collect(Collectors.joining(System.lineSeparator()));
-
-		return extractMemoriesFromText(segment, conversationId, systemChar, userChar);
-	}
-
-	/// Range-bounded variant: extracts memories from messages [startIdx, endIdx).
+	/// Dedicated memory extraction over messages [startIdx, endIdx): a structured multi-aspect prompt extracts
+	/// categorized engrams (FACT, RELATIONSHIP, DISCOVERY, DECISION, INSIGHT).
 	private List<BaseRecord> extractMemoriesFromRange(OpenAIRequest snapshotReq,
 			String conversationId, BaseRecord systemChar, BaseRecord userChar, int startIdx, int endIdx) {
 
 		String segment = ChatUtil.getFormattedChatHistory(snapshotReq, chatConfig, startIdx, endIdx)
 			.stream().collect(Collectors.joining(System.lineSeparator()));
 
-		return extractMemoriesFromText(segment, conversationId, systemChar, userChar);
+		return extractMemoriesFromText(segment, conversationId, systemChar, userChar, rangeContext(startIdx, endIdx));
+	}
+
+	/// The sourceContext a memory extracted from messages [start, end) carries: the replay idempotency key.
+	public static String rangeContext(int start, int end) {
+		return "messages:" + start + "-" + end;
 	}
 
 	/// Core extraction: takes pre-built segment text and runs the LLM extraction call.
 	private List<BaseRecord> extractMemoriesFromText(String segment,
-			String conversationId, BaseRecord systemChar, BaseRecord userChar) {
+			String conversationId, BaseRecord systemChar, BaseRecord userChar, String sourceContext) {
 
 		if (segment == null || segment.trim().isEmpty()) {
 			return java.util.Collections.emptyList();
@@ -3071,13 +2903,8 @@ public class Chat {
 		/// Load the extraction prompt from resources
 		String promptName = memoryParams.getString(ChatMemoryParams.P_PROMPT);
 		if (promptName == null || promptName.isEmpty()) {
-			promptName = "memoryExtractionV2";
+			promptName = ChatUtil.MEMORY_EXTRACTION_MULTI_ASPECT;
 		}
-
-		/// Phase 2 (MemoryRefactor2): Read extraction config fields
-		int maxPerSegment = 1;
-		int maxVal = memoryParams.getInt(ChatMemoryParams.P_MAX_PER_SEGMENT);
-		if (maxVal > 0) maxPerSegment = Math.min(maxVal, 10);
 
 		String extractionTypes = "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT";
 		String typesVal = memoryParams.getString(ChatMemoryParams.P_TYPES);
@@ -3093,6 +2920,14 @@ public class Chat {
 			logger.warn("Memory extraction prompt not found: " + promptName);
 			memoryExtractionFailure.set(new String[] {MemoryDiagnostics.PROMPT_NOT_FOUND,
 				"Memory extraction prompt '" + promptName + "' was not found"});
+			return java.util.Collections.emptyList();
+		}
+		if (!extraction.isMultiAspect()) {
+			/// The V2 array format was retired in W2 (ChatWorkflowDesign §10.1); a template still declaring it
+			/// (or a pre-outputFormat library copy not named memoryExtractionMultiAspect) cannot be parsed.
+			logger.warn("Memory extraction prompt '" + promptName + "' has outputFormat=" + extraction.getOutputFormat() + "; only multiAspect is supported");
+			memoryExtractionFailure.set(new String[] {MemoryDiagnostics.PROMPT_NOT_FOUND,
+				"Memory extraction prompt '" + promptName + "' uses the retired array format; set outputFormat to multiAspect"});
 			return java.util.Collections.emptyList();
 		}
 
@@ -3122,11 +2957,32 @@ public class Chat {
 		systemPrompt = PromptResourceUtil.replaceToken(systemPrompt, "setting", setting);
 		systemPrompt = PromptResourceUtil.replaceToken(systemPrompt, "memoryExtractionTypes", extractionTypes);
 
-		/// Use analyzeModel if configured, otherwise main model
-		String amodel = chatConfig.get("analyzeModel");
-		if (amodel == null || amodel.isEmpty()) {
+		OpenAIResponse resp = structuredAnalysisCall("memory:extract", systemPrompt, segment);
+		String amodel = analysisModel();
+
+		if (resp == null || resp.getMessage() == null) {
+			logger.warn("No response from memory extraction LLM call");
+			memoryExtractionFailure.set(new String[] {MemoryDiagnostics.REASON_NO_RESPONSE,
+				"The memory extraction call to model '" + amodel + "' returned no response (timeout " + analyzeTimeout + "s, or the server refused)"});
+			return java.util.Collections.emptyList();
+		}
+		return createExtractedMemories(resp.getMessage().getContent(), segment, conversationId, systemChar, userChar, sourceContext);
+	}
+
+	/// The model a structured analysis call uses: the chatConfig's analyzeModel, else its model.
+	public String analysisModel() {
+		String amodel = chatConfig != null ? chatConfig.get("analyzeModel") : null;
+		if ((amodel == null || amodel.isEmpty()) && chatConfig != null) {
 			amodel = chatConfig.get("model");
 		}
+		return amodel;
+	}
+
+	/// One structured-JSON analysis call (memory extraction, memory.episode): the analyze model, temperature 0.3,
+	/// thinking off, an output floor that fits a JSON answer, the analyze timeout, and `label` as the call label
+	/// (LLM debug / Langfuse). Returns null when the call produced no response.
+	public OpenAIResponse structuredAnalysisCall(String label, String systemPrompt, String content) {
+		String amodel = analysisModel();
 
 		/// Build extraction request
 		OpenAIRequest extractReq = new OpenAIRequest();
@@ -3163,7 +3019,7 @@ public class Chat {
 			}
 		}
 
-		logger.info("Memory extraction: model=" + amodel + ", temperature=0.3, minTokens=" + minTokens);
+		logger.info("Structured analysis (" + label + "): model=" + amodel + ", temperature=0.3, minTokens=" + minTokens);
 
 		OpenAIMessage sysMsg = new OpenAIMessage();
 		sysMsg.setRole(systemRole);
@@ -3172,47 +3028,26 @@ public class Chat {
 
 		OpenAIMessage usrMsg = new OpenAIMessage();
 		usrMsg.setRole(userRole);
-		usrMsg.setContent(segment);
+		usrMsg.setContent(content);
 		extractReq.addMessage(usrMsg);
 
 		/// Use analyzeTimeout for the extraction call via thread-local override (thread-safe)
 		analyzeTimeoutOverride.set(analyzeTimeout);
-		LLMConnectionManager.setCurrentCallLabel("memory:extract");
-		OpenAIResponse resp;
+		LLMConnectionManager.setCurrentCallLabel(label);
 		try {
-			resp = chat(extractReq);
+			return chat(extractReq);
 		} finally {
 			analyzeTimeoutOverride.remove();
 			LLMConnectionManager.clearCurrentCallLabel();
 		}
+	}
 
-		if (resp == null || resp.getMessage() == null) {
-			logger.warn("No response from memory extraction LLM call");
-			memoryExtractionFailure.set(new String[] {MemoryDiagnostics.REASON_NO_RESPONSE,
-				"The memory extraction call to model '" + amodel + "' returned no response (timeout " + analyzeTimeout + "s, or the server refused)"});
-			return java.util.Collections.emptyList();
-		}
+	private List<BaseRecord> createExtractedMemories(String responseBody, String segment, String conversationId,
+			BaseRecord systemChar, BaseRecord userChar, String sourceContext) {
+		String sourceUri = "am7://conversation/" + (conversationId != null ? conversationId : "default");
 
-		String sourceUri = "am7://keyframe/" + (conversationId != null ? conversationId : "default");
-
-		/// Phase 3 (ConversationQualityPlan): the multi-aspect prompt
-		/// returns a JSON OBJECT with up to 4 typed slots rather than
-		/// the V2 JSON ARRAY of one memory. Parse + create independently.
-		List<BaseRecord> created;
-		if (extraction.isMultiAspect()) {
-			created = parseMultiAspectAndCreateMemories(
-				resp.getMessage().getContent(),
-				sourceUri, conversationId, systemChar, userChar);
-		}
-		else {
-			/// Phase 2 (MemoryRefactor2): Use 7-arg overload with maxPerSegment limit,
-			/// then filter to only allowed memory types.
-			List<BaseRecord> extracted = MemoryUtil.extractMemoriesFromResponse(
-				user, resp.getMessage().getContent(), sourceUri, conversationId,
-				systemChar, userChar, maxPerSegment
-			);
-			created = MemoryUtil.filterByTypes(extracted, extractionTypes);
-		}
+		/// The multi-aspect prompt returns a JSON OBJECT with up to 4 typed slots. Parse + create independently.
+		List<BaseRecord> created = parseMultiAspectAndCreateMemories(responseBody, sourceUri, conversationId, sourceContext, systemChar, userChar);
 		/// Third-party characters referenced in this segment (@[Name](objectId)) and readable by the user are
 		/// recorded on each memory, so a memory carries which real characters it involved.
 		int tagged = ChatCharacterRefUtil.tagMemories(user, created, segment);
@@ -3229,7 +3064,7 @@ public class Chat {
 	/// MemoryTypeEnumType. Parser-level failures (bad JSON etc.)
 	/// short-circuit to an empty list rather than failing the turn.
 	private List<BaseRecord> parseMultiAspectAndCreateMemories(
-			String responseBody, String sourceUri, String conversationId,
+			String responseBody, String sourceUri, String conversationId, String sourceContext,
 			BaseRecord systemChar, BaseRecord userChar) {
 
 		List<MultiAspectMemoryParser.AspectDraft> drafts =
@@ -3254,7 +3089,7 @@ public class Chat {
 			String summary = truncateToSentence(d.content, 100);
 			BaseRecord mem = org.cote.accountmanager.util.MemoryUtil.createMemory(
 				user, d.content, summary, memType, d.importance,
-				sourceUri, conversationId, systemChar, userChar);
+				sourceUri, conversationId, sourceContext, systemChar, userChar, null);
 			if (mem != null) {
 				out.add(mem);
 				logger.info("multi-aspect: created " + d.memoryTypeName
@@ -3269,68 +3104,6 @@ public class Chat {
 	private static String safeTruncate(String s, int maxLen) {
 		if (s == null) return "null";
 		return s.length() <= maxLen ? s : s.substring(0, maxLen) + "...";
-	}
-
-	/// Phase 3: Persist the keyframe analysis text as a durable OUTCOME memory
-	/// tagged with both character IDs in canonical order for cross-conversation retrieval.
-	private void persistKeyframeAsMemory(OpenAIRequest req, String analysisText, String characterLabel,
-			String cfgObjId, BaseRecord systemChar, BaseRecord userChar) {
-
-		logger.info("persistKeyframeAsMemory: START for " + characterLabel);
-		if (analysisText == null || analysisText.trim().isEmpty()) {
-			logger.warn("persistKeyframeAsMemory: analysisText is empty — aborting");
-			return;
-		}
-
-		boolean extractMemories = memoryParams.isExtractEnabled();
-		if (!extractMemories) {
-			logger.info("persistKeyframeAsMemory: extractMemories=false — skipping");
-			return;
-		}
-
-		/// MemoryKeyframeDecouplingPlan: the old "every Nth keyframe" gate
-		/// (counted existing OUTCOME memories) is removed. Keyframe cadence
-		/// is now solely controlled by keyframeEvery — every keyframe that
-		/// fires persists an OUTCOME summary. memoryExtractionEvery now
-		/// governs the independent typed-memory pipeline, not this one.
-
-		try {
-			long sysId = systemChar.get(FieldNames.FIELD_ID);
-			long usrId = userChar.get(FieldNames.FIELD_ID);
-			logger.info("persistKeyframeAsMemory: sysId=" + sysId + " usrId=" + usrId
-				+ " canonPair=[" + Math.min(sysId, usrId) + "," + Math.max(sysId, usrId) + "]"
-				+ " cfgObjId=" + cfgObjId);
-
-			/// Truncate analysis to a summary (first 200 chars, ending at sentence boundary)
-			String summary = truncateToSentence(analysisText, 200);
-
-			String sourceUri = "am7://keyframe/" + (cfgObjId != null ? cfgObjId : "default");
-			String conversationId = cfgObjId;
-
-			BaseRecord memory = MemoryUtil.createMemory(
-				user,
-				analysisText,
-				summary,
-				MemoryTypeEnumType.OUTCOME,
-				7,  // Keyframe summaries are moderately important
-				sourceUri,
-				conversationId,
-				systemChar,
-				userChar
-			);
-
-			if (memory != null) {
-				logger.info("Persisted keyframe as memory for " + characterLabel);
-				/// Phase 13f: Emit extracted event (OI-71)
-				if (listener != null) {
-					listener.onMemoryEvent(user, req, "extracted", summary);
-				}
-			} else {
-				logger.warn("Failed to persist keyframe as memory for " + characterLabel);
-			}
-		} catch (Exception e) {
-			logger.warn("Error persisting keyframe as memory: " + e.getMessage());
-		}
 	}
 
 	/// Truncate text to maxLen characters, ending at a sentence boundary if possible.
@@ -3647,138 +3420,12 @@ public class Chat {
 		if (suppressTriggers) {
 			return;
 		}
-		/// Keyframe trigger — legacy OUTCOME summary path. Runs independently of memory extraction.
-		checkKeyframeTrigger(req);
-		/// MemoryKeyframeDecouplingPlan: independent memory extraction trigger.
 		checkMemoryExtractionTrigger(req);
-		/// Interaction trigger — independent cadence from keyframes.
-		checkInteractionTrigger(req);
 	}
 
-	/// OI-98: Keyframes are now memory-only — no longer embedded in the message
-	/// history, so there are no keyframe messages to preserve during pruning.
-	/// Instead, use the lastKeyframeAt counter on chatConfig to determine when
-	/// the next keyframe is due.
-	/// Package-private for direct test access.
-	void checkKeyframeTrigger(OpenAIRequest req) {
-		if (!chatMode || keyFrameEvery <= 0) {
-			return;
-		}
-		int lastKfAt = chatConfig.get("lastKeyframeAt");
-		int msgSize = req.getMessages().size();
-		/// Guard: if lastKeyframeAt exceeds current message count (e.g. messages were
-		/// pruned or chat was reset), reset the marker so keyframes can trigger again.
-		if (lastKfAt > msgSize) {
-			logger.warn("lastKeyframeAt (" + lastKfAt + ") > msgSize (" + msgSize + ") — resetting stale marker");
-			lastKfAt = 0;
-			try {
-				chatConfig.setValue("lastKeyframeAt", 0);
-				IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastKeyframeAt" }));
-			} catch (Exception e) {
-				logger.warn("Failed to reset lastKeyframeAt: " + e.getMessage());
-			}
-		}
-		/// Account for intro overhead on first keyframe: system prompt (+1) and
-		/// assist intro messages (pruneSkip if assist mode) aren't real conversation.
-		boolean useAssist = false;
-		try { useAssist = chatConfig.get("assist"); } catch (Exception e) { /* default false */ }
-		int introOverhead = (useAssist ? pruneSkip : 0) + 1;
-		int effectiveStart = lastKfAt > 0 ? lastKfAt : introOverhead;
-		int sinceLastKF = msgSize - effectiveStart;
-		logger.info("Keyframe check: keyFrameEvery=" + keyFrameEvery
-			+ " msgSize=" + msgSize + " lastKeyframeAt=" + lastKfAt
-			+ " effectiveStart=" + effectiveStart + " sinceLastKF=" + sinceLastKF
-			+ " assist=" + useAssist);
-		if (sinceLastKF >= keyFrameEvery) {
-			/// Guard: skip if a previous async keyframe is still in progress (instance-level)
-			if (asyncKeyframeInProgress) {
-				logger.info("Skipping keyframe — async keyframe already in progress (instance)");
-				return;
-			}
-			/// Guard: skip if another request already has a keyframe in flight for this chat
-			String cfgOid = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
-			if (cfgOid != null) {
-				Long lockTime = activeKeyframes.get(cfgOid);
-				if (lockTime != null) {
-					long held = System.currentTimeMillis() - lockTime;
-					if (held > KEYFRAME_LOCK_TIMEOUT_MS) {
-						logger.warn("Forcing expired keyframe lock for chat " + cfgOid + " (held " + held + "ms)");
-						activeKeyframes.remove(cfgOid);
-					} else {
-						logger.info("Skipping keyframe — global keyframe already active for chat " + cfgOid + " (" + held + "ms)");
-						return;
-					}
-				}
-			}
-			/// Eagerly update lastKeyframeAt BEFORE launching the async pipeline.
-			/// Each HTTP request creates a new Chat instance, so the per-instance
-			/// asyncKeyframeInProgress guard doesn't protect across requests.
-			/// By persisting the counter now, a fast second request will see the
-			/// updated value and skip the keyframe trigger.
-			try {
-				chatConfig.setValue("lastKeyframeAt", msgSize);
-				IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastKeyframeAt" }));
-			} catch (Exception e) {
-				logger.warn("Failed to eagerly update lastKeyframeAt: " + e.getMessage());
-			}
-			/// Phase 3 (ConversationQualityPlan): skip if the segment
-			/// we'd analyze is itself an echo. A faithful summary of
-			/// an echo loop just produces a memory describing the loop —
-			/// pollutes the pool with low-signal entries AND burns an
-			/// LLM call. Gate on chatConfig.keyframeSkipEchoThreshold
-			/// (default 0.7; set to 1.0 to disable the skip).
-			double skipThreshold = 0.7;
-			try {
-				Object v = chatConfig.get("keyframeSkipEchoThreshold");
-				if (v instanceof Number) skipThreshold = ((Number) v).doubleValue();
-			} catch (Exception ignore) { /* default */ }
-			if (skipThreshold < 1.0) {
-				List<OpenAIMessage> allMsgs = req.getMessages();
-				int segStart = Math.max(0, lastKfAt);
-				int segEnd = Math.min(allMsgs.size(), msgSize);
-				if (segEnd > segStart) {
-					List<String> assistantInSegment = new ArrayList<>();
-					for (int i = segStart; i < segEnd; i++) {
-						OpenAIMessage m = allMsgs.get(i);
-						if (assistantRole.equals(m.getRole())) {
-							String c = m.getContent();
-							if (c != null && !c.isEmpty()) assistantInSegment.add(c);
-						}
-					}
-					if (assistantInSegment.size() >= 2) {
-						double segEcho = ConversationQualityMetrics
-							.avgPairwiseShingleJaccard(assistantInSegment, 3);
-						if (segEcho > skipThreshold) {
-							logger.info("Skipping keyframe — segment echo="
-								+ String.format("%.3f", segEcho)
-								+ " > threshold=" + skipThreshold
-								+ " (no new content worth extracting)");
-							/// Still advance lastKeyframeAt so we don't
-							/// reconsider this same segment every turn.
-							return;
-						}
-					}
-				}
-			}
-
-			/// Defer keyframe launch: save snapshot now, launch AFTER main response completes.
-			/// This prevents the keyframe LLM call from competing with the main response
-			/// for LLM resources (critical for single-slot LLMs like Ollama).
-			logger.info("(Deferring keyframe — will launch after main response)");
-			pendingKeyframeSnapshot = new ArrayList<>(req.getMessages());
-			/// Save the previous lastKeyframeAt so the keyframe only analyzes new messages
-			/// since the last keyframe, not the entire conversation from the top.
-			pendingKeyframeStartIdx = lastKfAt;
-		}
-	}
-
-	/// MemoryKeyframeDecouplingPlan: independent memory extraction trigger.
-	/// Fires every `memoryExtractionEvery` messages when `extractMemories=true`,
-	/// independent of keyframeEvery. Captures a snapshot for deferred async
-	/// launch (flushPendingMemory) after the main response completes — same
-	/// deferral pattern as keyframes to avoid contending for LLM resources.
+	/// Memory extraction trigger. Fires every `memoryExtractionEvery` messages when the memory.extract step is
+	/// enabled. Captures a snapshot for deferred async launch (flushPendingMemory) after the main response
+	/// completes, to avoid contending for LLM resources.
 	/// Package-private for direct test access.
 	void checkMemoryExtractionTrigger(OpenAIRequest req) {
 		if (!chatMode) return;
@@ -3832,6 +3479,12 @@ public class Chat {
 			return;
 		}
 
+		/// R7: a range taken on by an earlier turn and never finished (the JVM restarted mid-extraction) is replayed
+		/// before new work. Idempotent: a range whose memories already exist is just dropped from the list.
+		if (replayPendingMemoryRange(req)) {
+			return;
+		}
+
 		/// Guard: skip if a previous async memory extraction is still running (instance).
 		/// The marker has not moved yet, so the next turn re-checks naturally.
 		if (asyncMemoryInProgress) {
@@ -3839,8 +3492,8 @@ public class Chat {
 				"A memory extraction for this chat is still running; will check again next turn");
 			return;
 		}
-		/// Guard: skip if another request already has a memory extraction in flight for this chat.
-		String cfgOid = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
+		/// Guard: skip if another request already has a memory extraction in flight for this conversation.
+		String cfgOid = memoryLockKey();
 		if (cfgOid != null) {
 			Long lockTime = activeMemoryExtractions.get(cfgOid);
 			if (lockTime != null) {
@@ -3864,182 +3517,90 @@ public class Chat {
 			logger.warn("Failed to eagerly update lastMemoryExtractionAt to " + msgSize);
 		}
 
-		/// Defer memory launch: save snapshot now, launch AFTER main response completes.
-		/// Same rationale as the keyframe deferral — avoid LLM contention.
+		/// Defer memory launch: save snapshot now, launch AFTER main response completes (avoids LLM contention).
 		logger.info("(Deferring memory extraction — will launch after main response)");
 		pendingMemorySnapshot = new ArrayList<>(req.getMessages());
 		/// Save the previous lastMemoryExtractionAt so the extraction only analyzes new
 		/// messages since the last extraction, not the entire conversation from the top.
 		pendingMemoryStartIdx = lastMemAt;
+		int rs = lastMemAt > 0 ? lastMemAt : 1;
+		pendingMemoryRange = (msgSize > rs) ? new int[] {rs, msgSize} : null;
+		if (pendingMemoryRange != null && !memoryMarkerStore.addPending(rs, msgSize)) {
+			logger.warn("Could not record pending memory range " + rs + "-" + msgSize + "; a restart mid-extraction would lose it");
+		}
 	}
 
-	/// Check if interaction extraction should trigger based on message count.
-	/// Captures a message snapshot for deferred async launch if threshold reached.
-	private void checkInteractionTrigger(OpenAIRequest req) {
-		if (!chatMode || interactionEvery <= 0) {
-			return;
-		}
-		int lastIntAt = chatConfig.get("lastInteractionAt");
+	/// Replay the first pending range (R7) that no request in this JVM is extracting. Returns true when a replay was
+	/// queued (the turn's own cadence waits for the next turn: one extraction at a time per conversation).
+	private boolean replayPendingMemoryRange(OpenAIRequest req) {
+		if (pendingMemorySnapshot != null) return false;
+		List<int[]> pend = memoryMarkerStore.pending();
+		if (pend.isEmpty()) return false;
+		String conv = memoryConversationId();
 		int msgSize = req.getMessages().size();
-
-		if (lastIntAt > msgSize) {
-			logger.warn("lastInteractionAt (" + lastIntAt + ") > msgSize (" + msgSize + ") — resetting stale marker");
-			lastIntAt = 0;
-			try {
-				chatConfig.setValue("lastInteractionAt", 0);
-				IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastInteractionAt" }));
-			} catch (Exception e) {
-				logger.warn("Failed to reset lastInteractionAt: " + e.getMessage());
+		for (int[] r : pend) {
+			if (inFlightMemoryRanges.contains(memoryLockKey() + ":" + r[0] + "-" + r[1])) continue;
+			if (r[1] > msgSize || MemoryUtil.hasConversationMemoryForContext(user, conv, rangeContext(r[0], r[1]))) {
+				/// Already extracted (the process died after creating the memories), or the session was trimmed below it.
+				memoryMarkerStore.removePending(r[0], r[1]);
+				logger.info("[MEMORY] pending range " + r[0] + "-" + r[1] + " already done or out of range; dropped");
+				continue;
 			}
+			logger.info("[MEMORY] replaying pending range " + r[0] + "-" + r[1] + " left by an earlier turn");
+			pendingMemorySnapshot = new ArrayList<>(req.getMessages().subList(0, r[1]));
+			pendingMemoryStartIdx = r[0];
+			pendingMemoryRange = r;
+			return true;
 		}
+		return false;
+	}
 
-		boolean useAssist = false;
-		try { useAssist = chatConfig.get("assist"); } catch (Exception e) { /* default false */ }
-		int introOverhead = (useAssist ? pruneSkip : 0) + 1;
-		int effectiveStart = lastIntAt > 0 ? lastIntAt : introOverhead;
-		int sinceLastInt = msgSize - effectiveStart;
-
-		logger.info("Interaction check: interactionEvery=" + interactionEvery
-			+ " msgSize=" + msgSize + " lastInteractionAt=" + lastIntAt
-			+ " effectiveStart=" + effectiveStart + " sinceLastInt=" + sinceLastInt);
-
-		if (sinceLastInt >= interactionEvery) {
-			if (asyncInteractionInProgress) {
-				logger.info("Skipping interaction — async interaction already in progress (instance)");
-				return;
-			}
-			String cfgOid = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
-			if (cfgOid != null) {
-				Long lockTime = activeInteractions.get(cfgOid);
-				if (lockTime != null) {
-					long held = System.currentTimeMillis() - lockTime;
-					if (held > INTERACTION_LOCK_TIMEOUT_MS) {
-						logger.warn("Forcing expired interaction lock for chat " + cfgOid + " (held " + held + "ms)");
-						activeInteractions.remove(cfgOid);
-					} else {
-						logger.info("Skipping interaction — global interaction already active for chat " + cfgOid + " (" + held + "ms)");
-						return;
-					}
-				}
-			}
-			try {
-				chatConfig.setValue("lastInteractionAt", msgSize);
-				IOSystem.getActiveContext().getAccessPoint().update(user, chatConfig.copyRecord(new String[] {
-					FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_GROUP_ID, "lastInteractionAt" }));
-			} catch (Exception e) {
-				logger.warn("Failed to eagerly update lastInteractionAt: " + e.getMessage());
-			}
-			logger.info("(Deferring interaction extraction — will launch after main response)");
-			pendingInteractionSnapshot = new ArrayList<>(req.getMessages());
+	private void finishMemoryRange(int[] range) {
+		if (range == null) return;
+		inFlightMemoryRanges.remove(memoryLockKey() + ":" + range[0] + "-" + range[1]);
+		if (!memoryMarkerStore.removePending(range[0], range[1])) {
+			logger.warn("Could not clear pending memory range " + range[0] + "-" + range[1] + "; the next turn will find it done and drop it");
 		}
 	}
 
-	/// Flush a deferred keyframe: launch the async pipeline now that the main response is complete.
-	/// Called from continueChat (buffer mode) and ChatListener.oncomplete (streaming mode).
-	public void flushPendingKeyframe(OpenAIRequest req) {
-		List<OpenAIMessage> snapshot = pendingKeyframeSnapshot;
-		int startIdx = pendingKeyframeStartIdx;
-		pendingKeyframeSnapshot = null;
-		pendingKeyframeStartIdx = 0;
-		if (snapshot == null) {
-			return;
-		}
-		if (asyncKeyframeInProgress) {
-			logger.info("Skipping deferred keyframe — async keyframe already in progress (instance)");
-			return;
-		}
-		/// Phase 5.3 (ConversationQualityPlan): skip keyframe extraction when
-		/// Ollama is under pressure. Better to lose a memory than make the
-		/// next chat response wait.
-		if (shouldDeferForPressure("keyframe")) return;
-		/// Global per-chat CAS gate: only one keyframe in flight per chat config.
-		/// putIfAbsent returns null on success (slot was empty), non-null if already taken.
-		String cfgOid = chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
-		if (cfgOid != null) {
-			Long existingLock = activeKeyframes.get(cfgOid);
-			if (existingLock != null) {
-				long held = System.currentTimeMillis() - existingLock;
-				if (held > KEYFRAME_LOCK_TIMEOUT_MS) {
-					logger.warn("Forcing expired keyframe lock in flush for chat " + cfgOid + " (held " + held + "ms)");
-					activeKeyframes.remove(cfgOid);
-				} else {
-					logger.info("Skipping deferred keyframe — global keyframe already active for chat " + cfgOid + " (" + held + "ms)");
-					return;
-				}
-			}
-			if (activeKeyframes.putIfAbsent(cfgOid, System.currentTimeMillis()) != null) {
-				logger.info("Skipping deferred keyframe — lost CAS race for chat " + cfgOid);
-				return;
-			}
-		}
-		/// Phase 5.2 (ConversationQualityPlan): acquire the unified async-LLM
-		/// slot last (after all type-specific gates have passed) so we don't
-		/// leak the slot on inner-gate failures.
-		if (!tryAcquireAsyncLLMSlot("keyframe")) {
-			asyncKeyframeInProgress = false;
-			if (cfgOid != null) activeKeyframes.remove(cfgOid);
-			return;
-		}
-
-		logger.info("(Launching deferred keyframe — main response complete) chat=" + cfgOid);
-		asyncKeyframeInProgress = true;
-
-		if (listener != null) {
-			listener.onEvalProgress(user, req, "keyframe", "Generating keyframe summary...");
-		}
-
-		final String lockKey = cfgOid;
-		final int kfStartIdx = startIdx;
-		CompletableFuture.runAsync(() -> {
-			try {
-				addKeyFrameAsync(req, snapshot, kfStartIdx);
-			} catch (Exception e) {
-				logger.warn("Async keyframe generation failed: " + e.getMessage(), e);
-			} finally {
-				asyncKeyframeInProgress = false;
-				if (lockKey != null) activeKeyframes.remove(lockKey);
-				releaseAsyncLLMSlot();
-			}
-			if (listener != null) {
-				listener.onEvalProgress(user, req, "keyframeDone", "Keyframe complete");
-			}
-		}).exceptionally(ex -> {
-			logger.error("Async keyframe CompletableFuture failed: " + ex.getMessage(), ex);
-			asyncKeyframeInProgress = false;
-			if (lockKey != null) activeKeyframes.remove(lockKey);
-			releaseAsyncLLMSlot();
-			return null;
-		});
-	}
-
-	/// MemoryKeyframeDecouplingPlan: flush a deferred memory extraction.
-	/// Launches the standalone memory pipeline now that the main response is
-	/// complete. Independent of keyframe pipeline.
+	/// Flush a deferred memory extraction: launches the memory pipeline now that the main response is complete.
 	/// Called from continueChat (buffer mode) and ChatListener.oncomplete (streaming).
 	public void flushPendingMemory(OpenAIRequest req) {
 		List<OpenAIMessage> snapshot = pendingMemorySnapshot;
 		int startIdx = pendingMemoryStartIdx;
+		int[] range = pendingMemoryRange;
 		pendingMemorySnapshot = null;
 		pendingMemoryStartIdx = 0;
+		pendingMemoryRange = null;
 		if (snapshot == null) {
 			return;
 		}
+		boolean launched = false;
+		try {
+			launched = launchMemoryExtraction(req, snapshot, startIdx, range);
+		}
+		finally {
+			/// A skip rolled the marker back (or gave up); either way this range is no longer owed.
+			if (!launched) finishMemoryRange(range);
+		}
+	}
+
+	private boolean launchMemoryExtraction(OpenAIRequest req, List<OpenAIMessage> snapshot, int startIdx, int[] range) {
 		/// Every skip below happens AFTER checkMemoryExtractionTrigger advanced lastMemoryExtractionAt,
 		/// so each one rolls the marker back (bounded) instead of silently losing the window.
 		if (asyncMemoryInProgress) {
-			retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+			retryOrGiveUp(req, startIdx, range, null, MemoryDiagnostics.REASON_ALREADY_RUNNING,
 				"Memory extraction skipped — a previous extraction for this chat is still running", false);
-			return;
+			return false;
 		}
 		/// Phase 5.3 (ConversationQualityPlan): defer when Ollama under pressure.
 		if (shouldDeferForPressure("memory")) {
-			retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_LLM_BUSY,
+			retryOrGiveUp(req, startIdx, range, null, MemoryDiagnostics.REASON_LLM_BUSY,
 				"Memory extraction skipped — the LLM is busy (" + LLMConnectionManager.getActiveLLMCallCount() + " active calls)", false);
-			return;
+			return false;
 		}
 
-		String cfgOid = chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
+		String cfgOid = memoryLockKey();
 		if (cfgOid != null) {
 			Long existingLock = activeMemoryExtractions.get(cfgOid);
 			if (existingLock != null) {
@@ -4048,15 +3609,15 @@ public class Chat {
 					logger.warn("Forcing expired memory lock in flush for chat " + cfgOid + " (held " + held + "ms)");
 					activeMemoryExtractions.remove(cfgOid);
 				} else {
-					retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+					retryOrGiveUp(req, startIdx, range, null, MemoryDiagnostics.REASON_ALREADY_RUNNING,
 						"Memory extraction skipped — another request is extracting for this chat (" + held + "ms)", false);
-					return;
+					return false;
 				}
 			}
 			if (activeMemoryExtractions.putIfAbsent(cfgOid, System.currentTimeMillis()) != null) {
-				retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_ALREADY_RUNNING,
+				retryOrGiveUp(req, startIdx, range, null, MemoryDiagnostics.REASON_ALREADY_RUNNING,
 					"Memory extraction skipped — another request started extracting for this chat first", false);
-				return;
+				return false;
 			}
 		}
 
@@ -4065,10 +3626,11 @@ public class Chat {
 		if (!tryAcquireAsyncLLMSlot("memory")) {
 			asyncMemoryInProgress = false;
 			if (cfgOid != null) activeMemoryExtractions.remove(cfgOid);
-			String holder = cfgOid != null ? asyncLLMSlots.currentHolder(cfgOid) : null;
-			retryOrGiveUp(req, startIdx, MemoryDiagnostics.REASON_SLOT_BUSY,
+			String slotKey = asyncSlotKey();
+			String holder = slotKey != null ? asyncLLMSlots.currentHolder(slotKey) : null;
+			retryOrGiveUp(req, startIdx, range, null, MemoryDiagnostics.REASON_SLOT_BUSY,
 				"Memory extraction skipped — another background task (" + (holder != null ? holder : "unknown") + ") holds this chat's LLM slot", false);
-			return;
+			return false;
 		}
 
 		logger.info("(Launching deferred memory extraction — main response complete) chat=" + cfgOid);
@@ -4080,17 +3642,27 @@ public class Chat {
 
 		final String lockKey = cfgOid;
 		final int memStartIdx = startIdx;
+		final int[] memRange = range;
+		/// Set when a failed window stays pending for replay instead of rolling the marker back (see retryOrGiveUp).
+		final java.util.concurrent.atomic.AtomicBoolean keepPending = new java.util.concurrent.atomic.AtomicBoolean(false);
+		if (memRange != null) inFlightMemoryRanges.add(memoryLockKey() + ":" + memRange[0] + "-" + memRange[1]);
 		CompletableFuture.runAsync(() -> {
 			try {
-				extractMemoriesAsync(req, snapshot, memStartIdx);
+				extractMemoriesAsync(req, snapshot, memStartIdx, memRange, keepPending);
 			} catch (Exception e) {
 				logger.warn("Async memory extraction failed: " + e.getMessage(), e);
-				retryOrGiveUp(req, memStartIdx, MemoryDiagnostics.REASON_ERROR, "Memory extraction failed: " + e.getMessage(), true);
+				retryOrGiveUp(req, memStartIdx, memRange, keepPending, MemoryDiagnostics.REASON_ERROR, "Memory extraction failed: " + e.getMessage(), true);
 				if (listener != null) listener.onEvalProgress(user, req, "memoryExtractDone", "error");
 			} finally {
 				asyncMemoryInProgress = false;
 				if (lockKey != null) activeMemoryExtractions.remove(lockKey);
 				releaseAsyncLLMSlot();
+				if (keepPending.get()) {
+					if (memRange != null) inFlightMemoryRanges.remove(memoryLockKey() + ":" + memRange[0] + "-" + memRange[1]);
+				}
+				else {
+					finishMemoryRange(memRange);
+				}
 			}
 		}).exceptionally(ex -> {
 			logger.error("Async memory CompletableFuture failed: " + ex.getMessage(), ex);
@@ -4099,13 +3671,12 @@ public class Chat {
 			releaseAsyncLLMSlot();
 			return null;
 		});
+		return true;
 	}
 
-	/// MemoryKeyframeDecouplingPlan: standalone memory extraction (no
-	/// keyframe analysis call). Builds a snapshot request from the deferred
-	/// snapshot and runs the multi-aspect (or V2) extraction LLM call on
-	/// messages since `previousMemAt`. Persists typed memories.
-	private void extractMemoriesAsync(OpenAIRequest req, List<OpenAIMessage> snapshot, int previousMemAt) {
+	/// Standalone memory extraction. Builds a snapshot request from the deferred snapshot and runs the
+	/// multi-aspect extraction LLM call on messages since `previousMemAt`. Persists typed memories.
+	private void extractMemoriesAsync(OpenAIRequest req, List<OpenAIMessage> snapshot, int previousMemAt, int[] range, java.util.concurrent.atomic.AtomicBoolean keepPending) {
 		logger.info("extractMemoriesAsync: START — snapshot size=" + snapshot.size() + " previousMemAt=" + previousMemAt);
 		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
 		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
@@ -4117,7 +3688,7 @@ public class Chat {
 			return;
 		}
 
-		String cfgObjId = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
+		String cfgObjId = memoryConversationId();
 
 		/// Build a snapshot request for analysis (avoids concurrent modification).
 		OpenAIRequest snapshotReq = new OpenAIRequest();
@@ -4125,9 +3696,7 @@ public class Chat {
 		snapshotReq.setMessages(new ArrayList<>(snapshot));
 		applyChatOptions(snapshotReq);
 
-		/// Phase 5.3 echo gate: skip the extraction if the segment is itself
-		/// an echo. Uses the INDEPENDENT memorySkipEchoThreshold so memory
-		/// can be tuned separately from keyframe.
+		/// Phase 5.3 echo gate: skip the extraction if the segment is itself an echo (memorySkipEchoThreshold).
 		double memSkipThreshold = memoryParams.getDouble(ChatMemoryParams.P_SKIP_ECHO);
 		if (memSkipThreshold < 1.0) {
 			try {
@@ -4174,7 +3743,7 @@ public class Chat {
 					clearMemoryRetries();
 					reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_FAILED, failure[0], failure[1]);
 				} else {
-					retryOrGiveUp(req, previousMemAt, failure[0], failure[1], true);
+					retryOrGiveUp(req, previousMemAt, range, keepPending, failure[0], failure[1], true);
 				}
 				if (listener != null) listener.onEvalProgress(user, req, "memoryExtractDone", "error");
 				return;
@@ -4188,7 +3757,7 @@ public class Chat {
 			}
 		} catch (Exception e) {
 			logger.warn("Memory extraction failed: " + e.getMessage(), e);
-			retryOrGiveUp(req, previousMemAt, MemoryDiagnostics.REASON_ERROR, "Memory extraction failed: " + e.getMessage(), true);
+			retryOrGiveUp(req, previousMemAt, range, keepPending, MemoryDiagnostics.REASON_ERROR, "Memory extraction failed: " + e.getMessage(), true);
 			if (listener != null) {
 				listener.onEvalProgress(user, req, "memoryExtractDone", "error");
 			}
@@ -4197,155 +3766,6 @@ public class Chat {
 			memoryExtractionFailure.remove();
 		}
 	}
-
-	/// Flush a deferred interaction extraction: launch the async pipeline now that
-	/// the main response is complete. Independent of keyframe pipeline.
-	/// Called from continueChat (buffer mode) and ChatListener.oncomplete (streaming mode).
-	public void flushPendingInteraction(OpenAIRequest req) {
-		List<OpenAIMessage> snapshot = pendingInteractionSnapshot;
-		pendingInteractionSnapshot = null;
-		if (snapshot == null) {
-			return;
-		}
-		if (asyncInteractionInProgress) {
-			logger.info("Skipping deferred interaction — async interaction already in progress (instance)");
-			return;
-		}
-		/// Phase 5.3 (ConversationQualityPlan): defer interaction extraction
-		/// when Ollama is under pressure.
-		if (shouldDeferForPressure("interaction")) return;
-		String cfgOid = chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
-		if (cfgOid != null) {
-			Long existingLock = activeInteractions.get(cfgOid);
-			if (existingLock != null) {
-				long held = System.currentTimeMillis() - existingLock;
-				if (held > INTERACTION_LOCK_TIMEOUT_MS) {
-					logger.warn("Forcing expired interaction lock in flush for chat " + cfgOid + " (held " + held + "ms)");
-					activeInteractions.remove(cfgOid);
-				} else {
-					logger.info("Skipping deferred interaction — global interaction already active for chat " + cfgOid + " (" + held + "ms)");
-					return;
-				}
-			}
-			if (activeInteractions.putIfAbsent(cfgOid, System.currentTimeMillis()) != null) {
-				logger.info("Skipping deferred interaction — lost CAS race for chat " + cfgOid);
-				return;
-			}
-		}
-		/// Phase 5.2 (ConversationQualityPlan): acquire unified async-LLM slot.
-		if (!tryAcquireAsyncLLMSlot("interaction")) {
-			asyncInteractionInProgress = false;
-			if (cfgOid != null) activeInteractions.remove(cfgOid);
-			return;
-		}
-
-		logger.info("(Launching deferred interaction extraction — main response complete) chat=" + cfgOid);
-		asyncInteractionInProgress = true;
-
-		if (listener != null) {
-			listener.onEvalProgress(user, req, "interaction", "Extracting interaction...");
-		}
-
-		final String lockKey = cfgOid;
-		CompletableFuture.runAsync(() -> {
-			try {
-				extractInteractionAsync(req, snapshot);
-			} catch (Exception e) {
-				logger.warn("Async interaction extraction failed: " + e.getMessage(), e);
-			} finally {
-				asyncInteractionInProgress = false;
-				if (lockKey != null) activeInteractions.remove(lockKey);
-				releaseAsyncLLMSlot();
-			}
-		}).exceptionally(ex -> {
-			logger.error("Async interaction CompletableFuture failed: " + ex.getMessage(), ex);
-			asyncInteractionInProgress = false;
-			if (lockKey != null) activeInteractions.remove(lockKey);
-			releaseAsyncLLMSlot();
-			return null;
-		});
-	}
-
-	/// Standalone async interaction extraction pipeline.
-	/// Runs on a background thread. Calls InteractionExtractor, links memories if available,
-	/// adds to chat event, and emits chirp.
-	private void extractInteractionAsync(OpenAIRequest req, List<OpenAIMessage> snapshot) {
-		logger.info("extractInteractionAsync: START — snapshot size=" + snapshot.size());
-		BaseRecord systemChar = ChatParticipants.of(chatConfig).systemCharacter();
-		BaseRecord userChar = ChatParticipants.of(chatConfig).userCharacter();
-		if (systemChar == null || userChar == null) {
-			logger.warn("extractInteractionAsync: systemCharacter or userCharacter is null — aborting");
-			return;
-		}
-
-		String cfgObjId = chatConfig.get(FieldNames.FIELD_OBJECT_ID);
-
-		OpenAIRequest snapshotReq = new OpenAIRequest();
-		snapshotReq.setModel(req.getModel());
-		snapshotReq.setMessages(new ArrayList<>(snapshot));
-
-		LLMConnectionManager.setCurrentCallLabel("interaction");
-		try {
-			BaseRecord interaction = InteractionExtractor.extractInteraction(
-				user, chatConfig, systemChar, userChar, snapshotReq.getMessages(), cfgObjId);
-			if (interaction != null) {
-				// Best-effort: link recently-extracted unlinked memories for this conversation
-				List<BaseRecord> recentMemories = findRecentUnlinkedMemories(cfgObjId);
-				if (recentMemories != null && !recentMemories.isEmpty()) {
-					InteractionExtractor.linkMemoriesToInteraction(recentMemories, interaction);
-				}
-
-				ChatEventUtil.addInteractionToEvent(user, chatRequestObjectId, interaction);
-
-				if (listener != null) {
-					String chirp = InteractionExtractor.buildInteractionChirp(interaction);
-					listener.onInteractionEvent(user, req, chirp);
-				}
-			}
-			if (listener != null) {
-				listener.onEvalProgress(user, req, "interactionDone",
-					interaction != null ? "complete" : "no interaction");
-			}
-		} catch (Exception e) {
-			logger.warn("Interaction extraction failed: " + e.getMessage());
-			if (listener != null) {
-				listener.onEvalProgress(user, req, "interactionDone", "error");
-			}
-		} finally {
-			LLMConnectionManager.clearCurrentCallLabel();
-		}
-	}
-
-	/// Find memories recently extracted for this conversation that have no interaction link yet.
-	/// Queries by conversationId and filters for null interactionModel in-memory.
-	private List<BaseRecord> findRecentUnlinkedMemories(String conversationId) {
-		if (conversationId == null) return new ArrayList<>();
-		try {
-			Query q = QueryUtil.createQuery("tool.memory", "conversationId", conversationId);
-			q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
-			q.setRequestRange(0, 20);
-			BaseRecord[] results = IOSystem.getActiveContext().getSearch().findRecords(q);
-			if (results == null || results.length == 0) return new ArrayList<>();
-
-			List<BaseRecord> unlinked = new ArrayList<>();
-			for (BaseRecord mem : results) {
-				String intModel = mem.get("interactionModel");
-				if (intModel == null || intModel.isEmpty()) {
-					unlinked.add(mem);
-				}
-			}
-			if (!unlinked.isEmpty()) {
-				logger.info("findRecentUnlinkedMemories: found " + unlinked.size() + " unlinked memories for conversation " + conversationId);
-			}
-			return unlinked;
-		} catch (Exception e) {
-			logger.warn("findRecentUnlinkedMemories: query failed: " + e.getMessage());
-			return new ArrayList<>();
-		}
-	}
-
-	/// OI-14: MCP-only reminder detection.
-	/// Keyframe detection removed (OI-98) — keyframes are now memory-only.
 
 	/// Check if an exception (or its cause chain) indicates a deliberate cancellation/abort.
 	/// Used to downgrade logging from ERROR to INFO when stopAllStreams() terminates active requests.
@@ -4699,6 +4119,20 @@ public class Chat {
 		/// temperature for this turn only. Detection uses pure local
 		/// string math via ConversationQualityMetrics — no LLM cost.
 		maybeInjectEchoSteering(wireReq);
+		/// Episodes no longer in the visible history (memory.timeline): a system note before the latest user message,
+		/// wire copy only, one-shot.
+		if (req == timelineNoteRequest && pendingTimelineNote != null) {
+			List<OpenAIMessage> wm = wireReq.getMessages();
+			int at = insertBeforeLastUser(wm, systemRole, pendingTimelineNote);
+			if (at >= 0) {
+				wireReq.setMessages(wm);
+				logger.info("[MEM-TIMELINE] note injected at wire index " + at + " (" + pendingTimelineNote.length() + " chars; stored session unchanged)");
+			}
+		}
+		if (req == timelineNoteRequest) {
+			timelineNoteRequest = null;
+			pendingTimelineNote = null;
+		}
 		/// Memories recalled for the latest user message: a system note just before it, wire copy only.
 		if (req == recallNoteRequest && pendingRecallNote != null && !pendingRecallNote.isEmpty()) {
 			List<OpenAIMessage> wm = wireReq.getMessages();
@@ -4715,7 +4149,7 @@ public class Chat {
 		}
 		/// Third-party character references (@[Name](objectId)): names in place of tokens and a "Referenced
 		/// characters" block on the system message. Wire copy only — stored history keeps the tokens. Covers chat
-		/// turns and every utility call (memory extraction, keyframes, summaries) that goes through here.
+		/// turns and every utility call (memory extraction, summaries) that goes through here.
 		int charRefs = ChatCharacterRefUtil.applyToWire(user, wireReq, systemRole);
 		if (charRefs > 0) {
 			logger.info("[CHAR-REF] " + charRefs + " referenced character(s) described on the wire (stored session unchanged)");
@@ -5518,6 +4952,7 @@ public class Chat {
 		if (serviceType == LLMServiceEnumType.EMULATOR) {
 			return LlmEmulator.respond(serviceUrl, wireReq, ser);
 		}
+		LlmEmulator.observe(serviceUrl, wireReq, ser);
 		return ClientUtil.postToRecordAndStream(serviceUrl, token, ser, traceHeaders, transportTimeoutSeconds);
 	}
 
@@ -5618,6 +5053,7 @@ public class Chat {
 	///   Layer 3 (20%): Semantic (topic-relevant from any source)
 	private String retrieveRelevantMemories(BaseRecord systemChar, BaseRecord userChar) {
 		pendingRecallNote = null;
+		recallTokens = MemoryTokens.EMPTY;
 		if (chatConfig == null || systemChar == null || userChar == null) {
 			logger.info("retrieveRelevantMemories: skipping — chatConfig=" + (chatConfig != null) + " sys=" + (systemChar != null) + " usr=" + (userChar != null));
 			return "";
@@ -5708,7 +5144,9 @@ public class Chat {
 
 			/// Budget-allocated type-prioritized injection
 			java.util.Map<String, Double> typeBudgetRatios = new java.util.LinkedHashMap<>();
-			typeBudgetRatios.put("RELATIONSHIP", 0.40);
+			/// memory.relationship derives the relationship from the episodes and replaces this slice (W2 item 5) — only when
+			/// memory.episode produces episodes; with memory.extract alone nothing would replace it.
+			if (!memoryParams.dropsRelationshipSlice()) typeBudgetRatios.put("RELATIONSHIP", 0.40);
 			typeBudgetRatios.put("FACT", 0.25);
 			typeBudgetRatios.put("DECISION", 0.10);
 			typeBudgetRatios.put("DISCOVERY", 0.10);
@@ -5814,14 +5252,10 @@ public class Chat {
 				}
 			}
 
-			// Set categorized memory thread-locals for PromptUtil template variables
-			PromptUtil.setMemoryRelationship(String.join("; ", relationshipSummaries));
-			PromptUtil.setMemoryFacts(String.join("; ", factSummaries));
-			PromptUtil.setMemoryDecisions(String.join("; ", decisionSummaries));
-			PromptUtil.setMemoryEmotions(String.join("; ", emotionSummaries));
-			PromptUtil.setMemoryLastSession(lastSessionText);
-			/// Count only what the system prompt carries, so it does not change with per-turn recall.
-			PromptUtil.setMemoryCount(systemIncluded);
+			/// Categorized ${memory.*} token values. Count only what the system prompt carries, so it does not change
+			/// with per-turn recall.
+			recallTokens = new MemoryTokens(null, String.join("; ", relationshipSummaries), String.join("; ", factSummaries),
+				String.join("; ", decisionSummaries), String.join("; ", emotionSummaries), lastSessionText, systemIncluded);
 
 			pendingRecallNote = MemoryFormatter.asRecallNote(recallDrafts, memZone);
 			if (!recallDrafts.isEmpty()) {
@@ -5872,11 +5306,9 @@ public class Chat {
 	/// that the trigger captured (or didn't capture) a deferred snapshot
 	/// without needing reflection.
 	boolean hasPendingMemorySnapshot() { return pendingMemorySnapshot != null; }
-	boolean hasPendingKeyframeSnapshot() { return pendingKeyframeSnapshot != null; }
 	int getMemoryExtractionEvery() { return memoryParams.getExtractionEvery(); }
-	int getKeyFrameEvery() { return keyFrameEvery; }
 
-	/// MemoryKeyframeDecouplingPlan: pure trigger decision for the independent
+	/// Pure trigger decision for the
 	/// memory extraction pipeline. Exposed as a static helper so it can be
 	/// unit tested without standing up a full Chat instance.
 	///
@@ -5920,13 +5352,31 @@ public class Chat {
 
 	public String[] getLastForceExtractReason() { return lastForceExtractReason; }
 
-	static int getMemoryRetryCount(String chatConfigObjectId) {
-		Integer c = chatConfigObjectId == null ? null : memoryRetryCounts.get(chatConfigObjectId);
+	static int getMemoryRetryCount(String lockKey) {
+		Integer c = lockKey == null ? null : memoryRetryCounts.get(lockKey);
 		return c == null ? 0 : c;
 	}
 
 	private String memoryChatOid() {
 		return chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
+	}
+
+	/// Key for the in-flight lock and the retry counter: the workflow instance + step key in a workflow turn (so two
+	/// sessions on one chatConfig keep independent cadence), else the chatConfig objectId.
+	String memoryLockKey() {
+		String k = memoryMarkerStore.lockKey();
+		return k != null ? k : memoryChatOid();
+	}
+
+	/// The conversation a memory belongs to: the chatRequest (session) objectId, else the chatConfig objectId for a
+	/// bare Chat with no session (W2; memories created before W2 carry the chatConfig objectId).
+	public String memoryConversationId() {
+		return chatRequestObjectId != null ? chatRequestObjectId : memoryChatOid();
+	}
+
+	/// Key for the unified async-LLM slot: the session when there is one, else the chatConfig.
+	private String asyncSlotKey() {
+		return chatRequestObjectId != null ? chatRequestObjectId : memoryChatOid();
 	}
 
 	void reportMemoryOutcome(OpenAIRequest req, String outcome, String reason, String message) {
@@ -5959,23 +5409,42 @@ public class Chat {
 	/// Roll the marker back for a retry, or abandon the window after MAX_MEMORY_RETRIES attempts.
 	/// Returns true when the window will be retried.
 	boolean retryOrGiveUp(OpenAIRequest req, int startIdx, String reason, String message, boolean failure) {
-		String oid = memoryChatOid();
+		return retryOrGiveUp(req, startIdx, null, null, reason, message, failure);
+	}
+
+	/// With the window's pending range (R7): a window BEHIND the marker (a replayed range; later windows already ran)
+	/// is retried by leaving it pending — rolling the marker back to its start would re-extract the later windows and
+	/// duplicate their memories. A window at the marker rolls the marker back and drops its pending entry, so the retry
+	/// happens once (through the cadence), not twice. keepPending: null on the pre-launch skip paths (nothing else
+	/// clears the pending entry), else the launch's flag that tells its finally block to keep the entry.
+	boolean retryOrGiveUp(OpenAIRequest req, int startIdx, int[] range, java.util.concurrent.atomic.AtomicBoolean keepPending, String reason, String message, boolean failure) {
+		String oid = memoryLockKey();
 		int attempt = (oid != null) ? memoryRetryCounts.merge(oid, 1, Integer::sum) : MAX_MEMORY_RETRIES + 1;
+		boolean behind = range != null && memoryMarkerStore.get() > range[1];
 		if (attempt <= MAX_MEMORY_RETRIES) {
-			boolean rolled = persistMemoryMarker(startIdx);
+			boolean rolled;
+			if (behind) {
+				rolled = true;
+				if (keepPending != null) keepPending.set(true);
+			}
+			else {
+				rolled = persistMemoryMarker(startIdx);
+				if (range != null && keepPending == null) memoryMarkerStore.removePending(range[0], range[1]);
+			}
 			reportMemoryOutcome(req, failure ? MemoryDiagnostics.OUTCOME_FAILED : MemoryDiagnostics.OUTCOME_SKIPPED, reason,
 				message + (rolled ? " — will retry these messages next turn (attempt " + attempt + "/" + MAX_MEMORY_RETRIES + ")"
 					: " — could not roll the extraction marker back, so these messages will not be retried"));
 			return rolled;
 		}
 		if (oid != null) memoryRetryCounts.remove(oid);
+		if (range != null && keepPending == null) memoryMarkerStore.removePending(range[0], range[1]);
 		reportMemoryOutcome(req, MemoryDiagnostics.OUTCOME_GAVE_UP, reason,
 			message + " — gave up on these messages after " + MAX_MEMORY_RETRIES + " attempts; extraction continues with the next window");
 		return false;
 	}
 
 	private void clearMemoryRetries() {
-		String oid = memoryChatOid();
+		String oid = memoryLockKey();
 		if (oid != null) memoryRetryCounts.remove(oid);
 	}
 
@@ -6007,7 +5476,7 @@ public class Chat {
 			} catch (Exception ignore) { /* default true */ }
 		}
 		if (!serialize) return true;
-		String cfgOid = chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
+		String cfgOid = asyncSlotKey();
 		if (cfgOid == null) return true;
 		boolean acquired = asyncLLMSlots.tryAcquire(cfgOid, kind, System.currentTimeMillis());
 		if (!acquired) {
@@ -6020,13 +5489,12 @@ public class Chat {
 	/// Phase 5.2: release the unified async-LLM slot for this chatConfig.
 	/// Safe to call even if the slot wasn't held.
 	public void releaseAsyncLLMSlot() {
-		String cfgOid = chatConfig != null ? chatConfig.get(FieldNames.FIELD_OBJECT_ID) : null;
-		asyncLLMSlots.release(cfgOid);
+		asyncLLMSlots.release(asyncSlotKey());
 	}
 
 	/// Phase 5.3 (ConversationQualityPlan): defer async extraction work when
 	/// Ollama is busy. Returns true if the caller should bail out.
-	/// `kind` is just for log identification — "keyframe" / "interaction" /
+	/// `kind` is just for log identification — "memory" / "episode" /
 	/// "compliance" / "autotune" / "titleIcon".
 	///
 	/// Uses `getActiveLLMCallCount()` so the threshold sees BOTH streaming
@@ -6122,7 +5590,32 @@ public class Chat {
 				content, impv, created, ms.effectiveImportance, ms));
 		}
 
-		MemoryRetrievalScorer.applyRecencyPenalty(sm, nowMs, halfLifeMin, essentialImp);
+		/// W2 (item 6): a memory linked to an episode of THIS conversation ages by episodes, not minutes, and its
+		/// episode's valence / threat / type group add salience; wall-clock recency is only a tiebreak for it. Every
+		/// other memory (unlinked, pre-W2, or from another conversation) keeps the wall-clock recency penalty.
+		Map<Long, int[]> epIndex = new HashMap<>();
+		List<ChatTimelineUtil.Episode> eps = conversationEpisodesFor(scored);
+		for (int i = 0; i < eps.size(); i++) epIndex.put(eps.get(i).id, new int[] {i});
+		double epHalfLife = memoryParams.getDouble(ChatMemoryParams.P_EPISODE_HALF_LIFE);
+		int linked = 0;
+		for (MemoryRetrievalScorer.ScoredMemory s : sm) {
+			MemoryWithScore ms = (MemoryWithScore) s.payload;
+			long iid = linkedInteractionId(ms.memory);
+			int[] at = iid > 0L ? epIndex.get(iid) : null;
+			double wall = MemoryRetrievalScorer.recencyMultiplier(s.createdMs, nowMs, halfLifeMin);
+			if (at == null) {
+				if (s.importance < essentialImp) s.score = s.score * wall;
+				continue;
+			}
+			linked++;
+			ChatTimelineUtil.Episode e = eps.get(at[0]);
+			int since = eps.size() - 1 - at[0];
+			double mult = (s.importance < essentialImp) ? MemoryRetrievalScorer.episodeRecencyMultiplier(since, epHalfLife) : 1.0;
+			boolean threat = ChatTimelineUtil.isThreat(e.actorThreat) || ChatTimelineUtil.isThreat(e.interactorThreat);
+			s.score = s.score * mult * MemoryRetrievalScorer.salienceBoost(e.valence, threat, ChatTimelineUtil.GROUP_HOSTILE.equals(e.typeGroup))
+				+ 1e-4 * wall;
+		}
+		if (linked > 0) logger.info("[RETRIEVAL] episode-scored " + linked + " memory(ies) against " + eps.size() + " episode(s)");
 
 		java.util.function.BiFunction<String, String, Double> simFn =
 			(a, b) -> ConversationQualityMetrics.shingleJaccard(a, b, 3);
@@ -6146,6 +5639,28 @@ public class Chat {
 			+ " essentialImp=" + essentialImp
 			+ " dedupSim=" + dedupSim);
 		return out;
+	}
+
+	/// The episodes of this conversation, read only when a candidate memory is linked to an interaction (W2).
+	private List<ChatTimelineUtil.Episode> conversationEpisodesFor(List<MemoryWithScore> scored) {
+		if (chatRequestObjectId == null) return new ArrayList<>();
+		boolean any = false;
+		for (MemoryWithScore ms : scored) {
+			if (linkedInteractionId(ms.memory) > 0L) { any = true; break; }
+		}
+		return any ? ChatTimelineUtil.listEpisodes(user, chatRequestObjectId) : new ArrayList<>();
+	}
+
+	private static long linkedInteractionId(BaseRecord memory) {
+		try {
+			if (!memory.hasField("interaction")) return 0L;
+			BaseRecord ir = memory.get("interaction");
+			Long id = ir != null ? ir.get(FieldNames.FIELD_ID) : null;
+			return id != null ? id : 0L;
+		}
+		catch (Exception e) {
+			return 0L;
+		}
 	}
 
 	/// Helper: get memoryType string from a memory record, defaulting to "NOTE".
@@ -6274,15 +5789,6 @@ public class Chat {
 		return getChatPrompt(model);
 	}
 
-	/// Re-inject memory thread-locals before each template processing call.
-	/// buildMemoryReplacements() consumes (removes) thread-locals on first use,
-	/// so they must be re-set before each PromptUtil/PromptTemplateComposer call.
-	private void injectMemoryThreadLocals(String memoryCtx) {
-		if (memoryCtx != null && !memoryCtx.isEmpty()) {
-			PromptUtil.setMemoryContext(memoryCtx);
-		}
-	}
-
 	public OpenAIRequest getChatPrompt(String model) {
 
 		OpenAIRequest req = newRequest(model);
@@ -6292,8 +5798,6 @@ public class Chat {
 		String userTemp = null;
 		String sysTemp = null;
 		boolean useAssist = false;
-		/// Memory context string saved locally — thread-locals are consumed on first use,
-		/// so we must re-inject before each template processing call.
 		String memoryCtx = null;
 		if (chatConfig != null) {
 			useAssist = chatConfig.get("assist");
@@ -6316,26 +5820,21 @@ public class Chat {
 		if (effectivePromptTemplate != null) {
 			/// Use structured template format via PromptTemplateComposer
 			/// The chatConfig always goes to the composer (see refreshSystemPrompt); templates decide character text.
-			/// System template first — inject memory thread-locals before each call
+			/// System template first — memory tokens passed explicitly (MemoryTokens, no ThreadLocals)
 			Map<String, Object> condVars = promptConditionVars(true);
-			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig, condVars);
+			MemoryTokens mt = recallTokens.withContext(memoryCtx);
+			sysTemp = PromptTemplateComposer.composeSystem(effectivePromptTemplate, promptConfig, chatConfig, condVars, mt);
 			if (useAssist) {
-				injectMemoryThreadLocals(memoryCtx);
-				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig, condVars);
+				assist = PromptTemplateComposer.composeAssistant(effectivePromptTemplate, promptConfig, chatConfig, condVars, mt.contextOnly());
 				warnEmptyAssistantIntro(effectivePromptTemplate, assist);
-				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig, condVars);
+				userTemp = PromptTemplateComposer.composeUser(effectivePromptTemplate, promptConfig, chatConfig, condVars, mt.contextOnly());
 			}
 		} else if (promptConfig != null) {
-			/// System template FIRST so ${memory.context} resolves before thread-local is consumed
-			injectMemoryThreadLocals(memoryCtx);
-			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig);
+			MemoryTokens mt = recallTokens.withContext(memoryCtx);
+			sysTemp = PromptUtil.getSystemChatPromptTemplate(promptConfig, chatConfig, mt);
 			if (useAssist) {
-				injectMemoryThreadLocals(memoryCtx);
-				assist = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig);
-				injectMemoryThreadLocals(memoryCtx);
-				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig);
+				assist = PromptUtil.getAssistChatPromptTemplate(promptConfig, chatConfig, mt.contextOnly());
+				userTemp = PromptUtil.getUserChatPromptTemplate(promptConfig, chatConfig, mt.contextOnly());
 			}
 		}
 

@@ -6,7 +6,6 @@
 	"stream": true,
 	"includeScene": true,
 	"messageTrim": 30,
-	"keyframeEvery": 35,
 	"remindEvery": 6,
 	"autoTitle": true,
 	"useJailBreak": true,

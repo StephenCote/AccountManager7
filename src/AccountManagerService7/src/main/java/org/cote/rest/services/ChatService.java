@@ -1037,11 +1037,11 @@ public class ChatService {
 			result.put("bufferModeStreams", Chat.getActiveStreamCount());
 			/// Phase 5.3 (ConversationQualityPlan): per-call type visibility.
 			/// activeLLMCalls = streams + synchronous calls, each labeled
-			/// with its kind (chat / memory:keyframe / memory:extract /
-			/// interaction / compliance / autotune / titleIcon /
+			/// with its kind (chat / memory:extract / memory:episode /
+			/// compliance / autotune / titleIcon /
 			/// embed:keywords / embed:topics / embed:names / embed:tags /
 			/// embed:sentiment / embed:summary). Format per entry:
-			///   { "id": "stream-42", "kind": "memory:keyframe", "startMs": 1234567890, "ageMs": 1234 }
+			///   { "id": "stream-42", "kind": "memory:extract", "startMs": 1234567890, "ageMs": 1234 }
 			List<Map<String, Object>> activeLLMCalls = new ArrayList<>();
 			long now = System.currentTimeMillis();
 			for (Map.Entry<String, String> e :

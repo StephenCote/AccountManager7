@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 ///   - TestChatDuelLong for per-turn [QUAL] emission and end-of-pair
 ///     [QUAL-SUMMARY] rollups
 ///   - Phase 1 echo detection / steering in Chat
-///   - Phase 3 keyframe skip-on-echo in Chat (chatConfig.keyframeSkipEchoThreshold)
+///   - memory extraction skip-on-echo in Chat (the memory.extract step's memorySkipEchoThreshold)
 ///   - Phase 6 ConversationQualityEvaluator (policy/ConversationQualityEvaluator)
 ///
 /// Design constraints:

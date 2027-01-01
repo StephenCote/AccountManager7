@@ -105,13 +105,11 @@ public class TestMemoryExtractionTrigger {
 		assertTrue(Chat.shouldExtractMemory(true, 5, 5, 0, -5));
 	}
 
-	// ── independence from keyframe semantics ───────────────────────────
+	// ── cadence boundary ───────────────────────────────────────────────
 
 	@Test
-	public void independenceFromKeyframeEvery() {
-		/// Caller doesn't pass keyframeEvery — the trigger has no awareness
-		/// of it. This test is a self-documenting check that the contract
-		/// stays free of keyframe coupling. (Compilation alone proves it.)
+	public void firesOnlyOncePastTheCadence() {
+		/// every=5, intro=1: 5 new messages past the intro fire, 3 do not.
 		assertTrue(Chat.shouldExtractMemory(true, 5, 6, 0, 1));
 		assertFalse(Chat.shouldExtractMemory(true, 5, 4, 0, 1));
 	}

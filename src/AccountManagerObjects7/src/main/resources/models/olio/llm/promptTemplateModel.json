@@ -41,7 +41,7 @@
 			"name": "outputFormat",
 			"type": "string",
 			"maxLength": 32,
-			"description": "Shape of the LLM response the template asks for, when a caller parses it. Memory extraction: 'array' (JSON array of memories) or 'multiAspect' (one JSON object with typed aspect slots). Blank = the caller's default for the template name."
+			"description": "Shape of the LLM response the template asks for, when a caller parses it. Memory extraction: 'multiAspect' (one JSON object with typed aspect slots; the V2 'array' format was retired in W2); episode extraction: 'episodes'. Blank = the caller's default for the template name."
 		}
 	]
 }

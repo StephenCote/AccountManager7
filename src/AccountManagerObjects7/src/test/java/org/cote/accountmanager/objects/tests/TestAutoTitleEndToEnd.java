@@ -16,8 +16,6 @@ import org.cote.accountmanager.io.ParameterList;
 import org.cote.accountmanager.objects.tests.olio.OlioTestUtil;
 import org.cote.accountmanager.olio.OlioContext;
 import org.cote.accountmanager.olio.llm.Chat;
-import org.cote.accountmanager.olio.llm.ESRBEnumType;
-import org.cote.accountmanager.olio.llm.LLMServiceEnumType;
 import org.cote.accountmanager.olio.llm.OpenAIMessage;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.llm.OpenAIResponse;
@@ -268,61 +266,44 @@ public class TestAutoTitleEndToEnd extends BaseTest {
 	/// creates OlioContext with characters, configures Chat with real LLM,
 	/// calls generateChatTitleAndIcon with a real exchange.
 	/// Gracefully skips if LLM server is unreachable.
-	@Test
+	@Test(timeout = 600000)
 	public void testLiveLLMTitleGeneration() {
-		logger.warn("[LLM-LIVE] testLiveLLMTitleGeneration: Requires reachable LLM server and correct model/serviceType config");
-		String llmType = testProperties.getProperty("test.llm.type");
-		if (llmType == null || llmType.isEmpty()) {
-			logger.warn("Test 9 SKIPPED: No LLM configuration (test.llm.type) in test properties");
-			return;
-		}
-
+		/// W2 rewrite: runs on this JVM's resolved LLM route (LlmTestGate: test.llm.connection.* / test.llm.model.analysis),
+		/// never silently returns, and requires an LLM-generated title (not the user-message fallback).
 		try {
+			String model = OlioTestUtil.analysisModel(testProperties);
+			assertNotNull("No analysis model resolved - LlmTestGate did not run", model);
+			logger.info("[AUTO-TITLE] route=" + testProperties.getProperty(OlioTestUtil.PROP_ROUTE) + " model=" + model);
+
 			String dataPath = testProperties.getProperty("test.datagen.path");
 			OlioContext octx = OlioTestUtil.getContext(testOrgContext, dataPath);
 			assertNotNull("OlioContext should not be null", octx);
-
 			List<BaseRecord> realms = octx.getRealms();
 			assertTrue("Expected at least one realm", realms.size() > 0);
 			List<BaseRecord> pop = octx.getRealmPopulation(realms.get(0));
 			assertTrue("Population should have at least 2", pop.size() >= 2);
-			OlioTestUtil.outfitAndStage(octx);
 
-			BaseRecord chatConfig = OlioTestUtil.getRandmChatConfig(octx, testUser, pop.get(0), pop.get(1));
-			assertNotNull("Chat config should not be null", chatConfig);
-
-			// Configure LLM settings from test properties
-			// assist=false so getMessageOffset() returns 1 (system only), giving
-			// a simple system+user+assistant layout for title generation.
-			String model = testProperties.getProperty("test.llm.ollama.model");
-			String server = testProperties.getProperty("test.llm.ollama.server");
-			chatConfig.set("model", model);
-			chatConfig.set("connection", OlioTestUtil.getCreateConnection(testUser, chatConfig.get(FieldNames.FIELD_NAME) + " Connection", server, null, 120));
-			chatConfig.set("serviceType", LLMServiceEnumType.OLLAMA);
-			chatConfig.set("autoTitle", true);
-			chatConfig.set("assist", false);
-			BaseRecord updateCfg = chatConfig.copyRecord(new String[]{"id", "objectId", "model", "connection", "serviceType", "autoTitle", "assist"});
-			IOSystem.getActiveContext().getAccessPoint().update(testUser, updateCfg);
+			BaseRecord cfg = OlioTestUtil.getOllamaOpenAIConfig(testUser, "AT Live Title Cfg", testProperties);
+			assertNotNull("chatConfig could not be created on the resolved route", cfg);
+			BaseRecord patch = cfg.copyRecord(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID});
+			patch.setValue("systemCharacter", pop.get(0));
+			patch.setValue("userCharacter", pop.get(1));
+			patch.setValue("autoTitle", true);
+			patch.setValue("assist", false);
+			assertNotNull("chatConfig patch was refused", IOSystem.getActiveContext().getAccessPoint().update(testUser, patch));
+			cfg = OlioTestUtil.getOllamaOpenAIConfig(testUser, "AT Live Title Cfg", testProperties);
 
 			BaseRecord promptConfig = OlioTestUtil.getPromptConfig(testUser, "AT LLM Title " + UUID.randomUUID().toString());
 			assertNotNull("Prompt config should not be null", promptConfig);
 
-			// Create Chat with real LLM config (assist=false → offset=1 → system at [0], user at [1])
-			Chat chat = new Chat(testUser, chatConfig, promptConfig);
+			Chat chat = new Chat(testUser, cfg, promptConfig);
 			chat.setLlmSystemPrompt("You are a helpful assistant.");
-
-			// Build a request: [0]=system, [1]=user
 			OpenAIRequest req = chat.newRequest(model);
-			chat.newMessage(req, "What is the capital of France?");
+			String userText = "What is the capital of France, and what river runs through it?";
+			chat.newMessage(req, userText);
 
-			// Call the LLM for a real assistant response
 			OpenAIResponse resp = chat.chat(req);
-			if (resp == null) {
-				logger.warn("Test 9 SKIPPED: LLM server did not respond (null response). Verify server at " + server);
-				return;
-			}
-
-			// Extract and add the assistant response to the request messages
+			assertNotNull("The LLM did not answer the exchange (route " + testProperties.getProperty(OlioTestUtil.PROP_ROUTE) + ")", resp);
 			String assistContent = null;
 			BaseRecord respMsg = resp.get("message");
 			if (respMsg != null) assistContent = respMsg.get("content");
@@ -333,40 +314,27 @@ public class TestAutoTitleEndToEnd extends BaseTest {
 					if (cmsg != null) assistContent = cmsg.get("content");
 				}
 			}
-			if (assistContent == null) {
-				logger.warn("Test 9 SKIPPED: LLM returned null content. Server may be overloaded.");
-				return;
-			}
-			logger.info("=== LLM RESPONSE: '" + assistContent.substring(0, Math.min(100, assistContent.length())) + "' ===");
-
+			assertNotNull("The LLM returned no content", assistContent);
+			assertTrue("The LLM returned blank content", !assistContent.isBlank());
 			OpenAIMessage assistMsg = new OpenAIMessage();
 			assistMsg.setRole("assistant");
 			assistMsg.setContent(assistContent);
 			req.addMessage(assistMsg);
 
-			// Messages: [0]=system, [1]=user, [2]=assistant. Offset=1 (assist=false).
-			// generateChatTitleAndIcon looks at offset (1)=user, offset+1 (2)=assistant.
-			logger.info("Title gen: msgs=" + req.getMessages().size() + " offset=" + chat.getMessageOffset(req));
-
-			// NOW call generateChatTitleAndIcon with the real exchange
+			String fallback = chat.deriveFallbackTitle(req);
 			String[] result = chat.generateChatTitleAndIcon(req);
 			assertNotNull("Title result should not be null", result);
-			logger.info("=== LIVE LLM TITLE RESULT: title='" + result[0] + "' icon='" + result[1] + "' ===");
-
-			// Title should be non-null — either LLM-generated or fallback from user message
+			logger.info("=== LIVE LLM TITLE RESULT: title='" + result[0] + "' icon='" + result[1] + "' fallback='" + fallback + "' ===");
 			assertNotNull("Title should not be null", result[0]);
-			assertTrue("Title should have content", result[0].length() > 0);
-
-			// Verify title is reasonable (not the raw user message, actual generated title)
+			assertTrue("Title should have content", !result[0].isBlank());
 			assertTrue("Title should be <= 60 chars", result[0].length() <= 60);
+			assertTrue("Title must come from the LLM, not the user-message fallback '" + fallback + "'", !result[0].equals(fallback));
 
-			// Persist and verify round-trip
 			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/ChatRequests");
 			plist.parameter(FieldNames.FIELD_NAME, "live-title-" + UUID.randomUUID().toString().substring(0, 8));
-			BaseRecord chatReq = IOSystem.getActiveContext().getFactory().newInstance(
-				OlioModelNames.MODEL_CHAT_REQUEST, testUser, null, plist);
-			IOSystem.getActiveContext().getAccessPoint().create(testUser, chatReq);
-
+			BaseRecord chatReq = IOSystem.getActiveContext().getFactory().newInstance(OlioModelNames.MODEL_CHAT_REQUEST, testUser, null, plist);
+			chatReq = IOSystem.getActiveContext().getAccessPoint().create(testUser, chatReq);
+			assertNotNull("chatRequest create was refused", chatReq);
 			chat.setChatTitle(chatReq, result[0]);
 			if (result[1] != null) chat.setChatIcon(chatReq, result[1]);
 
@@ -374,15 +342,12 @@ public class TestAutoTitleEndToEnd extends BaseTest {
 				OlioModelNames.MODEL_CHAT_REQUEST, FieldNames.FIELD_OBJECT_ID, chatReq.get(FieldNames.FIELD_OBJECT_ID));
 			q.field(FieldNames.FIELD_ORGANIZATION_ID, testUser.get(FieldNames.FIELD_ORGANIZATION_ID));
 			q.planMost(false);
+			q.setCache(false);
 			BaseRecord reloaded = IOSystem.getActiveContext().getAccessPoint().find(testUser, q);
 			assertNotNull("Reloaded record should not be null", reloaded);
-
 			String savedTitle = reloaded.get("chatTitle");
-			String savedIcon = reloaded.get("chatIcon");
-			logger.info("=== LIVE LLM PERSISTED: chatTitle='" + savedTitle + "' chatIcon='" + savedIcon + "' ===");
+			logger.info("=== LIVE LLM PERSISTED: chatTitle='" + savedTitle + "' chatIcon='" + reloaded.get("chatIcon") + "' ===");
 			assertEquals("Persisted title should match", result[0], savedTitle);
-
-			logger.info("Test 9 PASSED: Live LLM auto-title generation and persistence verified");
 		} catch (Exception e) {
 			logger.error("testLiveLLMTitleGeneration failed", e);
 			fail("Exception: " + e.getMessage());

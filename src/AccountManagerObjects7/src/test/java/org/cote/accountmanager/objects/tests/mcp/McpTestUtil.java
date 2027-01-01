@@ -77,7 +77,7 @@ public class McpTestUtil {
 	}
 
 	/**
-	 * Build a full MCP context injection string with citations, reminders, and keyframes.
+	 * Build a full MCP context injection string with citations and reminders.
 	 */
 	public static String buildFullMcpContext(String chatId, String query, String userId) {
 		McpContextBuilder builder = new McpContextBuilder();
@@ -99,12 +99,6 @@ public class McpTestUtil {
 		builder.addReminder(
 			"am7://reminder/" + userId,
 			List.of(Map.of("key", "context", "value", "MCP integration test"))
-		);
-
-		// Add keyframe
-		builder.addKeyframe(
-			"am7://keyframe/scene-" + chatId,
-			Map.of("location", "test", "mode", "mcp")
 		);
 
 		return builder.build();

@@ -52,7 +52,7 @@ import org.cote.accountmanager.util.LLMConnectionManager;
  *
  * <p><b>Not the ForkJoin common pool.</b> These tasks block for tens of minutes on outbound HTTP.
  * Running them on the common pool would starve everything else that uses it
- * ({@code ChatUtil.mapSummarize}, keyframe and memory side-effects), and the common pool offers no
+ * ({@code ChatUtil.mapSummarize}, memory side-effects), and the common pool offers no
  * way to bound them as above.
  */
 public final class AsyncJobRegistry {

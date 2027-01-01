@@ -55,6 +55,18 @@
 		},
 		{
 			"schema": "olio.llm.workflowStep",
+			"key": "relationship",
+			"label": "Relationship",
+			"stepType": "memory.relationship",
+			"phase": "pre",
+			"enabled": false,
+			"params": "{}",
+			"ordinal": 45,
+			"canvasX": 260,
+			"canvasY": 240
+		},
+		{
+			"schema": "olio.llm.workflowStep",
 			"key": "recall",
 			"label": "Memory recall",
 			"stepType": "memory.recall",
@@ -76,6 +88,18 @@
 			"ordinal": 60,
 			"canvasX": 0,
 			"canvasY": 360
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "timeline",
+			"label": "Conversation timeline",
+			"stepType": "memory.timeline",
+			"phase": "pre",
+			"enabled": false,
+			"params": "{}",
+			"ordinal": 65,
+			"canvasX": 260,
+			"canvasY": 420
 		},
 		{
 			"schema": "olio.llm.workflowStep",
@@ -115,18 +139,6 @@
 		},
 		{
 			"schema": "olio.llm.workflowStep",
-			"key": "keyframe",
-			"label": "Keyframe",
-			"stepType": "memory.keyframe",
-			"phase": "post",
-			"enabled": true,
-			"params": "{}",
-			"ordinal": 100,
-			"canvasX": 0,
-			"canvasY": 840
-		},
-		{
-			"schema": "olio.llm.workflowStep",
 			"key": "extract",
 			"label": "Memory extraction",
 			"stepType": "memory.extract",
@@ -139,18 +151,6 @@
 		},
 		{
 			"schema": "olio.llm.workflowStep",
-			"key": "interaction",
-			"label": "Interaction extraction",
-			"stepType": "memory.interaction",
-			"phase": "post",
-			"enabled": true,
-			"params": "{}",
-			"ordinal": 120,
-			"canvasX": 0,
-			"canvasY": 1080
-		},
-		{
-			"schema": "olio.llm.workflowStep",
 			"key": "title",
 			"label": "Title and icon",
 			"stepType": "session.title",
@@ -160,6 +160,18 @@
 			"ordinal": 130,
 			"canvasX": 0,
 			"canvasY": 1200
+		},
+		{
+			"schema": "olio.llm.workflowStep",
+			"key": "gossip",
+			"label": "Gossip suggestions",
+			"stepType": "memory.gossip",
+			"phase": "post",
+			"enabled": false,
+			"params": "{}",
+			"ordinal": 140,
+			"canvasX": 260,
+			"canvasY": 1080
 		}
 	],
 	"edges": [
@@ -215,23 +227,33 @@
 		},
 		{
 			"schema": "olio.llm.workflowEdge",
-			"from": "save",
-			"to": "keyframe"
+			"from": "extract",
+			"to": "title"
 		},
 		{
 			"schema": "olio.llm.workflowEdge",
-			"from": "keyframe",
+			"from": "save",
 			"to": "extract"
 		},
 		{
 			"schema": "olio.llm.workflowEdge",
-			"from": "extract",
-			"to": "interaction"
+			"from": "event",
+			"to": "relationship"
 		},
 		{
 			"schema": "olio.llm.workflowEdge",
-			"from": "interaction",
-			"to": "title"
+			"from": "relationship",
+			"to": "compose"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "compose",
+			"to": "timeline"
+		},
+		{
+			"schema": "olio.llm.workflowEdge",
+			"from": "timeline",
+			"to": "generate"
 		}
 	]
 }

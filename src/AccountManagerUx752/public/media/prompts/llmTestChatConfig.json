@@ -5,7 +5,6 @@
     "serviceType": "OLLAMA",
     "messageTrim": 6,
     "remindEvery": 4,
-    "keyframeEvery": 3,
     "stream": true,
     "prune": true,
     "rating": "E",

@@ -41,7 +41,7 @@ import org.junit.Test;
  * Phase 2 tests for Memory Retrieval (chatRefactor.md tests 8-18).
  *
  * Tests 8-17: DB only (no LLM calls).
- * Test 18: Full integration with LLM.
+ * Test 18: full prompt build with recall (W2: memory tokens are passed as MemoryTokens, not ThreadLocals).
  */
 public class TestMemoryPhase2 extends BaseTest {
 
@@ -262,7 +262,7 @@ public class TestMemoryPhase2 extends BaseTest {
 			String convId = "charids-" + UUID.randomUUID().toString().substring(0, 8);
 			BaseRecord memory = MemoryUtil.createMemory(testUser,
 				"A shared adventure in the forest.", "Forest adventure",
-				MemoryTypeEnumType.OUTCOME, 8, "am7://test/charids", convId,
+				MemoryTypeEnumType.FACT, 8, "am7://test/charids", convId,
 				stubPerson(300L), stubPerson(100L));  // intentionally out of order
 
 			assertNotNull("Created memory should not be null", memory);
@@ -449,9 +449,10 @@ public class TestMemoryPhase2 extends BaseTest {
 			String sysPrompt = getSystemPrompt(req);
 			assertNotNull("System prompt should not be null", sysPrompt);
 
-			// Verify memory was injected (MCP context block should be present)
-			assertTrue("System prompt should contain memory MCP context",
-				sysPrompt.contains("mcp:context") || sysPrompt.contains("dragon") || sysPrompt.contains("treasure"));
+			// The recalled memories reach the system prompt through MemoryTokens (no ThreadLocals): the pair's own
+			// memory text must be in the rendered ${memory.context}.
+			assertTrue("System prompt should contain the recalled pair memories: " + sysPrompt,
+				sysPrompt.contains("dragon") || sysPrompt.contains("treasure"));
 
 			// Verify no unresolved memory tokens remain
 			assertFalse("No unresolved ${memory. tokens",

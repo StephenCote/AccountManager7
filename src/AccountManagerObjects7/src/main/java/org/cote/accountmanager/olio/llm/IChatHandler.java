@@ -16,7 +16,7 @@ public interface IChatHandler {
 	public default void onChatIcon(BaseRecord user, OpenAIRequest request, String chatRequestId, String icon) {}
 	/// Phase 13g: Called when autotune suggests prompt changes or rebalances options
 	public default void onAutotuneEvent(BaseRecord user, OpenAIRequest request, String type, String data) {}
-	/// Phase 13f: Called when a memory-related event occurs (keyframe, extracted, recalled)
+	/// Phase 13f: Called when a memory-related event occurs (extracted, recalled, gaveup)
 	public default void onMemoryEvent(BaseRecord user, OpenAIRequest request, String type, String data) {}
 	/// Called when mid-chat interaction evaluation produces a status update
 	public default void onInteractionEvent(BaseRecord user, OpenAIRequest request, String data) {}

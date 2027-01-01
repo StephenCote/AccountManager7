@@ -61,6 +61,15 @@ public class MemoryUtil {
 	public static BaseRecord createMemory(BaseRecord user, String content, String summary,
 			MemoryTypeEnumType type, int importance, String sourceUri, String conversationId,
 			BaseRecord person1, BaseRecord person2) {
+		return createMemory(user, content, summary, type, importance, sourceUri, conversationId, null, person1, person2, null);
+	}
+
+	/// sourceContext: where in the conversation the memory came from ("messages:<start>-<end>", the chat step's
+	/// idempotency key for a replayed range). interaction: the olio.interaction (episode) the memory belongs to; set
+	/// in the same phase-2 update as the person refs (the §4.11 item 5 $flex pattern), never through AccessPoint.
+	public static BaseRecord createMemory(BaseRecord user, String content, String summary,
+			MemoryTypeEnumType type, int importance, String sourceUri, String conversationId, String sourceContext,
+			BaseRecord person1, BaseRecord person2, BaseRecord interaction) {
 
 		BaseRecord memory = null;
 		try {
@@ -79,6 +88,9 @@ public class MemoryUtil {
 			if (conversationId != null) {
 				memory.set("conversationId", conversationId);
 			}
+			if (sourceContext != null) {
+				memory.set("sourceContext", sourceContext);
+			}
 
 			/// Phase 1: Create the memory WITHOUT person fields to avoid policy
 			/// evaluation on foreign refs (stubs without group/org will fail policy checks).
@@ -90,13 +102,21 @@ public class MemoryUtil {
 
 			/// Phase 2: Set person fields and persist via RecordUtil (bypasses policy).
 			long pid1 = 0L, pid2 = 0L;
+			if (interaction != null) {
+				memory.set("interactionModel", interaction.getSchema());
+				memory.set("interaction", interaction);
+			}
 			if (person1 != null && person2 != null) {
 				BaseRecord[] canon = canonicalPersonOrder(person1, person2);
 				memory.set("person1Model", canon[0].getSchema());
 				memory.set("person1", canon[0]);
 				memory.set("person2Model", canon[1].getSchema());
 				memory.set("person2", canon[1]);
+			}
+			if (interaction != null || (person1 != null && person2 != null)) {
 				IOSystem.getActiveContext().getRecordUtil().updateRecord(memory);
+			}
+			if (person1 != null && person2 != null) {
 
 				long[] canonIds = canonicalPersonIds(
 					person1.get(FieldNames.FIELD_ID),
@@ -240,6 +260,34 @@ public class MemoryUtil {
 	}
 
 	/// Resolve the memory group for the given user, returning null if unavailable.
+	/// The user's ~/Memories group if it exists; never creates it (read paths).
+	public static BaseRecord findMemoryGroup(BaseRecord user) {
+		if (user == null) return null;
+		return IOSystem.getActiveContext().getPathUtil().findPath(
+			user, ModelNames.MODEL_GROUP, MEMORY_GROUP_PATH,
+			GroupEnumType.DATA.toString(), user.get(FieldNames.FIELD_ORGANIZATION_ID));
+	}
+
+	/// Memories of one conversation, read-only (no group is created): the chat timeline's linked memories.
+	public static List<BaseRecord> findConversationMemories(BaseRecord user, String conversationId) {
+		List<BaseRecord> results = new ArrayList<>();
+		if (conversationId == null) return results;
+		try {
+			BaseRecord group = findMemoryGroup(user);
+			if (group == null) return results;
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_GROUP_ID, group.get(FieldNames.FIELD_ID));
+			q.field("conversationId", conversationId);
+			q.setRequest(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "summary", "content", "memoryType", "importance", "sourceContext", "interaction", "interactionModel", FieldNames.FIELD_CREATED_DATE});
+			q.setCache(false);
+			org.cote.accountmanager.io.QueryResult qr = IOSystem.getActiveContext().getAccessPoint().list(user, q);
+			BaseRecord[] recs = (qr != null ? qr.getResults() : null);
+			if (recs != null) results.addAll(Arrays.asList(recs));
+		} catch (Exception e) {
+			logger.warn("findConversationMemories: " + e.getMessage());
+		}
+		return results;
+	}
+
 	private static BaseRecord getMemoryGroup(BaseRecord user) {
 		if (user == null) {
 			logger.warn("Cannot resolve memory group: user is null");
@@ -249,6 +297,26 @@ public class MemoryUtil {
 			user, ModelNames.MODEL_GROUP, MEMORY_GROUP_PATH,
 			GroupEnumType.DATA.toString(), user.get(FieldNames.FIELD_ORGANIZATION_ID)
 		);
+	}
+
+	/// Whether the user's memory group already holds a memory of this conversation with this sourceContext (the replay
+	/// idempotency check of the chat memory steps, keyed "messages:<start>-<end>"). Fresh read, never cached.
+	public static boolean hasConversationMemoryForContext(BaseRecord user, String conversationId, String sourceContext) {
+		if (user == null || conversationId == null || sourceContext == null) return false;
+		try {
+			BaseRecord group = findMemoryGroup(user);
+			if (group == null) return false;
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_MEMORY, FieldNames.FIELD_GROUP_ID, group.get(FieldNames.FIELD_ID));
+			q.field("conversationId", conversationId);
+			q.field("sourceContext", sourceContext);
+			q.setRequest(new String[] {FieldNames.FIELD_ID});
+			q.setCache(false);
+			BaseRecord[] recs = IOSystem.getActiveContext().getSearch().findRecords(q);
+			return recs != null && recs.length > 0;
+		} catch (Exception e) {
+			logger.warn("hasConversationMemoryForContext: " + e.getMessage());
+			return false;
+		}
 	}
 
 	public static List<BaseRecord> getConversationMemories(BaseRecord user, String conversationId) {

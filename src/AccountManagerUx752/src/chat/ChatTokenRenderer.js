@@ -250,7 +250,6 @@ const ChatTokenRenderer = {
             let uri = mcpAttr(attrs, "uri");
             let iconMap = {
                 memory: "psychology",
-                keyframe: "bookmark",
                 reminder: "notifications",
                 context: "description",
                 directive: "policy",
@@ -308,7 +307,6 @@ const ChatTokenRenderer = {
         content = LLMConnector.pruneToMark(content, "<|reserved_special_token");
         content = LLMConnector.pruneToMark(content, "(Metrics");
         content = LLMConnector.pruneToMark(content, "(Reminder");
-        content = LLMConnector.pruneToMark(content, "(KeyFrame");
         content = LLMConnector.pruneOut(content, "--- INTERACTION HISTORY", "END INTERACTION HISTORY ---");
         content = LLMConnector.pruneOther(content);
         // Strip citation markers like [1], [2] etc.

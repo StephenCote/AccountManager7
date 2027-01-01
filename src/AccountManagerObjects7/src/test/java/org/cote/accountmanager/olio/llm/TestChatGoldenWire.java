@@ -211,10 +211,7 @@ public class TestChatGoldenWire extends BaseTest {
 			assertNotNull("emulator chatConfig", c);
 			c = OlioUtil.getFullRecord(c, false);
 			c.set("autoTitle", false);
-			c.set("keyframeEvery", 0);
 			c.set("complianceCheck", false);
-			c.set("extractInteractions", false);
-			c.set("interactionEvery", 0);
 			c.set("autoTunePrompts", false);
 			c.set("autoTuneChatOptions", false);
 			c.set("qualityEvaluatorEvery", 0);
@@ -702,20 +699,6 @@ public class TestChatGoldenWire extends BaseTest {
 		check(fx);
 	}
 
-	/// Keyframe on cadence (keyframeEvery=2), characters + promptConfig, REST, three turns.
-	@Test
-	public void f11_keyframeRest() throws Exception {
-		Fx fx = new Fx("f11_keyframeRest", Path2.REST);
-		fx.characters();
-		fx.config(c -> c.setValue("keyframeEvery", 2));
-		fx.promptConfig();
-		fx.session(null);
-		fx.turn("Senna, we set out for the mountains at dawn.");
-		fx.turn("The pass was blocked by snow.");
-		fx.turn("We turned back to the village.");
-		check(fx);
-	}
-
 	/// Auto title/icon after the first exchange (its wire request is captured), REST, one turn.
 	@Test
 	public void f12_autoTitleRest() throws Exception {
@@ -728,7 +711,7 @@ public class TestChatGoldenWire extends BaseTest {
 	}
 
 	/// WS-only interaction history: one olio.interaction between the two characters (created with
-	/// InteractionExtractor's two-phase pattern) is rendered into the user message. Characters + template, WS.
+	/// EpisodeExtractor's two-phase pattern) is rendered into the user message. Characters + template, WS.
 	@Test
 	public void f13_interactionHistoryWs() throws Exception {
 		Fx fx = new Fx("f13_interactionHistoryWs", Path2.WS);

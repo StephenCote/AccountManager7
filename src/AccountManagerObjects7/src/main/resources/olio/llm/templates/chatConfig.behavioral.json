@@ -6,7 +6,6 @@
 	"stream": true,
 	"includeScene": false,
 	"messageTrim": 30,
-	"keyframeEvery": 20,
 	"remindEvery": 10,
 	"autoTitle": true,
 	"complianceCheck": true,

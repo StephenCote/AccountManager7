@@ -44,6 +44,20 @@
 			"shortName": "ie"
 		},
 		{
+			"name": "segmentStart",
+			"type": "int",
+			"allowNull": true,
+			"shortName": "sgs",
+			"description": "First message index (in the conversation's message list) of the segment this interaction was extracted from. 0 = unknown (interactions created outside chat, or before the field existed: the boot DDL patch gives int columns a 0 default)."
+		},
+		{
+			"name": "segmentEnd",
+			"type": "int",
+			"allowNull": true,
+			"shortName": "sge",
+			"description": "Last message index (exclusive) of the segment this interaction was extracted from. 0 = unknown. The chat timeline uses it to tell which episodes have scrolled out of the wire window."
+		},
+		{
 			"name": "actorType",
 			"type": "string",
 			"maxLength": 32,

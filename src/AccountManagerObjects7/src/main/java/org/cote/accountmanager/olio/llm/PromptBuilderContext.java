@@ -22,6 +22,8 @@ public class PromptBuilderContext {
 	public String cscene = null;
 	public String setting = null;
 	public String memoryContext = null;
+	/// ${memory.*} token values for this composition (null = all blank).
+	public MemoryTokens memoryTokens = null;
 	/// OI-15: Stored by Stage 6 for reapplication after Stage 7
 	public String nlpCommand = null;
 

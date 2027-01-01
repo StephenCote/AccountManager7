@@ -16,7 +16,7 @@ import org.junit.Test;
 
 /// Tests for the labeled active-LLM-call tracking added to
 /// LLMConnectionManager so the debug endpoint can show what each
-/// in-flight LLM call is doing (chat / memory:keyframe / embed:keywords / etc).
+/// in-flight LLM call is doing (chat / memory:episode / embed:keywords / etc).
 public class TestLLMConnectionManagerLabels {
 
 	@Before
@@ -104,8 +104,8 @@ public class TestLLMConnectionManagerLabels {
 
 	@Test
 	public void currentCallLabel_setAndGet() {
-		LLMConnectionManager.setCurrentCallLabel("memory:keyframe");
-		assertEquals("memory:keyframe", LLMConnectionManager.getCurrentCallLabel());
+		LLMConnectionManager.setCurrentCallLabel("memory:episode");
+		assertEquals("memory:episode", LLMConnectionManager.getCurrentCallLabel());
 		LLMConnectionManager.clearCurrentCallLabel();
 		assertNull(LLMConnectionManager.getCurrentCallLabel());
 	}

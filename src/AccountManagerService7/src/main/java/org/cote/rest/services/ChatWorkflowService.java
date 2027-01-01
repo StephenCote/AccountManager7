@@ -242,4 +242,16 @@ public class ChatWorkflowService {
 		if (!done) logger.warn("Workflow reset refused or no instance for " + oid);
 		return done ? ok(Map.of("reset", true, FieldNames.FIELD_OBJECT_ID, oid)) : error(404, "No workflow state for this session, or not permitted");
 	}
+
+	/// The session's interaction history (W2 item 13): episodes in segment order with claims, outcomes, "N replies ago"
+	/// and linked memories, plus the derived relationship. Read-only, as the caller.
+	@RolesAllowed({"admin","user"})
+	@GET
+	@Path("/session/{chatRequestObjectId:[A-Fa-f0-9\\-]+}/interactions")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response interactions(@PathParam("chatRequestObjectId") String oid, @Context HttpServletRequest request) {
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		Map<String, Object> h = org.cote.accountmanager.olio.llm.ChatTimelineUtil.history(user, oid);
+		return h != null ? ok(h) : error(404, "Chat session not found: " + oid);
+	}
 }

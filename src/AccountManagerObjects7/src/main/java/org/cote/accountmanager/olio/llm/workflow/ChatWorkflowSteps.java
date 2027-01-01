@@ -14,7 +14,12 @@ import org.cote.accountmanager.olio.llm.ChatEventUtil;
 import org.cote.accountmanager.olio.llm.ChatMemoryParams;
 import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.olio.llm.ChatRequest;
+import org.cote.accountmanager.olio.llm.ChatTimelineUtil;
 import org.cote.accountmanager.olio.llm.ChatUtil;
+import org.cote.accountmanager.olio.llm.EpisodeExtractor;
+import org.cote.accountmanager.olio.llm.MemoryTokens;
+import org.cote.accountmanager.olio.llm.OpenAIMessage;
+import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.llm.OpenAIResponse;
 import org.cote.accountmanager.olio.llm.PromptBuilderContext;
 import org.cote.accountmanager.olio.llm.PromptUtil;
@@ -29,7 +34,12 @@ import org.cote.accountmanager.schema.FieldNames;
 ///
 /// Slots: `input.citations` (accumulator, rag.citations), `input.pairHistory` (memory.pairHistory),
 /// `input.composed` (the user message as sent to the model before compose-time rewriting: pair history + wrapped
-/// citations + the raw message), `memory.recall` (the recall block), `policy.result`.
+/// citations + the raw message), `memory.recall` (the recall block), `memory.tokens` (the ${memory.*} token values,
+/// MemoryTokens), `memory.relationship` (ChatTimelineUtil.Relationship), `prompt.wire` (set once prompt.compose has
+/// appended the user message and pruned), `memory.timeline` (the timeline note), `policy.result`.
+///
+/// No step depends on a thread-local (W2 item 12): memory.recall and prompt.compose exchange the memory tokens through
+/// the `memory.tokens` slot and may run on the engine executor.
 public final class ChatWorkflowSteps {
 	private static final Logger logger = LogManager.getLogger(ChatWorkflowSteps.class);
 
@@ -37,6 +47,10 @@ public final class ChatWorkflowSteps {
 	public static final String SLOT_PAIR_HISTORY = "input.pairHistory";
 	public static final String SLOT_COMPOSED = "input.composed";
 	public static final String SLOT_RECALL = "memory.recall";
+	public static final String SLOT_MEMORY_TOKENS = "memory.tokens";
+	public static final String SLOT_RELATIONSHIP = "memory.relationship";
+	public static final String SLOT_TIMELINE = "memory.timeline";
+	public static final String SLOT_WIRE = "prompt.wire";
 	public static final String SLOT_POLICY = "policy.result";
 
 	public static final String CAT_INPUT = "Input";
@@ -64,9 +78,11 @@ public final class ChatWorkflowSteps {
 			WorkflowStepRegistry.register(new LlmGenerate());
 			WorkflowStepRegistry.register(new PolicyEvaluate());
 			WorkflowStepRegistry.register(new SessionSave());
-			WorkflowStepRegistry.register(new MemoryKeyframe());
+			WorkflowStepRegistry.register(new MemoryRelationship());
+			WorkflowStepRegistry.register(new MemoryTimeline());
 			WorkflowStepRegistry.register(new MemoryExtract());
-			WorkflowStepRegistry.register(new MemoryInteraction());
+			WorkflowStepRegistry.register(new MemoryEpisode());
+			WorkflowStepRegistry.register(new MemoryGossip());
 			WorkflowStepRegistry.register(new SessionTitle());
 			registered = true;
 		}
@@ -191,7 +207,7 @@ public final class ChatWorkflowSteps {
 			if (sysChar == null || userChar == null) return StepResult.skipped("no character pair");
 			IOSystem.getActiveContext().getReader().populate(sysChar, new String[] {FieldNames.FIELD_FIRST_NAME, FieldNames.FIELD_OBJECT_ID});
 			IOSystem.getActiveContext().getReader().populate(userChar, new String[] {FieldNames.FIELD_FIRST_NAME, FieldNames.FIELD_OBJECT_ID});
-			String h = GameUtil.getInteractionHistoryContext(userChar, sysChar);
+			String h = GameUtil.getInteractionHistoryContext(ctx.getUser(), userChar, sysChar);
 			if (h.length() > 0) {
 				h = h + System.lineSeparator() + System.lineSeparator();
 				ctx.put(SLOT_PAIR_HISTORY, h);
@@ -209,7 +225,8 @@ public final class ChatWorkflowSteps {
 			ParamDef.of(ChatMemoryParams.P_ESSENTIAL, ParamDef.T_INT, "Essential importance", 8, "Memories at or above this importance are always considered.").range(0, 10),
 			ParamDef.of(ChatMemoryParams.P_DEDUP, ParamDef.T_DOUBLE, "Dedup similarity", 0.8, "Recalled memories more similar than this to one already chosen are dropped.").range(0, 1),
 			ParamDef.of(ChatMemoryParams.P_INJECTION_STYLE, ParamDef.T_ENUM, "Injection style", "systemSection", "How recalled memories are formatted: a markdown section (systemSection) or an MCP context block (mcp).").options("systemSection", "mcp"),
-			ParamDef.of(ChatMemoryParams.P_RECALL_IN_SYSTEM, ParamDef.T_BOOLEAN, "Recall in system prompt", false, "Also place the recall block in the system prompt.")
+			ParamDef.of(ChatMemoryParams.P_RECALL_IN_SYSTEM, ParamDef.T_BOOLEAN, "Recall in system prompt", false, "Also place the recall block in the system prompt."),
+			ParamDef.of(ChatMemoryParams.P_EPISODE_HALF_LIFE, ParamDef.T_DOUBLE, "Recency half-life (episodes)", 2.0, "For memories linked to an episode of this conversation: how many later episodes until their recency weight reaches ~0.63. Wall-clock half-life applies to the rest.").range(0, 1000)
 		};
 	}
 
@@ -218,7 +235,6 @@ public final class ChatWorkflowSteps {
 			ParamDef.of(ChatMemoryParams.P_EVERY, ParamDef.T_INT, "Extract every N turns", 5, "Run memory extraction after every N user turns.").range(1, 1000),
 			ParamDef.of(ChatMemoryParams.P_SKIP_ECHO, ParamDef.T_DOUBLE, "Skip-echo threshold", 0.7, "Skip extraction when the exchange mostly echoes recalled memories.").range(0, 1),
 			ParamDef.of(ChatMemoryParams.P_PROMPT, ParamDef.T_STRING, "Extraction prompt", "memoryExtractionMultiAspect", "Name of the extraction prompt in the chat operations prompts."),
-			ParamDef.of(ChatMemoryParams.P_MAX_PER_SEGMENT, ParamDef.T_INT, "Max per segment", 1, "Most memories extracted from one segment.").range(1, 50),
 			ParamDef.of(ChatMemoryParams.P_TYPES, ParamDef.T_STRING, "Memory types", "FACT,RELATIONSHIP,DISCOVERY,DECISION,INSIGHT", "Comma-separated memory types to extract."),
 			ParamDef.of(ChatMemoryParams.P_MAX_CONVERSATION, ParamDef.T_INT, "Max per conversation", 100, "Cap on memories extracted from one conversation.").range(0, 100000)
 		};
@@ -230,7 +246,7 @@ public final class ChatWorkflowSteps {
 		MemoryRecall() {
 			d = new StepDescriptor("memory.recall", "Memory recall", CAT_MEMORY, WorkflowEngine.PHASE_PRE,
 				"Recalls memories for the character pair and feeds them to the prompt (${memory.*} tokens, memoryBudget sections, or a note on the message).")
-				.reads(SLOT_COMPOSED).writes(SLOT_RECALL).singleton();
+				.reads(SLOT_COMPOSED).writes(SLOT_RECALL, SLOT_MEMORY_TOKENS).singleton().parallel();
 			for (ParamDef p : recallParams()) d.param(p);
 		}
 		@Override public StepDescriptor descriptor() { return d; }
@@ -248,6 +264,7 @@ public final class ChatWorkflowSteps {
 				return StepResult.skipped("budget is 0");
 			}
 			if (r != null && !r.isEmpty()) ctx.put(SLOT_RECALL, r);
+			ctx.put(SLOT_MEMORY_TOKENS, ctx.getChat().getRecallTokens());
 			return StepResult.done().detail("recallChars", r != null ? r.length() : 0)
 				.detail("budget", mp.getBudget()).detail("minSimilarity", mp.getRecallMinSimilarity());
 		}
@@ -279,7 +296,7 @@ public final class ChatWorkflowSteps {
 			.param(ParamDef.of("imageTokens", ParamDef.T_BOOLEAN, "Image tokens", true, "Add the description and tags of images referenced in the message."))
 			.param(ParamDef.of("citationTemplate", ParamDef.T_TEXT, "Citation template", "", "Wraps document citations (${userQuestion}, ${userCitation}). Empty = the prompt config's."))
 			.param(ParamDef.of("extraTokens", ParamDef.T_TEXT, "Extra tokens (JSON)", "{}", "A JSON object of ${name} -> value replacements applied to the composed system prompt and intros."))
-			.reads(SLOT_COMPOSED, SLOT_RECALL).singleton().ownTemplate();
+			.reads(SLOT_COMPOSED, SLOT_RECALL, SLOT_MEMORY_TOKENS, SLOT_RELATIONSHIP).writes(SLOT_WIRE).singleton().parallel().ownTemplate();
 		@Override public StepDescriptor descriptor() { return d; }
 		@Override public void configure(TurnContext ctx, StepInstance step, boolean active) {
 			String ct = step.stringParam("citationTemplate");
@@ -301,15 +318,25 @@ public final class ChatWorkflowSteps {
 				return StepResult.failed("extraTokens is not a JSON object: " + e.getMessage());
 			}
 			Map<String, String> tokens = new LinkedHashMap<>();
+			Object relo = ctx.get(SLOT_RELATIONSHIP);
+			if (relo instanceof ChatTimelineUtil.Relationship) {
+				ChatTimelineUtil.Relationship rel = (ChatTimelineUtil.Relationship) relo;
+				/// ${relationship.*} first, so an explicit extraTokens entry of the same name wins.
+				tokens.putAll(ChatTimelineUtil.relationshipTokens(rel));
+				if (rel.episodes > 0) o.relationshipSummary = String.join("; ", rel.lines);
+			}
 			for (Map.Entry<String, Object> e : extra.entrySet()) {
 				tokens.put(e.getKey(), e.getValue() != null ? e.getValue().toString() : "");
 			}
 			o.extraTokens = tokens;
+			Object mto = ctx.get(SLOT_MEMORY_TOKENS);
+			if (mto instanceof MemoryTokens) o.memory = (MemoryTokens) mto;
 			String msg = composedInput(ctx, step.stringParam("citationTemplate"));
 			ctx.getChat().turnCompose(ctx.getRequest(), msg, o);
+			ctx.put(SLOT_WIRE, Boolean.TRUE);
 			StepResult r = StepResult.done().detail("messageChars", msg != null ? msg.length() : 0);
 			if (o.template != null) r.detail("template", o.template.get(FieldNames.FIELD_NAME));
-			if (!tokens.isEmpty()) r.detail("extraTokens", tokens.keySet());
+			if (!extra.isEmpty()) r.detail("extraTokens", extra.keySet());
 			return r;
 		}
 	}
@@ -379,16 +406,6 @@ public final class ChatWorkflowSteps {
 		}
 	}
 
-	static final class MemoryKeyframe implements IWorkflowStep {
-		private final StepDescriptor d = new StepDescriptor("memory.keyframe", "Keyframe", CAT_MEMORY, WorkflowEngine.PHASE_POST,
-			"Runs the keyframe (conversation summary) queued during the turn, after the reply.").singleton();
-		@Override public StepDescriptor descriptor() { return d; }
-		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
-			ctx.getChat().flushPendingKeyframe(ctx.getRequest());
-			return StepResult.done();
-		}
-	}
-
 	/// Memory extraction; its params are the former chatConfig memory extraction fields. Its cadence marker lives in
 	/// the conversation's workflowInstance.state[stepKey].lastAt.
 	static final class MemoryExtract implements IWorkflowStep {
@@ -415,13 +432,181 @@ public final class ChatWorkflowSteps {
 		}
 	}
 
-	static final class MemoryInteraction implements IWorkflowStep {
-		private final StepDescriptor d = new StepDescriptor("memory.interaction", "Interaction extraction", CAT_MEMORY, WorkflowEngine.PHASE_POST,
-			"Records the interaction between the characters queued during the turn.").singleton();
+	// ============================================================================================ W2 memory steps
+
+	/// The relationship between the two characters, derived on the fly from this conversation's episodes (valence,
+	/// trend, last betrayal / threat, counts; never persisted). Replaces recall's RELATIONSHIP budget slice and fills
+	/// ${memory.relationship} and the ${relationship.*} tokens (through prompt.compose).
+	static final class MemoryRelationship implements IWorkflowStep {
+		private final StepDescriptor d = new StepDescriptor("memory.relationship", "Relationship", CAT_MEMORY, WorkflowEngine.PHASE_PRE,
+			"Derives the relationship between the characters from this conversation's episodes (valence, trend, last betrayal or threat) and feeds it to the prompt (${relationship.*}, ${memory.relationship}).")
+			.param(ParamDef.of("halfLifeEpisodes", ParamDef.T_INT, "Half-life (episodes)", 3, "An episode's weight halves every N later episodes.").range(1, 100))
+			.writes(SLOT_RELATIONSHIP).singleton().parallel();
+		@Override public StepDescriptor descriptor() { return d; }
+		@Override public void configure(TurnContext ctx, StepInstance step, boolean active) {
+			if (ctx.getMode() == TurnContext.Mode.DIRECT) return;
+			ctx.getChat().getMemoryParams().setRelationshipDerived(active);
+		}
+		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
+			String oid = ctx.getChatRequestObjectId();
+			if (oid == null || ctx.getChatConfig() == null) return StepResult.skipped("no session");
+			List<ChatTimelineUtil.Episode> eps = ChatTimelineUtil.listEpisodes(ctx.getUser(), oid);
+			List<OpenAIMessage> msgs = ctx.getRequest() != null ? ctx.getRequest().getMessages() : null;
+			ChatTimelineUtil.Relationship rel = ChatTimelineUtil.relationship(eps,
+				ChatTimelineUtil.characterName(ChatParticipants.of(ctx.getChatConfig()).systemCharacter()),
+				ChatTimelineUtil.characterName(ChatParticipants.of(ctx.getChatConfig()).userCharacter()),
+				msgs != null ? msgs.size() : 0, msgs, step.intParam("halfLifeEpisodes"));
+			ctx.put(SLOT_RELATIONSHIP, rel);
+			return StepResult.done().detail("episodes", rel.episodes).detail("valence", rel.valence).detail("trend", rel.trend)
+				.detail("lines", rel.lines);
+		}
+	}
+
+	/// Episodes that scrolled out of the wire window, rendered deterministically into a note placed before the latest
+	/// user message on the wire only. Runs after prompt.compose (reads prompt.wire), when this turn's pruning is known.
+	static final class MemoryTimeline implements IWorkflowStep {
+		private final StepDescriptor d = new StepDescriptor("memory.timeline", "Episode timeline", CAT_MEMORY, WorkflowEngine.PHASE_PRE,
+			"Reminds the model of episodes (betrayals, threats, bargains...) that are no longer in the visible history, with a note before your message.")
+			.param(ParamDef.of("header", ParamDef.T_TEXT, "Header", ChatTimelineUtil.DEFAULT_HEADER, "First line of the note."))
+			.param(ParamDef.of("entryTemplate", ParamDef.T_TEXT, "Entry template", ChatTimelineUtil.DEFAULT_ENTRY,
+				"One line per episode: ${ago}, ${type}, ${description}, ${actor}, ${interactor}, ${actorClaim}, ${interactorClaim}, ${actorOutcome}, ${interactorOutcome}, ${threat}, ${claims}, ${outcomes}."))
+			.param(ParamDef.of("maxEntries", ParamDef.T_INT, "Most entries", 8, "Only the newest N scrolled-out episodes.").range(1, 100))
+			.reads(SLOT_WIRE).writes(SLOT_TIMELINE).singleton().parallel();
 		@Override public StepDescriptor descriptor() { return d; }
 		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
-			ctx.getChat().flushPendingInteraction(ctx.getRequest());
-			return StepResult.done();
+			String oid = ctx.getChatRequestObjectId();
+			OpenAIRequest req = ctx.getRequest();
+			if (oid == null || req == null || ctx.getChatConfig() == null) return StepResult.skipped("no session");
+			List<ChatTimelineUtil.Episode> eps = ChatTimelineUtil.listEpisodes(ctx.getUser(), oid);
+			List<OpenAIMessage> msgs = req.getMessages();
+			int wireStart = ChatTimelineUtil.wireStart(msgs, ctx.getChat().getMessageOffset(req));
+			List<ChatTimelineUtil.Episode> out = ChatTimelineUtil.scrolledOut(eps, wireStart);
+			int max = step.intParam("maxEntries");
+			String note = ChatTimelineUtil.renderTimeline(out, step.stringParam("header"), step.stringParam("entryTemplate"),
+				ChatTimelineUtil.characterName(ChatParticipants.of(ctx.getChatConfig()).systemCharacter()),
+				ChatTimelineUtil.characterName(ChatParticipants.of(ctx.getChatConfig()).userCharacter()),
+				msgs.size(), msgs, max);
+			ctx.getChat().setTimelineNote(req, note);
+			if (!note.isEmpty()) ctx.put(SLOT_TIMELINE, note);
+			return StepResult.done().detail("episodes", eps.size()).detail("wireStart", wireStart)
+				.detail("entries", Math.min(out.size(), max > 0 ? max : out.size())).detail("note", note);
+		}
+	}
+
+	/// Episodes in flight in this JVM (instance + step key + range) and their failed attempts: a replay skips the first
+	/// and gives up after MAX_EPISODE_ATTEMPTS of the second.
+	private static final java.util.Set<String> inFlightEpisodes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	private static final Map<String, Integer> episodeAttempts = new java.util.concurrent.ConcurrentHashMap<>();
+	static final int MAX_EPISODE_ATTEMPTS = 3;
+
+	/// One combined LLM call per cadence window: the episodes (olio.interaction, one or more, with claims, drivers and
+	/// threat) and, under each, the memories it produced (linked to it). Runs after the reply, off the turn thread, and
+	/// records its window in workflowInstance.state[key].pending first, so a window lost to a restart is replayed on
+	/// the next turn (idempotent per range: EpisodeExtractor skips a range that already has episodes).
+	static final class MemoryEpisode implements IWorkflowStep {
+		private final StepDescriptor d = new StepDescriptor("memory.episode", "Episodes", CAT_MEMORY, WorkflowEngine.PHASE_POST,
+			"Every N messages, records what happened between the characters (betrayals, threats, bargains, help...) as episodes, with the memories each one produced.")
+			.param(ParamDef.of("memoryEpisodeEvery", ParamDef.T_INT, "Every N messages", 6, "Run after every N new messages (user and assistant).").range(1, 1000))
+			.param(ParamDef.of("memoryEpisodeMax", ParamDef.T_INT, "Most episodes per window", 3, "At most this many episodes from one window.").range(1, EpisodeExtractor.MAX_EPISODES_CAP))
+			.param(ParamDef.of("memoryEpisodePrompt", ParamDef.T_STRING, "Episode prompt", ChatUtil.MEMORY_EPISODE, "Name of the episode prompt template (PromptTemplates library, then the shipped one)."))
+			.param(ParamDef.of(ChatMemoryParams.P_TYPES, ParamDef.T_STRING, "Memory types", EpisodeExtractor.DEFAULT_TYPES, "Comma-separated memory types an episode may produce."))
+			.singleton().ownConfig();
+		@Override public StepDescriptor descriptor() { return d; }
+		/// Tells recall whether episodes are being produced (ChatMemoryParams.dropsRelationshipSlice).
+		@Override public void configure(TurnContext ctx, StepInstance step, boolean active) {
+			if (ctx.getMode() == TurnContext.Mode.DIRECT || ctx.getChat() == null) return;
+			ctx.getChat().getMemoryParams().setEpisodeEnabled(active);
+		}
+		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
+			if (ctx.isDryRun()) return StepResult.skipped("dry run");
+			Chat chat = ctx.getChat();
+			OpenAIRequest req = ctx.getRequest();
+			String oid = ctx.getChatRequestObjectId();
+			if (oid == null || req == null || ctx.getChatConfig() == null) return StepResult.skipped("no session");
+			if (!org.cote.accountmanager.olio.llm.MemoryDiagnostics.hasCharacterPair(ctx.getChatConfig())) return StepResult.skipped("no character pair");
+			InstanceState st = ctx.getInstanceState();
+			String key = step.getKey();
+			String lockBase = (st.getInstanceObjectId() != null ? st.getInstanceObjectId() : oid) + ":" + key;
+			List<OpenAIMessage> msgs = new java.util.ArrayList<>(req.getMessages());
+			int size = msgs.size();
+			int every = step.intParam("memoryEpisodeEvery");
+			int lastAt = st.getInt(key, InstanceState.K_LAST_AT);
+			if (lastAt > size) lastAt = 0;
+			int start = lastAt > 0 ? lastAt : chat.getMessageOffset(req);
+			if (every > 0 && size - start >= every) {
+				if (!st.addPending(key, start, size)) logger.warn("memory.episode: could not record window " + start + "-" + size);
+				st.set(key, InstanceState.K_LAST_AT, size);
+			}
+			List<int[]> work = new java.util.ArrayList<>();
+			for (int[] r : st.pending(key)) {
+				if (r[1] > size) { st.removePending(key, r[0], r[1]); continue; }
+				if (inFlightEpisodes.add(lockBase + ":" + r[0] + "-" + r[1])) work.add(r);
+			}
+			if (work.isEmpty()) {
+				return StepResult.done().detail("every", every).detail("lastAt", Math.max(lastAt, 0)).detail("windows", 0);
+			}
+			Chat llmChat = step.getChatConfig() != null ? new Chat(ctx.getUser(), step.getChatConfig(), chat.getPromptConfig()) : chat;
+			String prompt = step.stringParam("memoryEpisodePrompt");
+			int max = step.intParam("memoryEpisodeMax");
+			String types = step.stringParam(ChatMemoryParams.P_TYPES);
+			org.cote.accountmanager.record.BaseRecord user = ctx.getUser();
+			java.util.concurrent.CompletableFuture.runAsync(() -> {
+				for (int[] r : work) {
+					String k = lockBase + ":" + r[0] + "-" + r[1];
+					boolean slot = false;
+					try {
+						slot = chat.tryAcquireAsyncLLMSlot("episode");
+						if (!slot) {
+							logger.info("memory.episode: LLM slot busy; window " + r[0] + "-" + r[1] + " stays pending for the next turn");
+							continue;
+						}
+						EpisodeExtractor.Result res = EpisodeExtractor.extract(user, chat, llmChat, msgs, r[0], r[1], oid, prompt, max, types);
+						if (res.failure == null) {
+							st.removePending(key, r[0], r[1]);
+							episodeAttempts.remove(k);
+							if (!res.skipped) chat.notifyMemoryEvent(req, "extracted", "episode|" + res.interactions.size() + " episode(s), " + res.memories.size() + " memories");
+						}
+						else {
+							episodeFailed(st, key, r, k, res.failure, chat, req);
+						}
+					}
+					catch (Exception e) {
+						logger.warn("memory.episode: window " + r[0] + "-" + r[1] + " errored: " + e.getMessage(), e);
+						/// An exception counts as a failed attempt too, or a throwing extractor replays every turn forever.
+						episodeFailed(st, key, r, k, String.valueOf(e.getMessage()), chat, req);
+					}
+					finally {
+						if (slot) chat.releaseAsyncLLMSlot();
+						inFlightEpisodes.remove(k);
+					}
+				}
+			});
+			return StepResult.done().detail("every", every).detail("lastAt", st.getInt(key, InstanceState.K_LAST_AT)).detail("windows", work.size());
+		}
+	}
+
+	/// One failed attempt of an episode window; after MAX_EPISODE_ATTEMPTS the window is dropped from pending.
+	private static void episodeFailed(InstanceState st, String key, int[] r, String k, String failure, Chat chat, OpenAIRequest req) {
+		int n = episodeAttempts.merge(k, 1, Integer::sum);
+		logger.warn("memory.episode: window " + r[0] + "-" + r[1] + " failed (" + failure + "), attempt " + n + "/" + MAX_EPISODE_ATTEMPTS);
+		if (n >= MAX_EPISODE_ATTEMPTS) {
+			st.removePending(key, r[0], r[1]);
+			episodeAttempts.remove(k);
+			chat.notifyMemoryEvent(req, "gaveup", "episode|" + failure);
+		}
+	}
+
+	/// Cross-character gossip suggestions (POST /memory/gossip). Has no turn work: the session info (sessionInfo.gossip)
+	/// reports whether the workflow enables it and with which settings, and the Ux passes them to /memory/gossip.
+	static final class MemoryGossip implements IWorkflowStep {
+		private final StepDescriptor d = new StepDescriptor("memory.gossip", "Gossip suggestions", CAT_MEMORY, WorkflowEngine.PHASE_POST,
+			"Offers memories other characters hold about the subject (the gossip button in the chat composer). No work during the turn.")
+			.param(ParamDef.of("gossipThreshold", ParamDef.T_DOUBLE, "Minimum relevance", 0.65, "Suggestions scoring below this are not offered.").range(0, 1))
+			.param(ParamDef.of("gossipMaxSuggestions", ParamDef.T_INT, "Most suggestions", 5, "At most this many suggestions.").range(1, 50))
+			.singleton().parallel();
+		@Override public StepDescriptor descriptor() { return d; }
+		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
+			return StepResult.skipped("settings only");
 		}
 	}
 

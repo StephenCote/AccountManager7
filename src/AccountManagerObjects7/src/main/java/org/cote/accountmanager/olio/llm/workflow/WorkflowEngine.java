@@ -23,7 +23,6 @@ import org.cote.accountmanager.olio.llm.Chat;
 import org.cote.accountmanager.olio.llm.ChatRequest;
 import org.cote.accountmanager.olio.llm.OpenAIRequest;
 import org.cote.accountmanager.olio.llm.PromptConditionEvaluator;
-import org.cote.accountmanager.olio.llm.PromptUtil;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 
@@ -123,6 +122,17 @@ public final class WorkflowEngine {
 	/// Resolve the steps of `workflow` for `user`: shared step definitions and the steps' own chatConfig / promptTemplate
 	/// are read AS THE USER (user null = no reads: the shipped definition in a DIRECT turn). Problems are collected on
 	/// each StepInstance (getErrors), never thrown.
+	/// Step types removed by W2 (ChatWorkflowDesign §10.1 #29-#30). Stored workflows written before W2 (library rows
+	/// seeded create-only, user copies) still carry them; they resolve as absent — no step, edges spliced around them —
+	/// so those workflows keep running without rewriting stored data.
+	static final Set<String> RETIRED_STEP_TYPES = Set.of("memory.keyframe", "memory.interaction");
+	/// Params removed by W2 (#41), ignored when a stored step still carries them.
+	static final Map<String, Set<String>> RETIRED_PARAMS = Map.of("memory.extract", Set.of("memoryExtractionMaxPerSegment"));
+
+	public static boolean isRetiredStepType(String stepType) {
+		return stepType != null && RETIRED_STEP_TYPES.contains(stepType);
+	}
+
 	public static List<StepInstance> resolveSteps(BaseRecord user, BaseRecord workflow) {
 		RESOLUTIONS.incrementAndGet();
 		List<StepInstance> out = new ArrayList<>();
@@ -131,6 +141,9 @@ public final class WorkflowEngine {
 		if (steps == null) return out;
 		int idx = 0;
 		for (BaseRecord s : steps) {
+			if (isRetiredStepType(str(s, "stepType"))) {
+				continue;
+			}
 			StepInstance si = new StepInstance();
 			si.key = str(s, "key");
 			si.label = str(s, "label");
@@ -201,6 +214,9 @@ public final class WorkflowEngine {
 			}
 			for (Map.Entry<String, Object> e : stored.entrySet()) {
 				ParamDef pd = d.getParam(e.getKey());
+				if (pd == null && RETIRED_PARAMS.getOrDefault(si.stepType, Set.of()).contains(e.getKey())) {
+					continue;
+				}
 				if (pd == null) {
 					si.errors.add("unknown param '" + e.getKey() + "' for " + si.stepType);
 					continue;
@@ -301,6 +317,33 @@ public final class WorkflowEngine {
 		if (es == null) return out;
 		for (BaseRecord e : es) {
 			out.add(new String[] {str(e, "from"), str(e, "to")});
+		}
+		/// Splice around retired steps: a -> retired -> b becomes a -> b.
+		Set<String> retired = new HashSet<>();
+		List<BaseRecord> steps = workflow.hasField("steps") ? workflow.get("steps") : null;
+		if (steps != null) {
+			for (BaseRecord st : steps) {
+				if (isRetiredStepType(str(st, "stepType")) && str(st, "key") != null) retired.add(str(st, "key"));
+			}
+		}
+		for (String r : retired) {
+			List<String> ins = new ArrayList<>();
+			List<String> outs = new ArrayList<>();
+			List<String[]> kept = new ArrayList<>();
+			for (String[] e : out) {
+				if (r.equals(e[1])) ins.add(e[0]);
+				else if (r.equals(e[0])) outs.add(e[1]);
+				else kept.add(e);
+			}
+			for (String a : ins) {
+				for (String b : outs) {
+					if (a.equals(b)) continue;
+					boolean dup = false;
+					for (String[] k : kept) if (k[0].equals(a) && k[1].equals(b)) { dup = true; break; }
+					if (!dup) kept.add(new String[] {a, b});
+				}
+			}
+			out = kept;
 		}
 		return out;
 	}
@@ -450,12 +493,7 @@ public final class WorkflowEngine {
 			}
 		}
 
-		try {
-			runPhase(ctx, steps, PHASE_PRE, active, t0);
-		}
-		finally {
-			PromptUtil.clearMemoryThreadLocals();
-		}
+		runPhase(ctx, steps, PHASE_PRE, active, t0);
 		if (ctx.isEndTurn() || ctx.isDryRun()) {
 			finish(ctx, source, t0, false);
 			return;

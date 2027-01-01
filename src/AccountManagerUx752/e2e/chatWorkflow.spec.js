@@ -96,7 +96,9 @@ test.describe('Chat Workflow — create, edit params, attach, real turn, trace',
         await page.waitForURL(/#!\/chat\/workflow\/[0-9a-f-]+/, { timeout: 20000 });
         wfOid = page.url().split('/chat/workflow/')[1];
         await expect(page.locator('[data-testid="wf-title"]')).toHaveText(wfName, { timeout: 20000 });
-        await expect(page.locator('[data-testid="wf-node"]')).toHaveCount(13);
+        // W2 standard: command, citations, pairHistory, event, relationship, recall, compose, timeline, generate, policy,
+        // save, episode, title, gossip.
+        await expect(page.locator('[data-testid="wf-node"]')).toHaveCount(14);
 
         // 2. Edit memory.recall params through the catalog form.
         await page.locator('[data-testid="wf-node"][data-type="memory.recall"]').click();

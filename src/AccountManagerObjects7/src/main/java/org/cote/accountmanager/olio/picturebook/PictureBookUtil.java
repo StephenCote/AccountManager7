@@ -4844,7 +4844,7 @@ public class PictureBookUtil {
 
         // KI-37: user-customizable prompt template first (user's group → system library), composed
         // through the CANONICAL PromptTemplateComposer — the same path Chat/ChatUtil/
-        // InteractionExtractor use — rather than the hand-rolled section loop that used to live here.
+        // EpisodeExtractor use — rather than the hand-rolled section loop that used to live here.
         //
         // That loop matched only the literal roles "system"/"user", but a section's role is OPTIONAL
         // per promptSectionModel.json ("If empty, inherits from parent template"), so every role-less

@@ -7,13 +7,20 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.cote.accountmanager.factory.Factory;
 import org.cote.accountmanager.io.IOSystem;
 import org.cote.accountmanager.io.OrganizationContext;
 import org.cote.accountmanager.io.ParameterList;
+import org.cote.accountmanager.olio.llm.ChatUtil;
+import org.cote.accountmanager.olio.llm.WorkflowTestUtil;
+import org.cote.accountmanager.olio.llm.workflow.ChatWorkflowUtil;
+import org.cote.accountmanager.olio.llm.workflow.StepDescriptor;
+import org.cote.accountmanager.olio.llm.workflow.WorkflowStepRegistry;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
+import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.type.MemoryTypeEnumType;
@@ -24,8 +31,9 @@ import org.junit.Test;
 /**
  * Phase 5 gossip and cross-character memory tests (MemoryRefactor2.md).
  *
- * Verifies gossip chatConfig fields, searchCrossCharacterMemories,
- * exclusion filtering, gating by config, and empty-when-no-partners behavior.
+ * Verifies the gossip settings (memory.gossip workflow step params since Chat Workflow W2),
+ * searchCrossCharacterMemories, exclusion filtering, gating by the workflow step, and
+ * empty-when-no-partners behavior.
  */
 public class TestGossip extends BaseTest {
 
@@ -50,28 +58,23 @@ public class TestGossip extends BaseTest {
 		return p;
 	}
 
-	/// Verify that the gossip fields exist on chatConfig and have correct defaults.
+	/// Gossip settings moved off chatConfig (Chat Workflow W2): they are the memory.gossip step's params, and an
+	/// enabled memory.gossip step means gossip is on. Verify the chatConfig fields are gone and the step defaults.
 	@Test
-	public void testGossipFieldsOnChatConfig() {
+	public void testGossipSettingsAreStepParams() {
 		try {
-			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/ChatConfigs");
-			plist.parameter(FieldNames.FIELD_NAME, "gossipCfg-" + UUID.randomUUID().toString().substring(0, 8));
-			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(
-				OlioModelNames.MODEL_CHAT_CONFIG, testUser, null, plist);
-			assertNotNull("ChatConfig should be created", cfg);
+			BaseRecord cfg = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG);
+			for (String f : new String[] {"gossipEnabled", "gossipThreshold", "gossipMaxSuggestions"}) {
+				assertFalse("chatConfig no longer carries " + f, cfg.hasField(f));
+			}
+			StepDescriptor d = WorkflowStepRegistry.get("memory.gossip").descriptor();
+			assertNotNull("memory.gossip step is registered", d);
+			assertEquals("gossipThreshold should default to 0.65", 0.65, ((Number) d.getParam("gossipThreshold").getDefaultValue()).doubleValue(), 0.001);
+			assertEquals("gossipMaxSuggestions should default to 5", 5, ((Number) d.getParam("gossipMaxSuggestions").getDefaultValue()).intValue());
 
-			boolean gossipEnabled = cfg.get("gossipEnabled");
-			assertFalse("gossipEnabled should default to false", gossipEnabled);
-
-			double gossipThreshold = cfg.get("gossipThreshold");
-			assertEquals("gossipThreshold should default to 0.65", 0.65, gossipThreshold, 0.001);
-
-			int gossipMaxSuggestions = cfg.get("gossipMaxSuggestions");
-			assertEquals("gossipMaxSuggestions should default to 5", 5, gossipMaxSuggestions);
-
-			logger.info("testGossipFieldsOnChatConfig passed");
+			logger.info("testGossipSettingsAreStepParams passed");
 		} catch (Exception e) {
-			logger.error("testGossipFieldsOnChatConfig failed", e);
+			logger.error("testGossipSettingsAreStepParams failed", e);
 			fail("Exception: " + e.getMessage());
 		}
 	}
@@ -116,37 +119,40 @@ public class TestGossip extends BaseTest {
 		}
 	}
 
-	/// Verify that gossipEnabled=false gates the feature.
+	/// A chat session whose chatConfig carries a user workflow built from the standard definition with `spec` applied.
+	private Map<String, Object> gossipInfo(String tag, WorkflowTestUtil.Spec spec) throws Exception {
+		String name = "gossip-" + tag + "-" + UUID.randomUUID().toString().substring(0, 8);
+		BaseRecord cfg = ChatUtil.getCreateChatConfig(testUser, name);
+		assertNotNull("chatConfig", cfg);
+		assertNotNull("workflow attached", WorkflowTestUtil.attach(testUser, cfg, name + " wf", spec));
+		BaseRecord pcfg = ChatUtil.getCreatePromptConfig(testUser, "GossipPrompt");
+		assertNotNull("prompt config", pcfg);
+		BaseRecord chatReq = ChatUtil.getCreateChatRequest(testUser, name + " session", cfg, pcfg);
+		assertNotNull("chat request", chatReq);
+		Map<String, Object> info = ChatWorkflowUtil.sessionInfo(testUser, chatReq.get(FieldNames.FIELD_OBJECT_ID));
+		assertEquals("the session resolves the chatConfig workflow: " + info, "chatConfig", info.get("source"));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> gossip = (Map<String, Object>) info.get("gossip");
+		assertNotNull("sessionInfo reports gossip: " + info, gossip);
+		return gossip;
+	}
+
+	/// Verify that the memory.gossip step gates the feature: disabled (the shipped default) = off, enabled = on with
+	/// the step's default settings.
 	@Test
-	public void testGatingByConfig() {
+	public void testGatingByWorkflowStep() {
 		try {
-			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/ChatConfigs");
-			plist.parameter(FieldNames.FIELD_NAME, "gating-" + UUID.randomUUID().toString().substring(0, 8));
-			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(
-				OlioModelNames.MODEL_CHAT_CONFIG, testUser, null, plist);
-			cfg = IOSystem.getActiveContext().getAccessPoint().create(testUser, cfg);
-			assertNotNull("ChatConfig should be created", cfg);
+			Map<String, Object> off = gossipInfo("off", WorkflowTestUtil.spec());
+			assertEquals("the shipped standard workflow has gossip disabled: " + off, Boolean.FALSE, off.get("enabled"));
 
-			boolean gossipEnabled = cfg.get("gossipEnabled");
-			assertFalse("gossipEnabled should default to false", gossipEnabled);
+			Map<String, Object> on = gossipInfo("on", WorkflowTestUtil.spec().enable("memory.gossip", true));
+			assertEquals("an enabled memory.gossip step turns gossip on: " + on, Boolean.TRUE, on.get("enabled"));
+			assertEquals("default threshold: " + on, 0.65, ((Number) on.get("threshold")).doubleValue(), 0.001);
+			assertEquals("default maxSuggestions: " + on, 5, ((Number) on.get("maxSuggestions")).intValue());
 
-			// When gossipEnabled is false, cross-character recall should not activate
-			// (This is tested at the integration level; here we verify the field is correct)
-
-			// Enable gossip
-			cfg.set("gossipEnabled", true);
-			IOSystem.getActiveContext().getRecordUtil().updateRecord(cfg);
-
-			// Re-read and verify
-			BaseRecord found = IOSystem.getActiveContext().getAccessPoint().findByObjectId(
-				testUser, OlioModelNames.MODEL_CHAT_CONFIG, cfg.get(FieldNames.FIELD_OBJECT_ID));
-			IOSystem.getActiveContext().getReader().populate(found);
-			boolean enabled = found.get("gossipEnabled");
-			assertTrue("gossipEnabled should be true after update", enabled);
-
-			logger.info("testGatingByConfig passed");
+			logger.info("testGatingByWorkflowStep passed");
 		} catch (Exception e) {
-			logger.error("testGatingByConfig failed", e);
+			logger.error("testGatingByWorkflowStep failed", e);
 			fail("Exception: " + e.getMessage());
 		}
 	}
@@ -168,24 +174,16 @@ public class TestGossip extends BaseTest {
 		}
 	}
 
-	/// Verify threshold filtering — gossipThreshold field is persisted and queryable.
+	/// Verify threshold settings — gossipThreshold / gossipMaxSuggestions set on the memory.gossip step persist with
+	/// the workflow and are what the session reports.
 	@Test
 	public void testThresholdFiltering() {
 		try {
-			ParameterList plist = ParameterList.newParameterList(FieldNames.FIELD_PATH, "~/ChatConfigs");
-			plist.parameter(FieldNames.FIELD_NAME, "threshold-" + UUID.randomUUID().toString().substring(0, 8));
-			BaseRecord cfg = IOSystem.getActiveContext().getFactory().newInstance(
-				OlioModelNames.MODEL_CHAT_CONFIG, testUser, null, plist);
-			cfg.set("gossipThreshold", 0.8);
-			cfg = IOSystem.getActiveContext().getAccessPoint().create(testUser, cfg);
-			assertNotNull("ChatConfig should be created", cfg);
-
-			// Re-read and verify threshold persisted
-			BaseRecord found = IOSystem.getActiveContext().getAccessPoint().findByObjectId(
-				testUser, OlioModelNames.MODEL_CHAT_CONFIG, cfg.get(FieldNames.FIELD_OBJECT_ID));
-			IOSystem.getActiveContext().getReader().populate(found);
-			double threshold = found.get("gossipThreshold");
-			assertEquals("gossipThreshold should be 0.8", 0.8, threshold, 0.001);
+			Map<String, Object> g = gossipInfo("thr", WorkflowTestUtil.spec().enable("memory.gossip", true)
+				.param("memory.gossip", "gossipThreshold", 0.8).param("memory.gossip", "gossipMaxSuggestions", 3));
+			assertEquals(Boolean.TRUE, g.get("enabled"));
+			assertEquals("gossipThreshold should be 0.8: " + g, 0.8, ((Number) g.get("threshold")).doubleValue(), 0.001);
+			assertEquals("gossipMaxSuggestions should be 3: " + g, 3, ((Number) g.get("maxSuggestions")).intValue());
 
 			logger.info("testThresholdFiltering passed");
 		} catch (Exception e) {

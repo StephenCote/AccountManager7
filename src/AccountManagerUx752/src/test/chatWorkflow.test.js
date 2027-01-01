@@ -38,7 +38,7 @@ const CATALOG = {
         { type: 'llm.generate', label: 'Generate', category: 'llm', defaultPhase: 'generate', phases: ['generate'], params: [] },
         { type: 'policy.evaluate', label: 'Policy', category: 'post', defaultPhase: 'post', phases: ['post'], params: [] },
         { type: 'session.save', label: 'Save', category: 'session', defaultPhase: 'post', phases: ['post'], params: [] },
-        { type: 'memory.keyframe', label: 'Keyframe', category: 'memory', defaultPhase: 'post', phases: ['post'], params: [] },
+        { type: 'memory.episode', label: 'Episode', category: 'memory', defaultPhase: 'post', phases: ['post'], params: [] },
         { type: 'memory.extract', label: 'Memory extraction', category: 'memory', defaultPhase: 'post', phases: ['post'], singleton: true, params: [
             { name: 'memoryExtractionEvery', type: 'int', label: 'Every N turns', default: 5, min: 1, max: 1000 }
         ] },
@@ -86,7 +86,7 @@ describe('graph editing on the shipped standard workflow', () => {
         expect(s.key).toBe('recall2');
         expect(s.phase).toBe('pre');
         expect(JSON.parse(s.params)).toEqual({ memoryBudget: 800, memoryRecallMinSimilarity: 0.45, memoryInjectionStyle: 'systemSection', memoryRecallInSystemPrompt: false });
-        expect(s.ordinal).toBe(140);
+        expect(s.ordinal).toBe(150); // standard's last step is gossip at 140 (W2)
     });
 
     it('rename carries edges; remove drops the step and its edges', () => {

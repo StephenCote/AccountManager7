@@ -25,16 +25,17 @@ import org.cote.accountmanager.schema.FieldNames;
 import org.junit.Test;
 
 /// MemoryKeyframeDecouplingPlan §3 — in-process integration test that
-/// verifies the trigger / state-machine wiring without making any LLM
-/// calls. Lives in the same package as Chat so it can call the
-/// package-private `checkKeyframeTrigger` / `checkMemoryExtractionTrigger`
-/// directly and assert on the pending-snapshot state.
+/// verifies the memory-extraction trigger / state-machine wiring without making
+/// any LLM calls. Lives in the same package as Chat so it can call the
+/// package-private `checkMemoryExtractionTrigger` directly and assert on the
+/// pending-snapshot state.
 ///
-/// Covers the 4 scenarios from the plan's behavior matrix:
-///   keyframeEvery=0 + extractMemories=false   → neither pipeline fires
-///   keyframeEvery=0 + extractMemories=true    → memory fires, keyframe does not
-///   keyframeEvery=N + extractMemories=false   → keyframe fires, memory does not
-///   keyframeEvery=N + extractMemories=true    → BOTH fire on their own cadences
+/// The keyframe pipeline (and with it the keyframe half of the original
+/// behavior matrix) was removed in Chat Workflow W2; what remains is the
+/// memory.extract trigger:
+///   extractMemories=false                     → does not fire
+///   extractMemories=true, threshold reached   → fires on its own cadence
+///   extractMemories=true, below threshold     → does not fire
 public class TestChatMemoryPipelineWiring extends BaseTest {
 
 	private static final String userRole = "user";
@@ -59,9 +60,9 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 	/// Build a minimal chatConfig with the specified cadence settings.
 	/// Persists it via the standard ChatUtil path so configureChat can
 	/// re-read it normally.
-	private BaseRecord makeConfig(BaseRecord testUser, int keyframeEvery,
+	private BaseRecord makeConfig(BaseRecord testUser,
 			boolean extractMemories, int memoryExtractionEvery) {
-		return makeConfig(testUser, keyframeEvery, extractMemories, memoryExtractionEvery, true);
+		return makeConfig(testUser, extractMemories, memoryExtractionEvery, true);
 	}
 
 	/// A charPerson in the user's ~/Characters. Memory extraction needs a (system, user) pair:
@@ -80,7 +81,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 		}
 	}
 
-	private BaseRecord makeConfig(BaseRecord testUser, int keyframeEvery,
+	private BaseRecord makeConfig(BaseRecord testUser,
 			boolean extractMemories, int memoryExtractionEvery, boolean withPair) {
 		String uniqueName = "MemWire-" + UUID.randomUUID().toString().substring(0, 8);
 		BaseRecord cfg = ChatUtil.getCreateChatConfig(testUser, uniqueName);
@@ -88,8 +89,6 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 			cfg.set("assist", false);
 			cfg.set("prune", true);
 			cfg.set("messageTrim", 20);
-			cfg.set("keyframeEvery", keyframeEvery);
-			cfg.set("lastKeyframeAt", 0);
 			if (withPair) {
 				String sfx = UUID.randomUUID().toString().substring(0, 6);
 				cfg.set("systemCharacter", makePerson(testUser, "MwSys" + sfx));
@@ -163,103 +162,68 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 		return chat;
 	}
 
-	// ── Scenario 1: keyframeEvery=0, extractMemories=false ─────────────
+	// ── extractMemories=false ──────────────────────────────────────────
 
 	@Test
-	public void neitherPipelineTriggersWhenBothDisabled() {
+	public void memoryDoesNotTriggerWhenDisabled() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, false, 5);
+		BaseRecord cfg = makeConfig(testUser, false, 5);
 		Chat chat = newChat(testUser, cfg);
 
-		assertEquals(0, chat.getKeyFrameEvery());
 		assertEquals(5, chat.getMemoryExtractionEvery());
 
 		/// Build a request big enough to trigger any cadence.
 		OpenAIRequest req = makeRequest(20);
-		chat.checkKeyframeTrigger(req);
 		chat.checkMemoryExtractionTrigger(req);
 
-		assertFalse("keyframe must NOT fire when keyframeEvery=0", chat.hasPendingKeyframeSnapshot());
 		assertFalse("memory must NOT fire when extractMemories=false", chat.hasPendingMemorySnapshot());
 	}
 
-	// ── Scenario 2: keyframeEvery=0, extractMemories=true ──────────────
+	// ── extractMemories=true, threshold reached ────────────────────────
 
 	@Test
-	public void memoryFiresIndependentOfKeyframe() {
+	public void memoryFiresWhenEnabledAndThresholdReached() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, true, 5);
+		BaseRecord cfg = makeConfig(testUser, true, 5);
 		Chat chat = newChat(testUser, cfg);
 
-		assertEquals("keyframe disabled", 0, chat.getKeyFrameEvery());
 		assertEquals("memory every 5", 5, chat.getMemoryExtractionEvery());
 
 		OpenAIRequest req = makeRequest(10);  // 10 - introOverhead(1) = 9 >= 5
-		chat.checkKeyframeTrigger(req);
 		chat.checkMemoryExtractionTrigger(req);
 
-		assertFalse("keyframe still disabled", chat.hasPendingKeyframeSnapshot());
 		assertTrue("memory MUST fire when extractMemories=true and threshold reached",
 			chat.hasPendingMemorySnapshot());
 	}
 
-	// ── Scenario 3: keyframeEvery=N, extractMemories=false ─────────────
+	// ── a non-default cadence is honored ───────────────────────────────
 
 	@Test
-	public void keyframeFiresWithoutMemoryWhenExtractDisabled() {
+	public void memoryFiresOnItsConfiguredCadence() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 5, false, 5);
+		BaseRecord cfg = makeConfig(testUser, true, 3);
 		Chat chat = newChat(testUser, cfg);
 
-		assertEquals(5, chat.getKeyFrameEvery());
-
-		OpenAIRequest req = makeRequest(10);
-		chat.checkKeyframeTrigger(req);
-		chat.checkMemoryExtractionTrigger(req);
-
-		assertTrue("keyframe MUST fire when keyframeEvery=5 and threshold reached",
-			chat.hasPendingKeyframeSnapshot());
-		assertFalse("memory must NOT fire when extractMemories=false even with keyframes",
-			chat.hasPendingMemorySnapshot());
-	}
-
-	// ── Scenario 4: both enabled, independent cadences ─────────────────
-
-	@Test
-	public void bothFireWhenBothEnabledAndThresholdsMet() {
-		OrganizationContext ctx = setupOrg();
-		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 5, true, 3);
-		Chat chat = newChat(testUser, cfg);
-
-		assertEquals(5, chat.getKeyFrameEvery());
 		assertEquals(3, chat.getMemoryExtractionEvery());
 
-		OpenAIRequest req = makeRequest(8);  // 8 - intro(1) = 7. Both thresholds met.
-		chat.checkKeyframeTrigger(req);
+		OpenAIRequest req = makeRequest(8);  // 8 - intro(1) = 7 >= 3
 		chat.checkMemoryExtractionTrigger(req);
 
-		assertTrue("keyframe must fire on its own cadence", chat.hasPendingKeyframeSnapshot());
 		assertTrue("memory must fire on its own cadence", chat.hasPendingMemorySnapshot());
 	}
 
-	// ── No keyframeEvery auto-upgrade for extractMemories=true ─────────
+	// ── memoryExtractionEvery is taken as-is ───────────────────────────
 
 	@Test
-	public void extractMemoriesTrueDoesNotForceKeyframeEvery() {
-		/// Pre-MemoryKeyframeDecouplingPlan: configureChat would silently
-		/// bump keyframeEvery to 5 when extractMemories=true and keyframeEvery=0.
-		/// Post-plan: keyframeEvery stays at whatever the user set.
+	public void memoryExtractionEveryPreserved() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, true, 7);
+		BaseRecord cfg = makeConfig(testUser, true, 7);
 		Chat chat = newChat(testUser, cfg);
 
-		assertEquals("keyframeEvery must NOT be force-upgraded",
-			0, chat.getKeyFrameEvery());
 		assertEquals("memoryExtractionEvery preserved as-is",
 			7, chat.getMemoryExtractionEvery());
 	}
@@ -270,7 +234,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 	public void memoryDoesNotFireBelowThreshold() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, true, 5);
+		BaseRecord cfg = makeConfig(testUser, true, 5);
 		Chat chat = newChat(testUser, cfg);
 
 		/// 4 messages, intro=1, sinceLast=3, every=5 → no fire.
@@ -279,31 +243,26 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 		assertFalse(chat.hasPendingMemorySnapshot());
 	}
 
-	// ── Cadences run on independent counters ───────────────────────────
+	// ── The cadence holds across requests (each request is its own Chat) ─
 
 	@Test
-	public void cadencesAreIndependent() {
+	public void memoryCadenceAcrossRequests() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		/// keyframeEvery=3, memoryExtractionEvery=5: at msg=7, sinceLast=6 →
-		/// keyframe fires (6 >= 3), memory fires (6 >= 5). At msg=4, sinceLast=3 →
-		/// keyframe fires (3 >= 3), memory does NOT fire (3 < 5).
-		BaseRecord cfg = makeConfig(testUser, 3, true, 5);
+		/// memoryExtractionEvery=5: at msg=4, sinceLast=3 → does NOT fire (3 < 5).
+		/// At msg=7, sinceLast=6 → fires (6 >= 5).
+		BaseRecord cfg = makeConfig(testUser, true, 5);
 		Chat chatA = newChat(testUser, cfg);
 
 		OpenAIRequest req4 = makeRequest(4);
-		chatA.checkKeyframeTrigger(req4);
 		chatA.checkMemoryExtractionTrigger(req4);
-		assertTrue("keyframe fires at msg=4 with every=3", chatA.hasPendingKeyframeSnapshot());
 		assertFalse("memory does NOT fire at msg=4 with every=5", chatA.hasPendingMemorySnapshot());
 
 		/// Fresh chat instance (each request is its own Chat), config reread.
 		Chat chatB = newChat(testUser, ChatUtil.getCreateChatConfig(testUser,
 			(String) cfg.get(FieldNames.FIELD_NAME)));
 		OpenAIRequest req7 = makeRequest(7);
-		chatB.checkKeyframeTrigger(req7);
 		chatB.checkMemoryExtractionTrigger(req7);
-		assertTrue("keyframe still fires at msg=7", chatB.hasPendingKeyframeSnapshot());
 		assertTrue("memory fires at msg=7 with every=5", chatB.hasPendingMemorySnapshot());
 	}
 
@@ -323,7 +282,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 	public void memoryDoesNotFireWithoutCharacterPairAndSaysWhy() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, true, 5, false);
+		BaseRecord cfg = makeConfig(testUser, true, 5, false);
 		Chat chat = newChat(testUser, cfg);
 		chat.checkMemoryExtractionTrigger(makeRequest(10));
 		assertFalse("no pair -> no snapshot", chat.hasPendingMemorySnapshot());
@@ -340,7 +299,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 	public void cadenceZeroIsReported() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, true, 0);
+		BaseRecord cfg = makeConfig(testUser, true, 0);
 		Chat chat = newChat(testUser, cfg);
 		chat.checkMemoryExtractionTrigger(makeRequest(10));
 		assertFalse(chat.hasPendingMemorySnapshot());
@@ -357,7 +316,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
 
-		BaseRecord noPair = makeConfig(testUser, 0, true, 5, false);
+		BaseRecord noPair = makeConfig(testUser, true, 5, false);
 		Chat c1 = newChat(testUser, noPair);
 		assertTrue(c1.forceExtractMemories(makeRequest(10)).isEmpty());
 		assertNotNull(c1.getLastForceExtractReason());
@@ -365,12 +324,17 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 		assertEquals("the outcome is recorded for the memory panel", MemoryDiagnostics.NO_CHARACTER_PAIR,
 			MemoryDiagnostics.getLastOutcome(noPair.get(FieldNames.FIELD_OBJECT_ID)).getReason());
 
-		BaseRecord paired = makeConfig(testUser, 0, true, 5);
+		BaseRecord paired = makeConfig(testUser, true, 5);
 		Chat c2 = newChat(testUser, paired);
 		assertTrue(c2.forceExtractMemories(new OpenAIRequest()).isEmpty());
 		assertEquals(MemoryDiagnostics.REASON_NO_SESSION, c2.getLastForceExtractReason()[0]);
 
-		paired.setValue("lastKeyframeAt", 50);
+		/// The manual path starts at the memory.extract marker (state[extract].lastAt, formerly lastKeyframeAt):
+		/// a marker at the end of the session means there is nothing new to extract.
+		BaseRecord pinst = readInstance(paired);
+		assertTrue("fixture: set the extract marker to the session end",
+			new InstanceState(testUser, pinst, ChatWorkflowUtil.parseObject(pinst.get("state"))).markerStore(EXTRACT_KEY).set(10));
+		assertEquals("fixture: marker persisted", 10, persistedMarker(paired));
 		Chat c3 = newChat(testUser, paired);
 		assertTrue(c3.forceExtractMemories(makeRequest(10)).isEmpty());
 		assertEquals(MemoryDiagnostics.REASON_NO_NEW_MESSAGES, c3.getLastForceExtractReason()[0]);
@@ -383,12 +347,15 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 	public void skippedLaunchRollsBackThenGivesUp() {
 		OrganizationContext ctx = setupOrg();
 		BaseRecord testUser = getTestUser(ctx);
-		BaseRecord cfg = makeConfig(testUser, 0, true, 5);
+		BaseRecord cfg = makeConfig(testUser, true, 5);
 		String oid = cfg.get(FieldNames.FIELD_OBJECT_ID);
 		String name = cfg.get(FieldNames.FIELD_NAME);
-		/// Hold the per-chat async slot as if a keyframe were running.
+		/// Hold the per-chat async slot as if another background task were running.
 		Chat holder = newChat(testUser, cfg);
-		assertTrue("test must hold the async slot", holder.tryAcquireAsyncLLMSlot("keyframe"));
+		/// W2: the retry counter is keyed on the memory lock key (workflow instance + extract step), not the chatConfig objectId.
+		String lockKey = holder.memoryLockKey();
+		assertNotNull("lock key", lockKey);
+		assertTrue("test must hold the async slot", holder.tryAcquireAsyncLLMSlot("episode"));
 		try {
 			for (int attempt = 1; attempt <= Chat.MAX_MEMORY_RETRIES; attempt++) {
 				Chat chat = newChat(testUser, ChatUtil.getCreateChatConfig(testUser, name));
@@ -398,7 +365,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 				assertEquals("eager advance", 10, persistedMarker(cfg));
 				chat.flushPendingMemory(req);
 				assertEquals("attempt " + attempt + " must roll the marker back", 0, persistedMarker(cfg));
-				assertEquals(attempt, Chat.getMemoryRetryCount(oid));
+				assertEquals(attempt, Chat.getMemoryRetryCount(lockKey));
 				MemoryDiagnostics.Outcome o = MemoryDiagnostics.getLastOutcome(oid);
 				assertEquals(MemoryDiagnostics.REASON_SLOT_BUSY, o.getReason());
 				assertTrue("message must say it will retry: " + o.getMessage(), o.getMessage().contains("will retry"));
@@ -408,7 +375,7 @@ public class TestChatMemoryPipelineWiring extends BaseTest {
 			chat.checkMemoryExtractionTrigger(req);
 			chat.flushPendingMemory(req);
 			assertEquals("after the cap the window is abandoned; marker stays advanced", 10, persistedMarker(cfg));
-			assertEquals("retry counter resets after giving up", 0, Chat.getMemoryRetryCount(oid));
+			assertEquals("retry counter resets after giving up", 0, Chat.getMemoryRetryCount(lockKey));
 			assertEquals(MemoryDiagnostics.OUTCOME_GAVE_UP, MemoryDiagnostics.getLastOutcome(oid).getOutcome());
 		} finally {
 			holder.releaseAsyncLLMSlot();

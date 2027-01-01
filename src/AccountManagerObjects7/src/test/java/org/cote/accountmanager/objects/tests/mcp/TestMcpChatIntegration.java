@@ -28,8 +28,8 @@ import org.junit.Test;
 
 /**
  * Tests for MCP integration with the chat pipeline.
- * Verifies that citations, reminders, and keyframes produce MCP context blocks
- * instead of the old <citation>, (Reminder:...), (KeyFrame:...) formats.
+ * Verifies that citations and reminders produce MCP context blocks
+ * instead of the old <citation> and (Reminder:...) formats.
  * Also tests backward compatibility with old format markers.
  */
 public class TestMcpChatIntegration extends BaseTest {
@@ -156,50 +156,6 @@ public class TestMcpChatIntegration extends BaseTest {
 	// =========================================================================
 
 	@Test
-	public void TestFormattedHistorySkipsMcpKeyframe() {
-		logger.info("TestFormattedHistorySkipsMcpKeyframe");
-
-		OpenAIRequest req = new OpenAIRequest();
-		req.setModel("test");
-		addMessage(req, "system", "System prompt");
-		addMessage(req, "user", "First message");
-
-		/// Add an MCP keyframe message
-		McpContextBuilder kfBuilder = new McpContextBuilder();
-		kfBuilder.addKeyframe("am7://keyframe/test-123", Map.of("summary", "Test summary", "analysis", "Test analysis"));
-		addMessage(req, "system", kfBuilder.build());
-
-		addMessage(req, "user", "Second message");
-
-		List<String> history = ChatUtil.getFormattedChatHistory(req, null, -1, true);
-		for(String line : history) {
-			assertFalse("History should not contain MCP keyframe", line.contains("<mcp:context") && line.contains("/keyframe/"));
-		}
-		/// Should still contain the actual user messages
-		boolean hasFirst = history.stream().anyMatch(h -> h.contains("First message"));
-		boolean hasSecond = history.stream().anyMatch(h -> h.contains("Second message"));
-		assertTrue("Should contain first message", hasFirst);
-		assertTrue("Should contain second message", hasSecond);
-	}
-
-	@Test
-	public void TestFormattedHistorySkipsOldKeyframe() {
-		logger.info("TestFormattedHistorySkipsOldKeyframe");
-
-		OpenAIRequest req = new OpenAIRequest();
-		req.setModel("test");
-		addMessage(req, "system", "System prompt");
-		addMessage(req, "user", "Message A");
-		addMessage(req, "system", "(KeyFrame: (Summary of Alice and Bob with M-rated content) analysis text)");
-		addMessage(req, "user", "Message B");
-
-		List<String> history = ChatUtil.getFormattedChatHistory(req, null, -1, true);
-		for(String line : history) {
-			assertFalse("History should not contain old KeyFrame", line.contains("(KeyFrame:"));
-		}
-	}
-
-	@Test
 	public void TestFormattedHistoryStripsMcpReminder() {
 		logger.info("TestFormattedHistoryStripsMcpReminder");
 
@@ -239,34 +195,8 @@ public class TestMcpChatIntegration extends BaseTest {
 	}
 
 	// =========================================================================
-	// MCP format verification for keyframes and reminders
+	// MCP format verification for reminders
 	// =========================================================================
-
-	@Test
-	public void TestKeyframeMcpBlockStructure() {
-		logger.info("TestKeyframeMcpBlockStructure");
-
-		McpContextBuilder builder = new McpContextBuilder();
-		builder.addKeyframe("am7://keyframe/cfg-001", Map.of(
-			"summary", "Summary of Alice and Bob with M/PG-13-rated content",
-			"analysis", "Alice greeted Bob warmly.",
-			"rating", "M",
-			"ratingMpa", "PG-13",
-			"characters", "Alice and Bob"
-		));
-		String block = builder.build();
-
-		assertNotNull(block);
-		assertTrue("Should contain mcp:context", block.contains("<mcp:context"));
-		assertTrue("Should contain keyframe URI", block.contains("am7://keyframe/cfg-001"));
-		assertTrue("Should contain keyframe schema", block.contains("urn:am7:narrative:keyframe"));
-		assertTrue("Should contain analysis text", block.contains("Alice greeted Bob warmly."));
-
-		/// Verify it parses and categorizes correctly
-		McpContextFilter filter = new McpContextFilter();
-		McpFilterResult result = filter.filter(block);
-		assertEquals("Should have one keyframe", 1, result.getKeyframes().size());
-	}
 
 	@Test
 	public void TestReminderMcpBlockStructure() {
@@ -340,15 +270,9 @@ public class TestMcpChatIntegration extends BaseTest {
 		remBuilder.addReminder("am7://reminder/test", List.of(Map.of("key", "test", "value", "value")));
 		String mcpReminder = remBuilder.build();
 
-		/// Build an MCP keyframe block
-		McpContextBuilder kfBuilder = new McpContextBuilder();
-		kfBuilder.addKeyframe("am7://keyframe/test", Map.of("summary", "test", "analysis", "test"));
-		String mcpKeyframe = kfBuilder.build();
-
 		/// Verify MCP blocks contain the URI patterns used for detection
 		assertTrue("MCP reminder should contain /reminder/", mcpReminder.contains("/reminder/"));
-		assertTrue("MCP keyframe should contain /keyframe/", mcpKeyframe.contains("/keyframe/"));
-		assertTrue("Both should contain mcp:context", mcpReminder.contains("<mcp:context") && mcpKeyframe.contains("<mcp:context"));
+		assertTrue("MCP reminder should contain mcp:context", mcpReminder.contains("<mcp:context"));
 	}
 
 	@Test
@@ -367,14 +291,6 @@ public class TestMcpChatIntegration extends BaseTest {
 		remBuilder.addReminder("am7://reminder/test", List.of(Map.of("key", "test", "value", "new reminder")));
 		addMessage(req, "user", "New message" + remBuilder.build());
 
-		/// Old keyframe
-		addMessage(req, "system", "(KeyFrame: old keyframe content)");
-
-		/// MCP keyframe
-		McpContextBuilder kfBuilder = new McpContextBuilder();
-		kfBuilder.addKeyframe("am7://keyframe/test", Map.of("summary", "new kf"));
-		addMessage(req, "system", kfBuilder.build());
-
 		addMessage(req, "user", "Final message");
 
 		List<String> history = ChatUtil.getFormattedChatHistory(req, null, -1, true);
@@ -383,7 +299,6 @@ public class TestMcpChatIntegration extends BaseTest {
 		for(String line : history) {
 			assertFalse("Should not contain old Reminder", line.contains("(Reminder"));
 			assertFalse("Should not contain MCP blocks", line.contains("<mcp:context"));
-			assertFalse("Should not contain old KeyFrame", line.contains("(KeyFrame"));
 		}
 
 		/// Should still contain the actual message text

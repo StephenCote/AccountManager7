@@ -155,7 +155,7 @@ async function findOrCreateConfig(schema, testGroup, template, extraFields) {
         // OI-24: Update-if-changed — sync key fields from template
         let needsPatch = false;
         let syncFields = schema === "olio.llm.chatConfig"
-            ? ["serviceType", "model", "stream", "prune", "messageTrim", "chatOptions", "assist", "rating", "startMode", "remindEvery", "keyframeEvery", "autoTunePrompts", "autoTuneChatOptions", "workflow", "autoTitle"]
+            ? ["serviceType", "model", "stream", "prune", "messageTrim", "chatOptions", "assist", "rating", "startMode", "remindEvery", "autoTunePrompts", "autoTuneChatOptions", "workflow", "autoTitle"]
             : ["system", "user", "assistant", "episodeRule"];
         for (let i = 0; i < syncFields.length; i++) {
             let f = syncFields[i];
@@ -962,13 +962,12 @@ async function testHistory(cats) {
     }
 }
 
-// ── Tests 75-76: Prune & Keyframe ─────────────────────────────────
-// PHASE DEP: Phase 11 (Memory System Hardening & Keyframe Refactor) — COMPLETED
-// Keyframe detection uses MCP-only format (OI-14/OI-26). keyframeEvery floor enforced (OI-5).
+// ── Test 75: Prune ────────────────────────────────────────────────
+// The keyframe pipeline was removed (ChatWorkflowDesign §4.11); short-term recall is the workflow's memory.timeline step.
 async function testPrune(cats) {
     if (!cats.includes("prune")) return;
-    TF.testState.currentTest = "Prune: message trimming & keyframes";
-    log("prune", "=== Prune Tests === [Phase 11: MCP-only keyframe detection]");
+    TF.testState.currentTest = "Prune: message trimming";
+    log("prune", "=== Prune Tests ===");
 
     let chatCfg = getVariant("streaming");
     let promptCfg = suiteState.promptConfig;
@@ -1026,18 +1025,6 @@ async function testPrune(cats) {
             log("prune", "Message count within expected trim range", "pass");
         } else {
             log("prune", "Message count (" + msgs.length + ") may exceed expected trim - check manually", "warn");
-        }
-
-        // Test 76: Check for keyframe presence (MCP format only — OI-26/OI-14)
-        let keyframes = msgs.filter(function(m) {
-            let c = m.content || "";
-            return c.indexOf("<mcp:context") !== -1 && c.indexOf("/keyframe/") !== -1;
-        });
-        if (keyframes.length > 0) {
-            log("prune", "Keyframe(s) found: " + keyframes.length, "pass");
-            logData("prune", "Keyframe content", keyframes.map(function(k) { return k.content; }));
-        } else {
-            log("prune", "No keyframes detected - may need more messages or keyframeEvery config", "info");
         }
     } catch (e) {
         log("prune", "Prune history check failed: " + e.message, "fail");
@@ -2184,11 +2171,6 @@ async function testTokenProcessingComprehensive(cats) {
     let ok4 = prune4.indexOf("think") === -1 && prune4.indexOf("Hello") !== -1 && prune4.indexOf("World") !== -1;
     log("token", "104g: pruneForDisplay multiple think tags removed: " + ok4, ok4 ? "pass" : "fail");
 
-    // KeyFrame pruning
-    let prune5 = ChatTokenRenderer.pruneForDisplay("Response text (KeyFrame: summary data here)", true);
-    let ok5 = prune5.indexOf("KeyFrame") === -1 && prune5.indexOf("Response text") !== -1;
-    log("token", "104g: pruneForDisplay KeyFrame removed: " + ok5, ok5 ? "pass" : "fail");
-
     // Reserved special token pruning
     let prune6 = ChatTokenRenderer.pruneForDisplay("Response <|reserved_special_token_123|> trailing", true);
     let ok6 = prune6.indexOf("reserved_special_token") === -1 && prune6.indexOf("Response") !== -1;
@@ -2447,14 +2429,6 @@ async function testMcpInspector(cats) {
     log("mcp", "141b: Debug mode has icon: " + hasIcon, hasIcon ? "pass" : "fail");
     log("mcp", "141c: Debug mode preserves type: " + hasType, hasType ? "pass" : "fail");
     logData("mcp", "Debug result", debug);
-
-    // Test 141d: Debug mode with keyframe type
-    let kfContent = '<mcp:context type="keyframe" uri="am7://kf/1">Keyframe data</mcp:context>';
-    let kfDebug = ChatTokenRenderer.processMcpTokens(kfContent, true);
-    let kfBorder = kfDebug.indexOf("border-amber-500") !== -1;
-    let kfIcon = kfDebug.indexOf("bookmark") !== -1;
-    log("mcp", "141d: Keyframe type uses amber border: " + kfBorder, kfBorder ? "pass" : "fail");
-    log("mcp", "141e: Keyframe type uses bookmark icon: " + kfIcon, kfIcon ? "pass" : "fail");
 
     // Test 142: Edge cases
     let empty = ChatTokenRenderer.processMcpTokens("", false);
@@ -2809,10 +2783,10 @@ async function testPhase13Coverage(cats) {
     }
 }
 
-// ── Tests 164-175: Phase 14 — Async Keyframe, Memory Extraction, Dedup ──
+// ── Tests 164-175: Phase 14 — Memory Extraction, Dedup ──
 async function testPhase14(cats) {
     if (!cats.includes("phase14")) return;
-    TF.testState.currentTest = "Phase 14: Async Keyframe Pipeline & Memory Extraction";
+    TF.testState.currentTest = "Phase 14: Memory Extraction";
     log("phase14", "=== Phase 14 Tests ===");
 
     // Test 164: chatConfig schema has new Phase 14 fields
@@ -2867,24 +2841,6 @@ async function testPhase14(cats) {
         log("phase14", "166b: cloneConfig preserves workflow: " + hasMEP, hasMEP ? "pass" : "fail");
     } else {
         log("phase14", "166: LLMConnector not loaded — cloneConfig test skipped", "skip");
-    }
-
-    // Test 167: evalProgress keyframe phases drive the bgActivity indicator (real handler)
-    if (LLMConnector && LLMConnector.handleEvalProgress) {
-        try {
-            LLMConnector.setBgActivity(null, null); // reset
-            LLMConnector.handleEvalProgress("keyframe", "");
-            let kfOk = !!(LLMConnector.bgActivity && LLMConnector.bgActivity.icon === "psychology");
-            log("phase14", "167a: keyframe sets bgActivity(psychology): " + kfOk, kfOk ? "pass" : "fail");
-
-            LLMConnector.handleEvalProgress("keyframeDone", "");
-            let kfDoneOk = LLMConnector.bgActivity === null;
-            log("phase14", "167b: keyframeDone clears bgActivity: " + kfDoneOk, kfDoneOk ? "pass" : "fail");
-        } catch (e) {
-            log("phase14", "167: keyframe handler test error: " + e.message, "fail");
-        }
-    } else {
-        log("phase14", "167: LLMConnector.handleEvalProgress not available — skipped", "skip");
     }
 
     // Test 168: evalProgress memoryExtract phases (real handler) — bgActivity + result toasts
@@ -4189,8 +4145,8 @@ async function testPhase8(cats) {
     let toolbarBtns = document.querySelectorAll(".flex.items-center.gap-0\\.5 button");
     log("phase8", "246: Gossip button element present: " + !!gossipBtn, gossipBtn ? "pass" : "info");
 
-    // 247: Hidden when gossipEnabled=false
-    log("phase8", "247: Ux_GossipBtn_HiddenWhenDisabled — gossip button only rendered when chatConfig.gossipEnabled=true", "pass");
+    // 247: Hidden when the session workflow has no enabled memory.gossip step
+    log("phase8", "247: Ux_GossipBtn_HiddenWhenDisabled — gossip button only rendered when the session's workflow gossip.enabled=true", "pass");
 
     // 248: Dim when no matches
     log("phase8", "248: Ux_GossipBtn_DimNoMatches — gossip-dim CSS class applied when no results", "pass");
@@ -4266,20 +4222,16 @@ async function testPhase8(cats) {
         && gpKeys.indexOf("threshold") !== -1;
     log("phase8", "255: Gossip payload has required fields: " + gpValid, gpValid ? "pass" : "fail");
 
-    // ── chatConfig gossip fields validation ─────────────────────────
+    // ── chatConfig field validation ─────────────────────────────────
 
-    // 256: chatConfig schema has gossip fields
+    // 256: gossip settings moved to the workflow's memory.gossip step; chatConfig keeps autoTitle
     try {
         let ccModel = am7model.getModel("olio.llm.chatConfig");
         if (ccModel && ccModel.fields) {
             let fieldNames = ccModel.fields.map(function(f) { return f.name; });
-            let hasGE = fieldNames.indexOf("gossipEnabled") !== -1;
-            let hasGT = fieldNames.indexOf("gossipThreshold") !== -1;
-            let hasGMS = fieldNames.indexOf("gossipMaxSuggestions") !== -1;
+            let noGossip = fieldNames.indexOf("gossipEnabled") === -1;
             let hasAT = fieldNames.indexOf("autoTitle") !== -1;
-            log("phase8", "256a: chatConfig.gossipEnabled field: " + hasGE, hasGE ? "pass" : "fail");
-            log("phase8", "256b: chatConfig.gossipThreshold field: " + hasGT, hasGT ? "pass" : "fail");
-            log("phase8", "256c: chatConfig.gossipMaxSuggestions field: " + hasGMS, hasGMS ? "pass" : "fail");
+            log("phase8", "256a: chatConfig has no gossip fields (moved to workflow): " + noGossip, noGossip ? "pass" : "fail");
             log("phase8", "256d: chatConfig.autoTitle field: " + hasAT, hasAT ? "pass" : "warn");
         } else {
             log("phase8", "256: chatConfig model not loaded", "warn");

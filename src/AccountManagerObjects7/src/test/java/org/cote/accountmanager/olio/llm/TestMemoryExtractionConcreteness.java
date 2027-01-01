@@ -22,10 +22,10 @@ import org.cote.accountmanager.util.JSONUtil;
 import org.junit.Test;
 
 /// 2026-12-29 — extracted memories came out as abstractions ("A's relationship with B deteriorated") instead of
-/// what happened ("A yelled at B for ..."). Both shipped extraction templates now carry a "specificity" section
+/// what happened ("A yelled at B for ..."). The shipped extraction template carries a "specificity" section
 /// (and the multi-aspect relationship_change aspect no longer asks for "warmer, cooler, more guarded").
 ///
-/// Live LLM: composes each SHIPPED template exactly as extraction does without a user (MemoryExtractionPrompt.resolve
+/// Live LLM: composes the SHIPPED multi-aspect template exactly (the V2 array template was removed in Chat Workflow W2) as extraction does without a user (MemoryExtractionPrompt.resolve
 /// -> templates/ resource), fills the same tokens Chat.extractMemoriesFromText fills, and sends one segment in
 /// which one character yells at another over a concrete wrong. The memory text must name the act or its object.
 /// Reads the direct test.llm.ollama.server / test.llm.ollama.model keys (as TestPromptTemplate does). Skips when
@@ -99,11 +99,6 @@ public class TestMemoryExtractionConcreteness extends BaseTest {
 			if (lc.contains(c)) { concrete = true; break; }
 		}
 		assertTrue(promptName + " memory must say what happened (yelling, the telescope, being thrown out), not only that the relationship changed: " + raw, concrete);
-	}
-
-	@Test
-	public void v2NamesTheAct() throws Exception {
-		checkTemplate(ChatUtil.MEMORY_EXTRACTION_V2);
 	}
 
 	@Test

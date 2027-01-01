@@ -30,7 +30,7 @@ import org.cote.accountmanager.schema.ModelNames;
  * token — a durable link to the real olio.charPerson — and nothing is rewritten on receipt. Per LLM call,
  * {@link #applyToWire} works on the wire copy only: every token becomes the plain display name, and a
  * "Referenced characters" block with each character's public description is appended to the system message.
- * Chat turns, memory extraction, keyframes and summaries all reach the LLM through Chat.chatInternal, so one hook
+ * Chat turns, memory extraction, episodes and summaries all reach the LLM through Chat.chatInternal, so one hook
  * gives every one of them the same grounding, and the model can tell a real character from one it invented.
  *
  * Characters are resolved as the chat user through AccessPoint (PBAC applies). A reference the user cannot read,

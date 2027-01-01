@@ -28,7 +28,6 @@ import org.cote.accountmanager.objects.tests.olio.OlioTestUtil.ConnectionTarget;
 import org.cote.accountmanager.olio.llm.LLMServiceEnumType;
 import org.cote.accountmanager.olio.schema.OlioModelNames;
 import org.cote.accountmanager.record.BaseRecord;
-import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.AccessSchema;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.schema.ModelNames;
@@ -587,22 +586,14 @@ public class TestSystemCheckUtil extends BaseTest {
 		assertNotNull(cfg);
 		long cfgId = cfg.get(FieldNames.FIELD_ID);
 
-		/// Non-zero counters larger than any deep-chat message count. The memory-extraction marker and its
-		/// extractMemories / memoryExtractionEvery settings are no longer chatConfig columns (Chat Workflow: the marker is
-		/// workflowInstance.state, the settings are memory.extract step params, and the deep probe runs with extraction
-		/// off), so the chatConfig markers that remain are the keyframe and interaction ones.
-		BaseRecord patch = RecordFactory.newInstance(OlioModelNames.MODEL_CHAT_CONFIG, new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME,
-			"lastKeyframeAt", "lastInteractionAt" });
-		patch.set(FieldNames.FIELD_ID, cfgId);
-		patch.set(FieldNames.FIELD_OBJECT_ID, cfg.get(FieldNames.FIELD_OBJECT_ID));
-		patch.set(FieldNames.FIELD_NAME, "ss-deep-chat");
-		patch.set("lastKeyframeAt", 93);
-		patch.set("lastInteractionAt", 94);
-		assertNotNull("counter patch", ioContext.getAccessPoint().update(a, patch));
-		assertFalse("chatConfig no longer carries lastMemoryExtractionAt", cfg.hasField("lastMemoryExtractionAt"));
+		/// The chatConfig no longer carries any cadence marker: the memory-extraction marker is workflowInstance.state and its
+		/// settings are memory.extract step params (Chat Workflow), and the keyframe / interaction markers were removed with
+		/// those pipelines (W2). The byte-identical row comparison below is what pins "a deep chat writes nothing".
+		for (String f : new String[] {"lastMemoryExtractionAt", "lastKeyframeAt", "lastInteractionAt"}) {
+			assertFalse("chatConfig no longer carries " + f, cfg.hasField(f));
+		}
 		String before = rawRow(OlioModelNames.MODEL_CHAT_CONFIG, cfgId);
 		assertNotNull(before);
-		assertTrue(before, before.contains("93") && before.contains("94"));
 
 		BaseRecord llmConn = OlioTestUtil.readConnection(a, (long) ((BaseRecord) cfg.get("connection")).get(FieldNames.FIELD_ID));
 		String llmOid = llmConn.get(FieldNames.FIELD_OBJECT_ID);
@@ -624,12 +615,6 @@ public class TestSystemCheckUtil extends BaseTest {
 		/// Fresh, uncached re-read: byte-identical row.
 		String after = rawRow(OlioModelNames.MODEL_CHAT_CONFIG, cfgId);
 		assertEquals("B1: the referencing chatConfig must be byte-for-byte unchanged after a deep chat", before, after);
-		Query fq = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_ID, cfgId);
-		fq.setRequest(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_GROUP_ID, "lastKeyframeAt", "lastInteractionAt" });
-		fq.setCache(false);
-		BaseRecord fresh = ioContext.getAccessPoint().find(a, fq);
-		assertEquals(93, (int) fresh.get("lastKeyframeAt"));
-		assertEquals(94, (int) fresh.get("lastInteractionAt"));
 
 		/// Concurrent deep: the first holds the deep-chat executor; the second is refused 409.
 		AtomicReference<Object> first = new AtomicReference<>();

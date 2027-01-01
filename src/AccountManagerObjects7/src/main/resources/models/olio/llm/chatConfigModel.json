@@ -195,16 +195,10 @@
 			"description": "When assist is true, the number of user messages before any reminder text is included in the conversation history"
 		},
 		{
-			"name": "keyframeEvery",
-			"type": "int",
-			"default": 0,
-			"description": "Legacy keyframe summary pipeline. 0 = disabled (default). When enabled and assist+prune are true, runs an analysis LLM call every N messages and stores the result as an OUTCOME memory. Typed memory creation is the memory.extract step of the chat workflow (its memoryExtractionEvery param)."
-		},
-		{
 			"name": "messageTrim",
 			"type": "int",
 			"default": 20,
-			"description": "When prune is true, sets the size of the message history to include in each request. messageTrim and keyframeEvery should be the same size when used in conjunction.  Note: The entire conversation is always preserved and may be used for summarization and analysis, this only affects the number of messages to include when using the chat capability."
+			"description": "When prune is true, sets the size of the message history to include in each request. Note: The entire conversation is always preserved and may be used for summarization and analysis, this only affects the number of messages to include when using the chat capability."
 		},
 		{
 			"name": "policy",
@@ -219,12 +213,6 @@
 			"type": "string",
 			"maxLength": 64,
 			"description": "Resource name of the policy template JSON (e.g., 'rpg', 'bias', 'rpg.bias'). Loaded from olio/llm/policy.{name}.json by ResponsePolicyEvaluator for direct operation evaluation."
-		},
-		{
-			"name": "lastKeyframeAt",
-			"type": "int",
-			"default": 0,
-			"description": "Message count at which the last keyframe was generated. Used by pruneCount to determine when the next keyframe is due. Updated by the async keyframe pipeline."
 		},
 		{
 			"name": "echoSuppressionThreshold",
@@ -243,25 +231,17 @@
 			"description": "Amount added to temperature for one turn when echo-steering triggers. Applied to the wire request only; the persisted chatConfig.chatOptions.temperature is unchanged."
 		},
 		{
-			"name": "keyframeSkipEchoThreshold",
-			"type": "double",
-			"default": 0.7,
-			"minValue": 0,
-			"maxValue": 1,
-			"description": "Skip a keyframe (and its memory-extraction LLM call) when the segment's assistant-message avg pairwise shingle Jaccard exceeds this threshold. Faithful summaries of echo loops just pollute the memory pool. 1.0 = never skip. Default 0.7 catches strong echo while letting partial repetition through."
-		},
-		{
 			"name": "deferralPressureThreshold",
 			"type": "int",
 			"default": 4,
 			"minValue": 0,
-			"description": "Skip async keyframe / interaction extraction launches when LLMConnectionManager reports this many or more active streams (Ollama under pressure). 0 = never defer. Better to skip a keyframe than make the user wait for the chat response."
+			"description": "Skip cadence-driven background LLM work (memory extraction, episodes) when LLMConnectionManager reports this many or more active streams (Ollama under pressure). 0 = never defer. Better to skip a background extraction than make the user wait for the chat response."
 		},
 		{
 			"name": "asyncLLMSerializeAllPerChat",
 			"type": "boolean",
 			"default": true,
-			"description": "Phase 5.2 (ConversationQualityPlan) when true, all five async LLM task types (keyframe / interaction / compliance / autotune / titleIcon) share a single per-chatConfig slot so they never stack up on single-slot Ollama. Set to false to fall back to per-type locks (allows multiple types to run concurrently — only safe on multi-slot LLM backends)."
+			"description": "Phase 5.2 (ConversationQualityPlan) when true, the async LLM task types (memory extraction / episodes / compliance / autotune / titleIcon) share a single per-chatConfig slot so they never stack up on single-slot Ollama. Set to false to fall back to per-type locks (allows multiple types to run concurrently — only safe on multi-slot LLM backends)."
 		},
 		{
 			"name": "qualityEvaluatorEvery",
@@ -276,23 +256,6 @@
 			"default": 30,
 			"minValue": 0,
 			"description": "Mid-stream idle watchdog: if no chunk arrives from the LLM for this many seconds, force-close the HTTP response and keep whatever content was already streamed. Catches stuck Ollama states (model swap, vRAM thrash, silent transport death) that the per-request overall timeout would only catch much later. 0 = disabled."
-		},
-		{
-			"name": "extractInteractions",
-			"type": "boolean",
-			"description": "When true, automatically extract olio.interaction records from chat sessions on an independent cadence."
-		},
-		{
-			"name": "interactionEvery",
-			"type": "int",
-			"default": 0,
-			"description": "Number of messages between automatic interaction extractions. 0 = disabled. Controls extraction cadence independently from keyframeEvery."
-		},
-		{
-			"name": "lastInteractionAt",
-			"type": "int",
-			"default": 0,
-			"description": "Message count at which the last interaction extraction was performed. Updated eagerly before async launch."
 		},
 		{
 			"name": "autoTitle",
@@ -339,24 +302,6 @@
 			"type": "int",
 			"default": 2,
 			"description": "Maximum number of concurrent LLM calls during map-reduce summarization. Ollama on a single GPU typically handles 2 concurrent calls; increase for multi-GPU or faster models. 0 = use default (2)."
-		},
-		{
-			"name": "gossipEnabled",
-			"type": "boolean",
-			"default": false,
-			"description": "Enable cross-character memory recall and gossip suggestions."
-		},
-		{
-			"name": "gossipThreshold",
-			"type": "double",
-			"default": 0.65,
-			"description": "Minimum relevance score for gossip memory suggestions."
-		},
-		{
-			"name": "gossipMaxSuggestions",
-			"type": "int",
-			"default": 5,
-			"description": "Maximum number of gossip memory suggestions to return."
 		}
 	]
 }

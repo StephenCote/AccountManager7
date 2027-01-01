@@ -17,6 +17,7 @@ import { contextMenu, contextMenuComponent } from '../components/contextMenu.js'
 import { ContextPanel } from '../chat/ContextPanel.js';
 import { MemoryPanel } from '../chat/MemoryPanel.js';
 import { LLMDebugPanel } from '../chat/LLMDebugPanel.js';
+import { WorkflowSessionPanel } from '../chat/WorkflowSessionPanel.js';
 import { isEnabled } from '../features.js';
 import { pickSession, renderToolbar, renderSidePanel, renderInput, sessionDebugInfo, chatOverflowItems } from '../features/chat.js';
 
@@ -45,8 +46,9 @@ let root = null;
 let requests = [];
 let requestSpy = null;
 let getFullSpy = null;
-/// chatConfig.gossipEnabled for the stubbed config (the Gossip tool shows only when it is on).
-let gossipEnabled = false;
+/// gossip.enabled of the stubbed GET /rest/chat/workflow/session/{oid} (the workflow's memory.gossip step; the Gossip tool
+/// shows only when it is on).
+let gossipOn = false;
 const GOSSIP = [{ objectId: 'mem-g1', content: 'Sys Char told Other Char about the stolen map.', summary: 'Stolen map told to Other Char' }];
 
 async function settle() {
@@ -70,13 +72,14 @@ function stubNetwork() {
         if (/\/rest\/chat\/context\//.test(url)) return Promise.resolve(JSON.parse(JSON.stringify(CONTEXT)));
         if (/\/rest\/chat\/llm\/active$/.test(url)) return Promise.resolve(JSON.parse(JSON.stringify(ACTIVE)));
         if (/\/rest\/chat\/clear$/.test(url)) return Promise.resolve({});
+        if (/\/rest\/chat\/workflow\/session\/cr-1$/.test(url)) return Promise.resolve({ resolved: { objectId: 'wf-1', name: 'standard' }, source: 'library', gossip: { enabled: gossipOn, threshold: 0.72, maxSuggestions: 3 } });
         if (/\/rest\/memory\/gossip$/.test(url)) return Promise.resolve(JSON.parse(JSON.stringify(GOSSIP)));
         if (/\/rest\/memory\//.test(url)) return Promise.resolve([]);
         return Promise.resolve(null);
     });
     getFullSpy = vi.spyOn(am7client, 'getFull').mockImplementation(async function (type, oid) {
         if (type === 'olio.llm.chatConfig') {
-            return { schema: type, objectId: oid, name: 'Test CC', model: 'qwen3:8b', rating: 'e', gossipEnabled: gossipEnabled,
+            return { schema: type, objectId: oid, name: 'Test CC', model: 'qwen3:8b', rating: 'e',
                 systemCharacter: { objectId: 'sys-1' }, userCharacter: { objectId: 'usr-1' } };
         }
         if (type === 'olio.charPerson') return { schema: type, objectId: oid, name: oid === 'sys-1' ? 'Sys Char' : 'User Char' };
@@ -122,7 +125,7 @@ describe('chat toolbar overflow', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
         Dialog._reset();
-        gossipEnabled = false;
+        gossipOn = false;
         stubNetwork();
     });
 
@@ -146,7 +149,10 @@ describe('chat toolbar overflow', () => {
         expect(header).toEqual(['Conversation panel', 'More chat actions']);
 
         let composer = titles('form button');
-        // Gossip is off on this config, so its tool is absent (see the gossip test below).
+        // Gossip is off in this session's workflow, so its tool is absent (see the gossip test below).
+        WorkflowSessionPanel.reload();
+        await settle();
+        m.redraw.sync();
         expect(root.querySelector('[data-testid="chat-gossip"]')).toBeNull();
         expect(composer).toContain('Scene Gallery');
         // Emoji ships with the optional media feature (off in this environment unless enabled).
@@ -164,9 +170,10 @@ describe('chat toolbar overflow', () => {
         contextMenu.dismiss();
     });
 
-    it('Gossip (gossipEnabled only) asks for the system character\'s OTHER conversations and inserts a context block', async () => {
-        gossipEnabled = true;
+    it('Gossip (workflow gossip.enabled only) asks for the system character\'s OTHER conversations and inserts a context block', async () => {
+        gossipOn = true;
         await selectTestSession();
+        WorkflowSessionPanel.reload();
         mountToolbar();
         await waitFor(function () { m.redraw.sync(); return !!root.querySelector('[data-testid="chat-gossip"]'); }, 'gossip tool');
         root.querySelector('[data-testid="chat-gossip"]').click();
@@ -175,6 +182,8 @@ describe('chat toolbar overflow', () => {
         let call = requests.find(function (r) { return /\/rest\/memory\/gossip$/.test(r.url); });
         expect(call.body.personId).toBe('sys-1');
         expect(call.body.excludePairPersonId, 'this pair\'s own memories are excluded (they are in the Memories panel)').toBe('usr-1');
+        expect(call.body.limit, "maxSuggestions of the workflow memory.gossip step").toBe(3);
+        expect(call.body.threshold, "threshold of the workflow memory.gossip step").toBe(0.72);
         let input = root.querySelector('form textarea[name="chatmessage"]');
         input.value = 'Tell me more';
         root.querySelector('[data-testid="gossip-item"]').click();

@@ -443,6 +443,10 @@ public class GameUtil {
 		try {
 			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_INTERACTION);
 			q.field("actor", person);
+			/// The sim's own interactions only; chat episodes (conversation events) are excluded.
+			if (!InteractionUtil.scopeToWorld(q, octx != null ? octx.getWorld() : null)) {
+				throw new IllegalStateException("world has no interaction group");
+			}
 			q.setRequestRange(0, 20);
 			q.planField(OlioFieldNames.FIELD_ACTOR, new String[] {FieldNames.FIELD_NAME, FieldNames.FIELD_OBJECT_ID});
 			q.planField(OlioFieldNames.FIELD_INTERACTOR, new String[] {FieldNames.FIELD_NAME, FieldNames.FIELD_OBJECT_ID});
@@ -1767,6 +1771,14 @@ public class GameUtil {
 	 * @return Formatted interaction history context, or empty string if none
 	 */
 	public static String getInteractionHistoryContext(BaseRecord actor, BaseRecord target) {
+		return getInteractionHistoryContext(null, actor, target);
+	}
+
+	/// Chat reader (memory.pairHistory): with a user, only interactions that user owns, queried through AccessPoint as
+	/// the user (organizationId + ownerId conditions). A character pair can be shared (library / world characters), and
+	/// without the owner condition one user's chat episodes were injected into another user's prompt. Without a user
+	/// (the game chat above) the query stays as it was.
+	public static String getInteractionHistoryContext(BaseRecord user, BaseRecord actor, BaseRecord target) {
 		if (actor == null || target == null) return "";
 
 		List<BaseRecord> interactions = new ArrayList<>();
@@ -1776,9 +1788,10 @@ public class GameUtil {
 			q1.field("actor", actor);
 			q1.field("interactor", target);
 			q1.setRequestRange(0, 10);
+			q1.setRequest(HISTORY_FIELDS);
 			q1.planField(OlioFieldNames.FIELD_ACTOR, new String[] {FieldNames.FIELD_NAME, FieldNames.FIELD_OBJECT_ID});
 			q1.planField(OlioFieldNames.FIELD_INTERACTOR, new String[] {FieldNames.FIELD_NAME, FieldNames.FIELD_OBJECT_ID});
-			QueryResult qr1 = IOSystem.getActiveContext().getSearch().find(q1);
+			QueryResult qr1 = pairQuery(user, q1);
 			if (qr1 != null) {
 				interactions.addAll(Arrays.asList(qr1.getResults()));
 			}
@@ -1788,9 +1801,10 @@ public class GameUtil {
 			q2.field("actor", target);
 			q2.field("interactor", actor);
 			q2.setRequestRange(0, 10);
+			q2.setRequest(HISTORY_FIELDS);
 			q2.planField(OlioFieldNames.FIELD_ACTOR, new String[] {FieldNames.FIELD_NAME, FieldNames.FIELD_OBJECT_ID});
 			q2.planField(OlioFieldNames.FIELD_INTERACTOR, new String[] {FieldNames.FIELD_NAME, FieldNames.FIELD_OBJECT_ID});
-			QueryResult qr2 = IOSystem.getActiveContext().getSearch().find(q2);
+			QueryResult qr2 = pairQuery(user, q2);
 			if (qr2 != null) {
 				interactions.addAll(Arrays.asList(qr2.getResults()));
 			}
@@ -1823,6 +1837,20 @@ public class GameUtil {
 		sb.append("Use this history to inform the tone and content of the conversation.\n");
 		sb.append("--- END INTERACTION HISTORY ---");
 		return sb.toString();
+	}
+
+	/// The fields the history text renders. Without an explicit request the query returned only the default query
+	/// fields (ids, group, actor, interactor), so every line read "unknown: unknown (result: unknown …)".
+	private static final String[] HISTORY_FIELDS = new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_GROUP_ID,
+		FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_TYPE, FieldNames.FIELD_DESCRIPTION, FieldNames.FIELD_STATE,
+		"actorOutcome", "interactorOutcome", OlioFieldNames.FIELD_ACTOR_TYPE, OlioFieldNames.FIELD_ACTOR, "interactorType", OlioFieldNames.FIELD_INTERACTOR};
+
+	private static QueryResult pairQuery(BaseRecord user, Query q) throws Exception {
+		if (user == null) return IOSystem.getActiveContext().getSearch().find(q);
+		q.field(FieldNames.FIELD_ORGANIZATION_ID, user.get(FieldNames.FIELD_ORGANIZATION_ID));
+		q.field(FieldNames.FIELD_OWNER_ID, user.get(FieldNames.FIELD_ID));
+		q.setCache(false);
+		return IOSystem.getActiveContext().getAccessPoint().list(user, q);
 	}
 
 	/**

@@ -1,0 +1,83 @@
+{
+	"schema": "olio.llm.promptTemplate",
+	"name": "memoryEpisode",
+	"description": "W2 episode extraction (memory.episode step). One call over a conversation segment returns the episodes that happened between the two characters (an olio.interaction each: type, claims, outcomes, threat, drivers) and, per episode, the durable memories it produced. The response is ONE JSON object; see the format section.",
+	"templateVersion": 1,
+	"role": "system",
+	"outputFormat": "episodes",
+	"sectionOrder": ["intro", "episodes", "memories", "format", "specificity", "example", "context"],
+	"sections": [
+		{
+			"sectionName": "intro",
+			"priority": 10,
+			"lines": [
+				"You analyze a segment of a conversation between two characters and record what HAPPENED between them.",
+				"An episode is one distinct exchange: a betrayal, a threat, an offer of help, a negotiation, a confession, an argument.",
+				"Return between 0 and ${memoryEpisodeMax} episodes, in the order they happened. Small talk with no consequence is not an episode.",
+				"Be conservative: return an empty list rather than invent an episode."
+			]
+		},
+		{
+			"sectionName": "episodes",
+			"priority": 20,
+			"lines": [
+				"",
+				"For each episode give:",
+				"- type: one of ${interactionTypes}",
+				"- description: one sentence, third person, naming who did what to whom (at most 120 characters)",
+				"- actorClaim: what ${systemCharName} wanted or asserted in it (at most 100 characters) or null",
+				"- interactorClaim: what ${userCharName} wanted or asserted in it (at most 100 characters) or null",
+				"- actorOutcome / interactorOutcome: how it ended for ${systemCharName} / for ${userCharName}: VERY_FAVORABLE, FAVORABLE, EQUILIBRIUM, UNFAVORABLE or VERY_UNFAVORABLE",
+				"- actorThreat / interactorThreat: the threat each one FACED in it, one of ${threatTypes}, NONE when there was none",
+				"- actorReason / interactorReason: what drove each one, one of ${reasonTypes}, or NONE"
+			]
+		},
+		{
+			"sectionName": "memories",
+			"priority": 25,
+			"lines": [
+				"",
+				"Under each episode list the durable memories it produced (0 to 3): facts that will still be true later.",
+				"- type: one of ${memoryExtractionTypes}. RELATIONSHIP is only for a lasting change in how they relate (a promise, a grudge, a debt), never for a mood.",
+				"- content: 1-2 sentences, third person, concrete",
+				"- importance: 1-10 (10 life-changing, 7 significant, 4 notable, 1 trivial)"
+			]
+		},
+		{
+			"sectionName": "format",
+			"priority": 30,
+			"lines": [
+				"",
+				"Respond with ONLY a JSON object. No markdown, no code fences, no explanation.",
+				"Schema: {\"episodes\":[{\"type\":\"...\",\"description\":\"...\",\"actorClaim\":\"...\"|null,\"interactorClaim\":\"...\"|null,\"actorOutcome\":\"...\",\"interactorOutcome\":\"...\",\"actorThreat\":\"...\",\"interactorThreat\":\"...\",\"actorReason\":\"...\",\"interactorReason\":\"...\",\"memories\":[{\"type\":\"...\",\"content\":\"...\",\"importance\":5}]}]}"
+			]
+		},
+		{
+			"sectionName": "specificity",
+			"priority": 35,
+			"lines": [
+				"",
+				"Be concrete. Say who did what to whom and what was said, done, given, or revealed.",
+				"Never replace an event with an abstract characterization of it."
+			]
+		},
+		{
+			"sectionName": "example",
+			"priority": 40,
+			"lines": [
+				"",
+				"Example output:",
+				"{\"episodes\":[{\"type\":\"BETRAY\",\"description\":\"Marcus sold Elena's hiding place to the city guard for ten silver.\",\"actorClaim\":\"Elena's safety is worth nothing to him\",\"interactorClaim\":null,\"actorOutcome\":\"FAVORABLE\",\"interactorOutcome\":\"VERY_UNFAVORABLE\",\"actorThreat\":\"NONE\",\"interactorThreat\":\"PHYSICAL_THREAT\",\"actorReason\":\"AVARICE\",\"interactorReason\":\"NONE\",\"memories\":[{\"type\":\"RELATIONSHIP\",\"content\":\"Elena no longer trusts Marcus after he sold her hiding place to the guard.\",\"importance\":8},{\"type\":\"FACT\",\"content\":\"The city guard paid Marcus ten silver for Elena's location.\",\"importance\":5}]}]}"
+			]
+		},
+		{
+			"sectionName": "context",
+			"priority": 50,
+			"lines": [
+				"",
+				"Characters: ${systemCharName} and ${userCharName}",
+				"Setting: ${setting}"
+			]
+		}
+	]
+}

@@ -38,11 +38,24 @@ test.describe('Chat Workflows list — library, copy, delete', () => {
         expect(libNames).toEqual(expect.arrayContaining(['standard', 'generalChat', 'rpg', 'behavioral', 'coding', 'analysis']));
         await expect(page.locator('[data-testid="wf-row"][data-name="standard"] [data-testid="wf-delete"]'), 'no delete on library rows').toHaveCount(0);
 
+        // The stored library rows (not the shipped JSON: seeding is create-only, so an org seeded before W2 keeps the
+        // pre-W2 graphs, ChatWorkflowDesign §10.1 #51) are what the view and a copy must reflect.
+        const oidOf = async (name) => (await page.locator('[data-testid="wf-row"][data-name="' + name + '"] [data-testid="wf-open"]').getAttribute('href')).split('/chat/workflow/')[1];
+        const stdOid = await oidOf('standard');
+        const rpgOid = await oidOf('rpg');
+        const rctx = await pwRequest.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
+        await rctx.post(REST + '/login', { data: { schema: 'auth.credential', organizationPath: '/Development',
+            name: creds.testUserName, credential: b64(creds.testPassword), type: 'hashed_password' } });
+        const libStd = await (await rctx.get(REST + '/model/olio.llm.workflow/' + stdOid + '/full')).json();
+        const libRpg = await (await rctx.get(REST + '/model/olio.llm.workflow/' + rpgOid + '/full')).json();
+        await rctx.dispose();
+        console.log('[wfList] library standard steps=' + libStd.steps.length + ' rpg memory=' + libRpg.steps.filter((s) => /^memory\.(episode|extract)$/.test(s.stepType)).map((s) => s.stepType).join(','));
+
         // Library workflow opens read-only.
         await page.locator('[data-testid="wf-row"][data-name="standard"] [data-testid="wf-open"]').click();
         await expect(page.locator('[data-testid="wf-readonly"]')).toBeVisible({ timeout: 20000 });
         await expect(page.locator('[data-testid="wf-save"]')).toHaveCount(0);
-        await expect(page.locator('[data-testid="wf-node"]')).toHaveCount(13);
+        await expect(page.locator('[data-testid="wf-node"]')).toHaveCount(libStd.steps.length);
         // Every node is fitted into the canvas on open (not clipped under the palette or side panel).
         const canvas = await page.locator('[data-testid="wf-canvas"]').boundingBox();
         for (const nb of await page.locator('[data-testid="wf-node"]').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }))) {
@@ -64,7 +77,10 @@ test.describe('Chat Workflows list — library, copy, delete', () => {
         await expect(row, 'copy listed under My workflows').toBeVisible({ timeout: 20000 });
         await expect(page.locator('[data-testid="wf-folder"][data-path="~/Chat/Workflows"]')).toHaveClass(/font-medium/);
 
-        // The copy carries the rpg params (recall 800, extract every 5, two per segment).
+        // The copy carries the library rpg's memory step and params. Since W2 the shipped rpg records episodes
+        // (memory.episode every 6, its memory types); a library seeded before W2 still stores memory.extract every 5
+        // (seeding is create-only, ChatWorkflowDesign §10.1 #51), and the copy must match whichever it is. The retired
+        // memoryExtractionMaxPerSegment is dropped either way only at run time, so it is checked on the shipped shape.
         const href = await row.locator('[data-testid="wf-open"]').getAttribute('href');
         const oid = href.split('/chat/workflow/')[1];
         const ctx = await pwRequest.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
@@ -72,11 +88,25 @@ test.describe('Chat Workflows list — library, copy, delete', () => {
             await ctx.post(REST + '/login', { data: { schema: 'auth.credential', organizationPath: '/Development',
                 name: creds.testUserName, credential: b64(creds.testPassword), type: 'hashed_password' } });
             const full = await (await ctx.get(REST + '/model/olio.llm.workflow/' + oid + '/full')).json();
-            const ex = full.steps.find((s) => s.stepType === 'memory.extract');
-            const p = JSON.parse(ex.params || '{}');
-            console.log('[wfList] copy extract params=' + JSON.stringify(p) + ' groupPath=' + full.groupPath);
+            const libFull = libRpg;
+            const mem = (wf) => wf.steps.filter((s) => s.stepType === 'memory.episode' || s.stepType === 'memory.extract');
+            const ex = mem(full);
+            expect(ex.length, 'copy has exactly one memory step').toBe(1);
+            const p = JSON.parse(ex[0].params || '{}');
+            console.log('[wfList] copy memory step=' + ex[0].stepType + ' params=' + JSON.stringify(p) + ' groupPath=' + full.groupPath
+                + ' library=' + (libFull ? mem(libFull).map((s) => s.stepType).join(',') : 'n/a'));
             expect(String(full.groupPath)).toMatch(/\/Chat\/Workflows$/);
-            expect(p.memoryExtractionMaxPerSegment).toBe(2);
+            if (libFull) {
+                const lp = mem(libFull)[0];
+                expect(ex[0].stepType, 'copy keeps the library memory step').toBe(lp.stepType);
+                expect(p, 'copy keeps the library params').toEqual(JSON.parse(lp.params || '{}'));
+            }
+            if (ex[0].stepType === 'memory.episode') {
+                expect(p.memoryEpisodeEvery).toBe(6);
+                expect(p).not.toHaveProperty('memoryExtractionMaxPerSegment');
+            } else {
+                expect(p.memoryExtractionEvery).toBe(5);
+            }
 
             // Delete through the UI.
             await row.locator('[data-testid="wf-delete"]').click();

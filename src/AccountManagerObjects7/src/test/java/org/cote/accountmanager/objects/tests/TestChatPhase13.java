@@ -86,7 +86,7 @@ public class TestChatPhase13 extends BaseTest {
 				assertFalse("chatConfig no longer carries " + f, cfg.hasField(f));
 			}
 
-			org.cote.accountmanager.olio.llm.WorkflowTestUtil.Spec spec = org.cote.accountmanager.olio.llm.WorkflowTestUtil.spec()
+			org.cote.accountmanager.olio.llm.WorkflowTestUtil.Spec spec = org.cote.accountmanager.olio.llm.WorkflowTestUtil.spec().extractPath()
 				.enable("memory.extract", true)
 				.param("memory.recall", "memoryBudget", 800)
 				.param("memory.extract", "memoryExtractionEvery", 3);

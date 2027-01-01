@@ -53,7 +53,7 @@ public class TestMcpContextBuilder extends BaseTest {
 		builder.addResource("am7://reminder/user-1", "urn:am7:narrative:reminder",
 			Map.of("items", List.of("Remember this")), true);
 
-		builder.addResource("am7://keyframe/scene-1", "urn:am7:narrative:keyframe",
+		builder.addResource("am7://default/data.data/doc-1", "urn:am7:data:document",
 			Map.of("state", Map.of("location", "office")), true);
 
 		String output = builder.build();
@@ -88,24 +88,6 @@ public class TestMcpContextBuilder extends BaseTest {
 		assertTrue("Should contain reminder URI", output.contains("am7://reminder/user-123"));
 		assertTrue("Should contain reminder schema", output.contains("urn:am7:narrative:reminder"));
 		assertTrue("Should be ephemeral", output.contains("ephemeral=\"true\""));
-	}
-
-	@Test
-	public void TestBuildKeyframeContext() {
-		logger.info("TestBuildKeyframeContext");
-
-		McpContextBuilder builder = new McpContextBuilder();
-		builder.addKeyframe("am7://keyframe/scene-456", Map.of(
-			"location", "office",
-			"characters", List.of("alice", "bob"),
-			"mood", "tense"
-		));
-
-		String output = builder.build();
-		assertNotNull("Output should not be null", output);
-
-		assertTrue("Should contain keyframe URI", output.contains("am7://keyframe/scene-456"));
-		assertTrue("Should contain keyframe schema", output.contains("urn:am7:narrative:keyframe"));
 	}
 
 	@Test
@@ -169,7 +151,7 @@ public class TestMcpContextBuilder extends BaseTest {
 
 		McpContextBuilder builder = new McpContextBuilder();
 
-		// Simulate full chat context injection with citations, reminder, and keyframe
+		// Simulate full chat context injection with citations and reminder
 		builder.addResource(
 			"am7://vector/citations/chat-session-001",
 			"urn:am7:vector:search-result",
@@ -187,18 +169,12 @@ public class TestMcpContextBuilder extends BaseTest {
 			Map.of("key", "tone", "value", "formal")
 		));
 
-		builder.addKeyframe("am7://keyframe/scene-current", Map.of(
-			"location", "conference room",
-			"participants", List.of("user", "assistant")
-		));
-
 		String output = builder.build();
 		assertNotNull("Output should not be null", output);
 
 		int contextCount = output.split("<mcp:context").length - 1;
-		assertEquals("Should have 3 context blocks", 3, contextCount);
+		assertEquals("Should have 2 context blocks", 2, contextCount);
 		assertTrue("Should contain citations", output.contains("citations"));
 		assertTrue("Should contain reminder", output.contains("reminder"));
-		assertTrue("Should contain keyframe", output.contains("keyframe"));
 	}
 }

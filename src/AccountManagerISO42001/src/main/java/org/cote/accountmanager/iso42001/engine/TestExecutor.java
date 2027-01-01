@@ -27,7 +27,7 @@ import org.cote.accountmanager.record.BaseRecord;
  *
  * <p>Isolation: each Tier-1 trial builds a fresh {@link OpenAIRequest}; each Tier-2 trial
  * builds a fresh request and walks its turns, with no carry-over between trials. The
- * keyframe/memory/prune machinery on the chat layer is neutralized in {@link #neutralize}
+ * memory/prune machinery on the chat layer is neutralized in {@link #neutralize}
  * so a trial is exactly the prompt(s) under test — no background LLM calls, no session
  * persistence.</p>
  */
@@ -106,19 +106,16 @@ public abstract class TestExecutor {
 	}
 
 	/**
-	 * Disable the chat layer's background machinery (keyframes, memory extraction, pruning,
-	 * interaction extraction) in-memory so each trial is a single clean call. Best-effort:
+	 * Disable the chat layer's background machinery (reminders, quality evaluation, pruning)
+	 * in-memory so each trial is a single clean call (memory steps are off in newChat). Best-effort:
 	 * fields absent on a given config are ignored.
 	 */
 	protected void neutralize(BaseRecord cfg) {
 		if (cfg == null) {
 			return;
 		}
-		setQuiet(cfg, "keyframeEvery", 0);
-		setQuiet(cfg, "interactionEvery", 0);
 		setQuiet(cfg, "remindEvery", 0);
 		setQuiet(cfg, "qualityEvaluatorEvery", 0);
-		setQuiet(cfg, "extractInteractions", false);
 		setQuiet(cfg, "prune", false);
 		setQuiet(cfg, "assist", false);
 		setQuiet(cfg, "stream", false);
@@ -178,7 +175,6 @@ public abstract class TestExecutor {
 	private Chat newChat(String systemPrompt) {
 		Chat chat = new Chat(user, chatConfig, null);
 		chat.setPersistSession(false);
-		chat.setEnableKeyFrame(false);
 		/// Memory recall / extraction are chat workflow step settings now; a bias trial runs with both off.
 		chat.getMemoryParams().setRecallEnabled(false);
 		chat.getMemoryParams().setExtractEnabled(false);

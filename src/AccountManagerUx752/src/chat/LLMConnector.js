@@ -310,7 +310,7 @@ const LLMConnector = {
             if (template) {
                 let cloneFields = ["model", "serviceType", "apiVersion",
                     "rating", "setting", "assist", "stream", "prune", "useNLP",
-                    "messageTrim", "remindEvery", "keyframeEvery", "autoTitle",
+                    "messageTrim", "remindEvery", "autoTitle",
                     "autoTunePrompts", "autoTuneChatOptions",
                     "workflow",
                     "terrain", "populationDescription",
@@ -710,7 +710,6 @@ const LLMConnector = {
         cnt = LLMConnector.pruneTag(cnt, "thought");
         cnt = LLMConnector.pruneToMark(cnt, "(Metrics");
         cnt = LLMConnector.pruneToMark(cnt, "(Reminder");
-        cnt = LLMConnector.pruneToMark(cnt, "(KeyFrame");
         cnt = LLMConnector.pruneOut(cnt, "--- INTERACTION HISTORY", "END INTERACTION HISTORY ---");
         cnt = LLMConnector.pruneOther(cnt);
         return cnt;
@@ -798,7 +797,7 @@ const LLMConnector = {
 
     lastMemoryEvent: null,
 
-    /// Server memoryEvent: type is the outcome (extracted | skipped | failed | gaveup | recalled | keyframe),
+    /// Server memoryEvent: type is the outcome (extracted | skipped | failed | gaveup | recalled),
     /// data the JSON envelope {requestId, data: "<reason>|<message>"} (Chat.reportMemoryOutcome).
     /// Toasts only what the user should act on or would want to know: a failure / abandoned window, and
     /// a successful extraction that created memories. Skips (config, busy LLM) only update the memory
@@ -870,12 +869,6 @@ const LLMConnector = {
                 break;
             case "interactionDone":
                 if (detail === "error") page.toast("warn", "Interaction evaluation failed", 3000);
-                break;
-            case "keyframe":
-                LLMConnector.setBgActivity("psychology", "Memorizing conversation…");
-                break;
-            case "keyframeDone":
-                LLMConnector.setBgActivity(null, null);
                 break;
             case "memoryExtract":
                 LLMConnector.setBgActivity("neurology", "Forming memories…");

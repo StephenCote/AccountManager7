@@ -233,7 +233,6 @@ public class TestMemoryRecallNote extends BaseTest {
 		assertNotNull("full chatConfig could not be read", cfg);
 		cfg.set("assist", false);
 		cfg.set("prune", false);
-		cfg.set("keyframeEvery", 0);
 		cfg.set("autoTitle", false);
 		cfg.set("systemCharacter", sys);
 		cfg.set("userCharacter", usr);
