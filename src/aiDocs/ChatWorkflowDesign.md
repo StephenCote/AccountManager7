@@ -297,6 +297,7 @@ WorkflowStepRegistry.register(new MemoryRecallStep());   // explicit, at startup
 | `policy.midStream` | generate (observer) | `evaluateMidStreamPolicy` | interval, policyTemplate | stream | — |
 | `response.wardrobe` / `response.quality` | post | `handleResponse` | every N | response.text | — |
 | `policy.evaluate` | post | heuristic `ResponsePolicyEvaluator` | policy / policyTemplate | response.text → policy.result | — |
+| `policy.run` | post | *new* (UAT 5, §10.1 #54): one named policy record or template, independent of the chatConfig | policy (objectId) / policyTemplate | response.text → policy.result.&lt;key&gt; | — |
 | `policy.compliance` | post | `ResponseComplianceEvaluator` | every N | → policy.compliance | **yes** |
 | `policy.autotune` | post | `handleAutotuning`. It only **suggests** (emits `promptSuggestion`); it does not save variants, despite the stale comment at `Chat.java:1318` | prompts / options | policy.* → suggestion against the step's **promptTemplate** | **yes** |
 | `session.save` | post | `saveSession` + tags | — | — | — |
@@ -949,6 +950,25 @@ clears a pointer.
     `- BETRAY: Senna sold Stephen's map to the smugglers (result: COMPLETE, Stephen: FAVORABLE, Senna: UNFAVORABLE)`.
     The owner scoping does not change it (the fixture's interaction is the test user's own). Every other fixture is
     byte-identical.
+54. **UAT 5: `policy.run` step; policies run only when named** (✓ Stephen, 2027-01-01: "it should evaluate the same
+    way chatconfig policy gets eval'd"; "I don't want policies being executed if they are [not] specifically defined
+    by chatconfig or workflow"). (a) New post step `policy.run` (not singleton): exactly one of `policy` (an objectId
+    param, `ParamDef.T_OBJECT` with `baseModel` `policy.policy`, read as the chat user through `AccessPoint.find`) or
+    `policyTemplate` (a shipped `olio/llm/policy.<name>.json`). Validation refuses neither / both, an unknown
+    template and an unreadable policy. `configure()` hands the policy to the Chat as a `TurnPolicy`; Chat's
+    mid-stream check runs the chatConfig's policy and then every turn policy, and the step reports a mid-stream
+    violation (`midStream: true`) or evaluates the finished reply. Result in slot `policy.result.<step key>`; a
+    violation reaches the client through the same `onPolicyViolation`; no auto-tuning (that stays with
+    `policy.evaluate` and the chatConfig's prompt). (b) `ResponsePolicyEvaluator` no longer guesses a template from a
+    policy record's name (`deriveTemplateName` removed): a chatConfig `policyTemplate` runs that template, a `policy`
+    ref runs that record through the policy pipeline, nothing else runs. (c) Consequence found by the test: the
+    library policy seeder (`PolicyUtil.populatePolicyDefaults`) had built records the pipeline could not evaluate
+    — patterns with no type, fact or match, and facts / patterns shared by operation name across templates, so
+    "General Response Policy" got a rule with **zero** patterns (denies every reply) and "RPG + Bias" got 4 of 8.
+    The name guess had hidden this. Fixed: pattern type OPERATION, a PARAMETER fact plus a STATIC match fact
+    carrying the parameters, facts / patterns scoped per policy (`<policy> - <op> …`). **Existing seeded records are
+    not repaired** (the seeder is idempotent on the policy name), so a chatConfig in an older org that references
+    one of them now denies every reply; open for Stephen. Tests: `TestChatWorkflow#policyRun*` (4).
 
 ---
 

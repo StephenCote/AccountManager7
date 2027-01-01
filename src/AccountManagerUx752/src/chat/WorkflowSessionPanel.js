@@ -1,13 +1,16 @@
 /**
  * WorkflowSessionPanel — the chat session's workflow, in two places of the chat side panel (ChatWorkflowDesign §8):
- *   SettingsView — which workflow this session runs (override → chat config's → library standard) and a picker to
- *                  override it for this session only (PUT /rest/chat/workflow/session/{chatRequestObjectId}).
+ *   SettingsView — which workflow this session runs (override → chat config's → library standard), as an entity-selector
+ *                  row like the Chat Config / Prompt rows: click opens the ObjectPicker (~/Chat/Workflows + /Library/Workflows)
+ *                  and sets this session's override (PUT /rest/chat/workflow/session/{chatRequestObjectId}); the clear icon
+ *                  drops the override.
  *   TraceView    — the last turn's trace (workflowInstance.lastTrace): per-step status, timing, skip reason and the
  *                  params the step actually ran with. Shown in the LLM Debug tab.
  * Both read GET /rest/chat/workflow/session/{chatRequestObjectId}; reading never creates anything.
  */
 import m from 'mithril';
 import { page } from '../core/pageClient.js';
+import { ObjectPicker } from '../components/picker.js';
 import { applicationPath } from '../core/config.js';
 import { traceRows, statusColor, PHASE_COLOR } from '../workflows/chatWorkflow.js';
 
@@ -16,8 +19,6 @@ let state = {
     info: null,
     loading: false,
     error: null,
-    options: null,       // pickable workflows
-    optionsLoading: false,
     saving: false,
     lastKey: null,
     expanded: {}
@@ -54,7 +55,7 @@ async function load(oid) {
 /// settings from it). Returns null until loaded, and never returns another session's info.
 function sessionInfo(oid) {
     if (!oid) return null;
-    if (state.oid !== oid) { state.info = null; state.options = null; state.lastKey = null; load(oid); return null; }
+    if (state.oid !== oid) { state.info = null; state.lastKey = null; load(oid); return null; }
     return state.info;
 }
 
@@ -71,24 +72,10 @@ function sync(oid, key) {
     let first = state.oid !== oid;
     let fresh = !first && state.lastKey === null;   // sessionInfo() already started this session's first read
     state.lastKey = k;
-    if (first) { state.info = null; state.options = null; load(oid); return; }
+    if (first) { state.info = null; load(oid); return; }
     if (fresh) return;
     setTimeout(() => load(oid), 1500);
     setTimeout(() => load(oid), 6000);
-}
-
-async function loadOptions() {
-    if (state.optionsLoading) return;
-    state.optionsLoading = true;
-    try {
-        let mod = await import('../features/chatWorkflow.js');
-        state.options = await mod.listPickableWorkflows();
-    } catch (e) {
-        state.options = [];
-        page.toast('error', 'Could not list workflows: ' + e.message);
-    }
-    state.optionsLoading = false;
-    m.redraw();
 }
 
 async function setOverride(oid, workflowObjectId) {
@@ -102,6 +89,18 @@ async function setOverride(oid, workflowObjectId) {
     }
     state.saving = false;
     m.redraw();
+}
+
+/// Open the standard ObjectPicker on workflows (the user's ~/Chat/Workflows, the /Library/Workflows library, Favorites)
+/// and set the pick as this session's override.
+function pickWorkflow(oid) {
+    ObjectPicker.openLibrary({
+        libraryType: 'workflow',
+        title: 'Select Workflow',
+        onSelect: function (obj) { if (obj && obj.objectId) setOverride(oid, obj.objectId); }
+    }).catch(function (e) {
+        page.toast('error', 'Failed to open picker: ' + (e && e.message ? e.message : e));
+    });
 }
 
 async function resetState(oid) {
@@ -129,39 +128,38 @@ const SettingsView = {
         if (!oid) return null;
         sync(oid, vnode.attrs.turnKey || 0);
         let info = state.info;
-        let row = 'flex items-center justify-between px-1 py-1 text-xs';
+        let resolved = info && info.resolved ? info.resolved : null;
         let override = info && info.session ? info.session.objectId : '';
-        return m('div', { class: 'rounded-lg bg-gray-50 dark:bg-gray-800/60 px-2 py-1', 'data-testid': 'chat-workflow-settings' }, [
+        let name = resolved ? resolved.name : (state.loading ? '…' : null);
+        let sub = resolved ? sourceLabel(info.source) : (info && info.chatConfigWorkflow ? 'chat config: ' + info.chatConfigWorkflow.name : null);
+        return m('div', { class: 'space-y-1', 'data-testid': 'chat-workflow-settings' }, [
             state.error ? m('div', { class: 'text-xs text-red-600 px-1 py-1', 'data-testid': 'chat-workflow-error' }, state.error) : null,
             info && info.error ? m('div', { class: 'text-xs text-red-600 px-1 py-1', 'data-testid': 'chat-workflow-resolve-error' }, info.error) : null,
-            m('div', { class: row }, [
-                m('span', { class: 'text-gray-500 dark:text-gray-400' }, 'Runs'),
-                m('span', { class: 'text-gray-800 dark:text-gray-100 truncate ml-2', 'data-testid': 'chat-workflow-resolved' },
-                    info && info.resolved ? [
-                        m('a', { href: '#!/chat/workflow/' + info.resolved.objectId, class: 'text-blue-600 hover:underline' }, info.resolved.name),
-                        ' (' + sourceLabel(info.source) + ')'
-                    ] : (state.loading ? '…' : '—'))
-            ]),
-            m('div', { class: row }, [
-                m('span', { class: 'text-gray-500 dark:text-gray-400' }, 'Config default'),
-                m('span', { class: 'text-gray-800 dark:text-gray-100 truncate ml-2', 'data-testid': 'chat-workflow-config-default' },
-                    info && info.chatConfigWorkflow ? info.chatConfigWorkflow.name : 'library standard')
-            ]),
-            m('div', { class: 'px-1 py-1' }, [
-                m('label', { class: 'block text-[11px] text-gray-500 dark:text-gray-400 mb-0.5' }, 'Override for this chat'),
-                m('select', {
-                    class: 'select-field-full text-xs w-full', 'data-testid': 'chat-workflow-override',
+            /// Same entity-selector row as Chat Config / Prompt (features/chat.js configRow).
+            m('div', { class: 'flex items-center gap-1' }, [
+                m('button', {
+                    type: 'button',
+                    class: 'flex-1 min-w-0 flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800 text-left',
+                    title: 'Change the workflow this chat runs (' + (name || 'None') + ')',
                     disabled: state.saving,
-                    onfocus: () => { if (!state.options) loadOptions(); },
-                    onmousedown: () => { if (!state.options) loadOptions(); },
-                    onchange: e => setOverride(oid, e.target.value)
+                    'data-testid': 'chat-workflow-pick',
+                    onclick: function (e) { e.stopPropagation(); pickWorkflow(oid); }
                 }, [
-                    m('option', { value: '', selected: !override }, '(use the chat config\'s workflow)'),
-                    (state.options || (info && info.session ? [Object.assign({ folder: '' }, info.session)] : [])).map(o =>
-                        m('option', { value: o.objectId, selected: o.objectId === override }, o.name + (o.folder === '/Library/Workflows' ? ' (library)' : '')))
-                ])
+                    m('span', { class: 'material-symbols-outlined text-gray-400', style: 'font-size:18px' }, 'account_tree'),
+                    m('span', { class: 'min-w-0 flex-1' }, [
+                        m('span', { class: 'block text-[11px] text-gray-500 dark:text-gray-400' }, 'Workflow' + (sub ? ' (' + sub + ')' : '')),
+                        m('span', { class: 'block text-sm text-gray-800 dark:text-gray-100 truncate', 'data-testid': 'chat-workflow-resolved' }, name || 'None')
+                    ]),
+                    m('span', { class: 'material-symbols-outlined text-gray-400', style: 'font-size:16px' }, 'chevron_right')
+                ]),
+                override ? m('button', {
+                    type: 'button', class: 'p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400',
+                    title: 'Use the chat config\'s workflow again', 'data-testid': 'chat-workflow-clear', disabled: state.saving,
+                    onclick: function (e) { e.stopPropagation(); setOverride(oid, null); }
+                }, m('span', { class: 'material-symbols-outlined', style: 'font-size:18px' }, 'close')) : null
             ]),
             m('div', { class: 'flex gap-3 px-1 py-1 text-xs' }, [
+                resolved ? m('a', { href: '#!/chat/workflow/' + resolved.objectId, class: 'text-blue-600 hover:underline', 'data-testid': 'chat-workflow-open' }, 'Open') : null,
                 m('a', { href: '#!/chat/workflows', class: 'text-blue-600 hover:underline', 'data-testid': 'chat-workflow-manage' }, 'Manage workflows'),
                 info && info.instance ? m('button', { class: 'text-blue-600 hover:underline', 'data-testid': 'chat-workflow-reset', onclick: () => resetState(oid) }, 'Reset step state') : null
             ])

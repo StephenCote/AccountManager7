@@ -355,13 +355,15 @@ const ObjectPicker = {
         let typeMap = {
             chatConfig: "olio.llm.chatConfig",
             promptConfig: "olio.llm.promptConfig",
-            promptTemplate: "olio.llm.promptTemplate"
+            promptTemplate: "olio.llm.promptTemplate",
+            workflow: "olio.llm.workflow"
         };
         // Backend library dir endpoint uses different names than frontend
         let dirTypeMap = {
             chatConfig: "chat",
             promptConfig: "prompt",
-            promptTemplate: "promptTemplate"
+            promptTemplate: "promptTemplate",
+            workflow: "workflow"
         };
         let modelType = typeMap[opts.libraryType];
         if (!modelType) {

@@ -103,6 +103,10 @@ export function stepParamForm(descriptor) {
             if (typeof def.max === 'number') fv.field.maxValue = def.max;
         } else if (def.type === 'text') {
             fv.format = 'textarea';
+        } else if (def.type === 'object') {
+            /// An objectId of def.baseModel (e.g. policy.run's policy): an entity picker.
+            fv.format = 'object';
+            fv.field.baseModel = def.baseModel;
         } else {
             fv.format = 'text';
         }

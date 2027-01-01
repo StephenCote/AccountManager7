@@ -10,5 +10,10 @@ public interface IWorkflowStep {
 	default void configure(TurnContext ctx, StepInstance step, boolean active) {
 	}
 
+	/// Step-specific validation after the generic param / reference checks (validate and every turn). Add problems to
+	/// `errors`; reads are as `user` (null = no reads, e.g. the shipped definition in a DIRECT turn).
+	default void validate(org.cote.accountmanager.record.BaseRecord user, StepInstance step, java.util.List<String> errors) {
+	}
+
 	StepResult execute(TurnContext ctx, StepInstance step) throws Exception;
 }

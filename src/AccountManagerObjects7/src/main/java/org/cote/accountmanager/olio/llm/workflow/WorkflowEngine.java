@@ -246,6 +246,7 @@ public final class WorkflowEngine {
 					if (si.promptTemplate == null) si.errors.add("promptTemplate " + si.promptTemplateRef + " is not readable by this user");
 				}
 			}
+			si.impl.validate(user, si, si.errors);
 			out.add(si);
 		}
 		out.sort(Comparator.comparingInt(StepInstance::getOrdinal));
@@ -471,6 +472,7 @@ public final class WorkflowEngine {
 		}
 		/// configure every registered step type the workflow does NOT contain too, so an absent memory step turns its
 		/// feature off rather than leaving the Chat's defaults on.
+		if (ctx.getChat() != null) ctx.getChat().clearTurnPolicies();
 		Set<String> present = new HashSet<>();
 		for (StepInstance si : steps) {
 			if (si.impl != null) {

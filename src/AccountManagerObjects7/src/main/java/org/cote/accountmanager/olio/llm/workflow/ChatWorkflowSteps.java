@@ -24,9 +24,14 @@ import org.cote.accountmanager.olio.llm.OpenAIResponse;
 import org.cote.accountmanager.olio.llm.PromptBuilderContext;
 import org.cote.accountmanager.olio.llm.PromptUtil;
 import org.cote.accountmanager.olio.llm.TemplatePatternEnumType;
+import org.cote.accountmanager.io.Query;
+import org.cote.accountmanager.io.QueryUtil;
+import org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator;
 import org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator.PolicyEvaluationResult;
+import org.cote.accountmanager.olio.llm.policy.TurnPolicy;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
+import org.cote.accountmanager.schema.ModelNames;
 
 /// The built-in chat workflow steps (ChatWorkflowDesign §4.3). Each wraps one stage of the pre-workflow Chat turn
 /// (Chat.turn* and the POST flushes), so the shipped `standard` workflow reproduces the old continueChat /
@@ -52,6 +57,8 @@ public final class ChatWorkflowSteps {
 	public static final String SLOT_TIMELINE = "memory.timeline";
 	public static final String SLOT_WIRE = "prompt.wire";
 	public static final String SLOT_POLICY = "policy.result";
+	/// policy.run writes its result to SLOT_POLICY_RUN + its step key.
+	public static final String SLOT_POLICY_RUN = "policy.result.";
 
 	public static final String CAT_INPUT = "Input";
 	public static final String CAT_MEMORY = "Memory";
@@ -77,6 +84,7 @@ public final class ChatWorkflowSteps {
 			WorkflowStepRegistry.register(new PromptCompose());
 			WorkflowStepRegistry.register(new LlmGenerate());
 			WorkflowStepRegistry.register(new PolicyEvaluate());
+			WorkflowStepRegistry.register(new PolicyRun());
 			WorkflowStepRegistry.register(new SessionSave());
 			WorkflowStepRegistry.register(new MemoryRelationship());
 			WorkflowStepRegistry.register(new MemoryTimeline());
@@ -393,6 +401,79 @@ public final class ChatWorkflowSteps {
 				return StepResult.done().detail("permitted", false).detail("summary", res.getViolationSummary());
 			}
 			return StepResult.done().detail("permitted", true);
+		}
+	}
+
+	/// Runs one explicitly named policy on the reply (UAT 5), independent of the chatConfig's policy: a shipped policy
+	/// template (olio/llm/policy.<name>.json) or a policy.policy the chat user can read. Evaluated the same way as the
+	/// chatConfig's policy: during streaming (Chat's mid-stream check) and on the finished reply. Reports only; auto-tuning
+	/// stays with policy.evaluate, which tunes the chatConfig's own prompt.
+	static final class PolicyRun implements IWorkflowStep {
+		private final StepDescriptor d = new StepDescriptor("policy.run", "Run policy", CAT_POLICY, WorkflowEngine.PHASE_POST,
+			"Evaluates the reply against one named policy (a policy record or a policy template), whether or not the chatConfig uses it. Reports a violation; does not auto-tune.")
+			.param(ParamDef.of("policy", ParamDef.T_OBJECT, "Policy", "", "The policy record to run (read as the chat user).").model(ModelNames.MODEL_POLICY))
+			.param(ParamDef.of("policyTemplate", ParamDef.T_STRING, "Policy template", "", "Or a shipped policy template name (olio/llm/policy.<name>.json), e.g. rpg."));
+		@Override public StepDescriptor descriptor() { return d; }
+
+		@Override public void validate(BaseRecord user, StepInstance step, List<String> errors) {
+			String oid = step.stringParam("policy");
+			String tmpl = step.stringParam("policyTemplate");
+			boolean hasOid = oid != null && !oid.isBlank();
+			boolean hasTmpl = tmpl != null && !tmpl.isBlank();
+			if (hasOid == hasTmpl) {
+				errors.add("policy.run: set exactly one of policy or policyTemplate");
+				return;
+			}
+			if (hasTmpl && !ResponsePolicyEvaluator.templateExists(tmpl.trim())) {
+				errors.add("policy.run: policy template " + tmpl.trim() + " does not exist");
+			}
+			if (hasOid && user != null && readPolicy(user, oid.trim()) == null) {
+				errors.add("policy.run: policy " + oid.trim() + " is not readable by this user");
+			}
+		}
+
+		@Override public void configure(TurnContext ctx, StepInstance step, boolean active) {
+			if (!active || ctx.getChat() == null) return;
+			String oid = step.stringParam("policy");
+			String tmpl = step.stringParam("policyTemplate");
+			if (tmpl != null && !tmpl.isBlank()) {
+				ctx.getChat().addTurnPolicy(new TurnPolicy(step.getKey(), tmpl, null));
+			}
+			else if (oid != null && !oid.isBlank() && ctx.getUser() != null) {
+				BaseRecord rec = readPolicy(ctx.getUser(), oid.trim());
+				if (rec != null) ctx.getChat().addTurnPolicy(new TurnPolicy(step.getKey(), null, rec));
+				else logger.warn("policy.run " + step.getKey() + ": policy " + oid + " is not readable");
+			}
+		}
+
+		/// The policy as the user through the AccessClient (PBAC decides), fully planned for the policy evaluator.
+		static BaseRecord readPolicy(BaseRecord user, String objectId) {
+			Query q = QueryUtil.createQuery(ModelNames.MODEL_POLICY, FieldNames.FIELD_OBJECT_ID, objectId);
+			q.field(FieldNames.FIELD_ORGANIZATION_ID, (long) user.get(FieldNames.FIELD_ORGANIZATION_ID));
+			q.planMost(true);
+			q.setCache(false);
+			return IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		}
+
+		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
+			Chat chat = ctx.getChat();
+			TurnPolicy tp = null;
+			for (TurnPolicy t : chat.getTurnPolicies()) {
+				if (step.getKey().equals(t.getKey())) { tp = t; break; }
+			}
+			if (tp == null) return StepResult.done().detail("policy", "none");
+			boolean stream = isStream(ctx);
+			PolicyEvaluationResult mid = stream ? chat.getMidStreamTurnViolation(step.getKey()) : null;
+			PolicyEvaluationResult res = (mid != null) ? mid : chat.evaluateTurnPolicy(tp, ctx.getRequest(), ctx.getResponse());
+			if (res == null) return StepResult.done().detail("policy", tp.getLabel()).detail("result", "none");
+			ctx.put(SLOT_POLICY_RUN + step.getKey(), res);
+			StepResult r = StepResult.done().detail("policy", tp.getLabel()).detail("permitted", res.isPermitted());
+			if (mid != null) r.detail("midStream", true);
+			if (!res.isPermitted()) {
+				if (stream && ctx.getTransport() != null) ctx.getTransport().onPolicyViolation(ctx.getRequest(), ctx.getResponse(), res);
+				r.detail("summary", res.getViolationSummary());
+			}
+			return r;
 		}
 	}
 

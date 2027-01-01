@@ -1,11 +1,11 @@
 /**
  * Chat Workflow end to end (ChatWorkflowDesign §8, deployed stack), as the SHARED TEST USER (never admin):
  *
- *   1. Chat Workflows list → New workflow in ~/Chat/Workflows/Test (UI dialog).
+ *   1. Chat Workflows list → New workflow in ~/Chat/Workflows (UI dialog).
  *   2. Editor: change the memory.recall step params (memoryBudget 321, memoryRecallMinSimilarity 0.6) and the
  *      prompt.compose params (extraTokens {"wfToken":"ZEBRA-42"}) through the catalog-generated step forms; Save.
  *   3. The chat config form shows the Workflow picker (General tab); attach the workflow to the session through the
- *      chat Settings tab "Override for this chat" picker (UI).
+ *      chat Settings tab Workflow entity-selector row (ObjectPicker; UAT 2), then clear and re-pick the override.
  *   4. Send one real turn (POST /rest/chat/text, buffer mode — the Docker WebSocket is stubbed, see troubleshooting.md).
  *   5. The trace (GET /rest/chat/workflow/session/{oid}) and the LLM Debug "Workflow trace" in the UI show the turn ran
  *      the attached workflow with the edited params.
@@ -86,12 +86,12 @@ test.describe('Chat Workflow — create, edit params, attach, real turn, trace',
         page.on('pageerror', (e) => console.log('[pageerror] ' + e.message));
         await login(page, { user: creds.testUserName, password: creds.testPassword });
 
-        // 1. List → New workflow in ~/Chat/Workflows/Test.
+        // 1. List → New workflow in ~/Chat/Workflows (where the Settings-tab picker opens).
         await page.goto('/#!/chat/workflows');
         await expect(page.locator('[data-testid="wf-list"]')).toBeVisible({ timeout: 20000 });
         await page.locator('[data-testid="wf-new"]').click();
         await page.locator('[data-testid="wf-name-input"]').fill(wfName);
-        await page.locator('[data-testid="wf-group-input"]').fill('~/Chat/Workflows/Test');
+        await page.locator('[data-testid="wf-group-input"]').fill('~/Chat/Workflows');
         await page.locator('[data-testid="wf-name-confirm"]').click();
         await page.waitForURL(/#!\/chat\/workflow\/[0-9a-f-]+/, { timeout: 20000 });
         wfOid = page.url().split('/chat/workflow/')[1];
@@ -121,7 +121,7 @@ test.describe('Chat Workflow — create, edit params, attach, real turn, trace',
         const ctx = await apiCtx(creds);
         try {
             const full = await (await ctx.get(REST + '/model/olio.llm.workflow/' + wfOid + '/full')).json();
-            expect(String(full.groupPath)).toMatch(/\/Chat\/Workflows\/Test$/);
+            expect(String(full.groupPath)).toMatch(/\/Chat\/Workflows$/);
             const recallP = JSON.parse(stepOf(full, 'memory.recall').params || '{}');
             const composeP = JSON.parse(stepOf(full, 'prompt.compose').params || '{}');
             console.log('[chatWorkflow] saved recall=' + JSON.stringify(recallP) + ' compose=' + JSON.stringify(composeP));
@@ -165,12 +165,30 @@ test.describe('Chat Workflow — create, edit params, attach, real turn, trace',
             await page.locator('[data-testid="chat-panel-tab-settings"]').click();
             const settings = page.locator('[data-testid="chat-workflow-settings"]');
             await expect(settings).toBeVisible({ timeout: 20000 });
-            const override = settings.locator('[data-testid="chat-workflow-override"]');
-            await override.focus();
-            await expect(override.locator('option', { hasText: wfName })).toHaveCount(1, { timeout: 20000 });
-            await override.selectOption({ label: wfName });
-            await expect(settings.locator('[data-testid="chat-workflow-resolved"]')).toContainText(wfName, { timeout: 20000 });
-            await expect(settings.locator('[data-testid="chat-workflow-resolved"]')).toContainText('this chat');
+            const resolvedEl = settings.locator('[data-testid="chat-workflow-resolved"]');
+            const pickRow = settings.locator('[data-testid="chat-workflow-pick"]');
+            /// The row names the workflow in use before any override (the library default or the config's).
+            await expect(resolvedEl).not.toHaveText(/^(None|…)$/, { timeout: 20000 });
+            console.log('[chatWorkflow] settings row before override: ' + (await pickRow.innerText()).replace(/\s+/g, ' '));
+            async function pickWf() {
+                await pickRow.click();
+                const modal = page.locator('div.fixed.inset-0').filter({ has: page.locator('h3') }).last();
+                await expect(modal).toBeVisible({ timeout: 15000 });
+                const row = modal.locator('tr.tabular-row').filter({ hasText: wfName }).first();
+                await expect(row, 'workflow listed in the picker').toBeVisible({ timeout: 20000 });
+                await row.click();
+                await modal.locator('button:has(span:text("check"))').click();
+                await expect(modal).not.toBeVisible({ timeout: 5000 });
+                await expect(resolvedEl).toHaveText(wfName, { timeout: 20000 });
+                await expect(pickRow).toContainText('this chat');
+            }
+            await pickWf();
+            /// Clear drops the override back to the config's / library workflow; then pick again for the turn.
+            await settings.locator('[data-testid="chat-workflow-clear"]').click();
+            await expect(resolvedEl).not.toHaveText(wfName, { timeout: 20000 });
+            await expect(settings.locator('[data-testid="chat-workflow-clear"]')).toHaveCount(0);
+            console.log('[chatWorkflow] settings row after clear: ' + (await pickRow.innerText()).replace(/\s+/g, ' '));
+            await pickWf();
 
             // 4. One real turn.
             const turn = await ctx.post(REST + '/chat/text', { timeout: 400000,

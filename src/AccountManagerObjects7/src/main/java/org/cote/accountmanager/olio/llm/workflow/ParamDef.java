@@ -18,6 +18,9 @@ public final class ParamDef {
 	public static final String T_TEXT = "text";
 	/// One of `options`.
 	public static final String T_ENUM = "enum";
+	/// A record reference by objectId (`baseModel` says which model); the editor renders the entity picker.
+	public static final String T_OBJECT = "object";
+	private static final java.util.regex.Pattern OBJECT_ID = java.util.regex.Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
 	private final String name;
 	private final String type;
@@ -27,6 +30,7 @@ public final class ParamDef {
 	private Double min = null;
 	private Double max = null;
 	private List<String> options = new ArrayList<>();
+	private String baseModel = null;
 
 	public ParamDef(String name, String type, String label, Object defaultValue, String description) {
 		this.name = name;
@@ -51,6 +55,13 @@ public final class ParamDef {
 		return this;
 	}
 
+	/// For T_OBJECT: the model the objectId refers to.
+	public ParamDef model(String model) {
+		this.baseModel = model;
+		return this;
+	}
+
+	public String getBaseModel() { return baseModel; }
 	public String getName() { return name; }
 	public String getType() { return type; }
 	public String getLabel() { return label; }
@@ -79,6 +90,10 @@ public final class ParamDef {
 						if (!s.equals("true") && !s.equals("false")) return name + ": expected true or false";
 						v = Boolean.valueOf(s);
 					}
+					break;
+				case T_OBJECT:
+					v = raw.toString().trim();
+					if (!((String) v).isEmpty() && !OBJECT_ID.matcher((String) v).matches()) return name + ": expected an objectId";
 					break;
 				case T_ENUM:
 					v = raw.toString();
@@ -114,6 +129,7 @@ public final class ParamDef {
 		if (min != null) m.put("min", min);
 		if (max != null) m.put("max", max);
 		if (!options.isEmpty()) m.put("limit", options);
+		if (baseModel != null) m.put("baseModel", baseModel);
 		return m;
 	}
 }

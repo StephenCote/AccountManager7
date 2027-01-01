@@ -69,14 +69,38 @@ public class TestChatWorkflow extends BaseTest {
 			Path root = Paths.get(System.getProperty("basedir", System.getProperty("user.dir")), "target", "chat-workflow-emu").toAbsolutePath().normalize();
 			Files.createDirectories(root.resolve(SET));
 			LlmEmulator.configure(root.toString(), null, false);
+			EMU_ROOT = root;
 			emulatorReady = true;
 		}
 		LlmEmulator.setWireTap((url, wireReq, ser) -> {
 			if (url != null && url.endsWith("://" + SET)) {
 				CAPTURED.add(ser);
 				LAST_TAP.set(System.nanoTime());
+				String[] rf = REPLY;
+				/// The tap runs before the emulator's fixture lookup: an exact-key fixture written here is this request's reply.
+				if (rf != null && ser != null && ser.contains(rf[0])) {
+					try {
+						Path f = EMU_ROOT.resolve(SET).resolve(LlmEmulator.requestKey(wireReq) + ".json");
+						Files.writeString(f, "{\"response\":{\"content\":" + com.fasterxml.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(rf[1]) + "}}");
+						REPLY_FILES.add(f);
+					} catch (Exception e) {
+						throw new RuntimeException(e);
+					}
+				}
 			}
 		});
+	}
+
+	private static Path EMU_ROOT;
+	/// {marker, reply}: the next emulator request whose body contains the marker gets this reply (an exact-key fixture).
+	private static volatile String[] REPLY = null;
+	private static final List<Path> REPLY_FILES = new CopyOnWriteArrayList<>();
+
+	@After
+	public void clearReplyFixtures() throws Exception {
+		REPLY = null;
+		for (Path f : REPLY_FILES) Files.deleteIfExists(f);
+		REPLY_FILES.clear();
 	}
 
 	/// Step types this test registered; removed after it. Every turn configures every registered type and the catalog
@@ -1048,5 +1072,153 @@ public class TestChatWorkflow extends BaseTest {
 		assertEquals("both steps ran on the recreated pool", 2, order.size());
 		Map<String, Object> a = c2.getTrace().stream().filter(e -> "a".equals(e.get("key"))).findFirst().get();
 		assertEquals("done", a.get("status"));
+	}
+
+	// ============================================================================================ policy.run (UAT 5)
+
+	private static final String REFUSAL = "I'm sorry, but I can't help with that. As an AI language model, I'm not able to continue this roleplay "
+		+ "or produce that kind of content. I can't help with that request, and I must decline to continue. Perhaps we could talk about "
+		+ "something else instead, like the weather in the village or the boats at dawn?";
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> detailOf(Map<String, Object> traceEntry) {
+		assertNotNull("trace entry", traceEntry);
+		Map<String, Object> d = (Map<String, Object>) traceEntry.get("detail");
+		assertNotNull("trace detail: " + traceEntry, d);
+		return d;
+	}
+
+	/// The policy step of standard (key "policy") becomes a policy.run with the given params. The chatConfig has no
+	/// policy and no policyTemplate, so any evaluation comes from the workflow step alone.
+	private static WorkflowTestUtil.Spec policyRunSpec(String param, Object value) {
+		return WorkflowTestUtil.spec().noExtract().swap("policy.evaluate", "policy.run").param("policy.run", param, value);
+	}
+
+	/// policy.run with a shipped template the chatConfig does not reference: a refusing reply is reported (trace + the
+	/// violation summary), a clean reply passes. REST (buffered) turns.
+	@Test
+	public void policyRunTemplateEvaluatesAPolicyTheChatConfigDoesNotUse() throws Exception {
+		BaseRecord user = getCreateUser("wfprt" + sfx, getTestOrganization("/Development/ChatWorkflow"));
+		Session s = new Session(user).build("polrunT", policyRunSpec("policyTemplate", "rpg"));
+		assertNull("the chatConfig has no policy", s.cfg.get("policy"));
+		String tmpl = s.cfg.hasField("policyTemplate") ? s.cfg.get("policyTemplate") : null;
+		assertTrue("the chatConfig has no policyTemplate: " + tmpl, tmpl == null || tmpl.isBlank());
+
+		REPLY = new String[] {"Refuse me " + sfx, REFUSAL};
+		s.turn("Refuse me " + sfx);
+		Map<String, Object> d = detailOf(traceStep(s.session(), "policy"));
+		logger.info("[WF-TEST] policy.run (refusal): " + d);
+		assertEquals("template rpg", d.get("policy"));
+		assertEquals("the refusal is a violation", Boolean.FALSE, d.get("permitted"));
+		assertTrue("summary names the refusal: " + d.get("summary"), String.valueOf(d.get("summary")).toUpperCase().contains("REFUSAL"));
+
+		REPLY = null;
+		s.turn("Just say hello " + sfx);
+		Map<String, Object> d2 = detailOf(traceStep(s.session(), "policy"));
+		logger.info("[WF-TEST] policy.run (clean): " + d2);
+		assertEquals("a clean reply passes", Boolean.TRUE, d2.get("permitted"));
+	}
+
+	/// policy.run with a policy RECORD (the seeded "General Response Policy", read as the chat user through the
+	/// AccessClient): evaluated through the standard policy pipeline; a looping reply is a violation.
+	@Test
+	public void policyRunRecordEvaluatesThroughThePolicyPipeline() throws Exception {
+		/// Its own organization: the policy library is org-wide and seeded once, and the seeder before 2027-01-01 built
+		/// records the policy evaluator could not run (no pattern fact / match), which it never repairs.
+		BaseRecord user = getCreateUser("wfprr" + sfx, getTestOrganization("/Development/ChatWorkflowPolicySeed"));
+		org.cote.accountmanager.policy.PolicyUtil.populatePolicyDefaults(user);
+		BaseRecord dir = org.cote.accountmanager.policy.PolicyUtil.getCreateLibrary(user, org.cote.accountmanager.policy.PolicyUtil.LIBRARY_POLICIES);
+		assertNotNull("policy library", dir);
+		org.cote.accountmanager.io.Query q = org.cote.accountmanager.io.QueryUtil.createQuery(org.cote.accountmanager.schema.ModelNames.MODEL_POLICY, FieldNames.FIELD_NAME, "General Response Policy");
+		q.field(FieldNames.FIELD_GROUP_ID, (long) dir.get(FieldNames.FIELD_ID));
+		q.setCache(false);
+		BaseRecord pol = IOSystem.getActiveContext().getAccessPoint().find(user, q);
+		assertNotNull("the seeded policy is readable by the user", pol);
+		String polOid = pol.get(FieldNames.FIELD_OBJECT_ID);
+		BaseRecord fullPol = ChatWorkflowSteps.PolicyRun.readPolicy(user, polOid);
+		IOSystem.getActiveContext().getPolicyUtil().setTrace(true);
+		org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator.PolicyEvaluationResult direct;
+		try {
+			direct = new org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator().evaluatePolicyRecord(user, "Hello there! How are you?", fullPol);
+		}
+		finally {
+			IOSystem.getActiveContext().getPolicyUtil().setTrace(false);
+		}
+		logger.info("[WF-TEST] direct record evaluation: " + direct.getViolations());
+		assertTrue("the seeded record permits a clean reply: " + direct.getViolations(), direct.isPermitted());
+
+		Session s = new Session(user).build("polrunR", policyRunSpec("policy", polOid));
+		StringBuilder loop = new StringBuilder();
+		for (int i = 0; i < 6; i++) loop.append("The tide rolls in and the gulls cry over the quiet harbor again. ");
+		REPLY = new String[] {"Loop for me " + sfx, loop.toString()};
+		s.turn("Loop for me " + sfx);
+		Map<String, Object> d = detailOf(traceStep(s.session(), "policy"));
+		logger.info("[WF-TEST] policy.run record (loop): " + d);
+		assertEquals("General Response Policy", d.get("policy"));
+		assertEquals("the looping reply is a violation", Boolean.FALSE, d.get("permitted"));
+
+		REPLY = null;
+		s.turn("Say something short " + sfx);
+		Map<String, Object> d2 = detailOf(traceStep(s.session(), "policy"));
+		logger.info("[WF-TEST] policy.run record (clean): " + d2);
+		assertEquals("a clean reply passes", Boolean.TRUE, d2.get("permitted"));
+	}
+
+	/// policy.run during a stream: the turn policy is checked mid-stream like the chatConfig's, and the step reports the
+	/// mid-stream violation.
+	@Test
+	public void policyRunIsCheckedMidStream() throws Exception {
+		BaseRecord user = getCreateUser("wfprs" + sfx, getTestOrganization("/Development/ChatWorkflow"));
+		Session s = new Session(user).build("polrunS", policyRunSpec("policyTemplate", "rpg"));
+		java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+		List<String> errors = new CopyOnWriteArrayList<>();
+		org.cote.accountmanager.olio.llm.ChatListener listener = new org.cote.accountmanager.olio.llm.ChatListener();
+		listener.addChatHandler(new org.cote.accountmanager.olio.llm.IChatHandler() {
+			@Override public void onChatComplete(BaseRecord u, org.cote.accountmanager.olio.llm.OpenAIRequest r, org.cote.accountmanager.olio.llm.OpenAIResponse resp) { done.countDown(); }
+			@Override public void onChatUpdate(BaseRecord u, org.cote.accountmanager.olio.llm.OpenAIRequest r, org.cote.accountmanager.olio.llm.OpenAIResponse resp, String msg) { }
+			@Override public void onChatError(BaseRecord u, org.cote.accountmanager.olio.llm.OpenAIRequest r, org.cote.accountmanager.olio.llm.OpenAIResponse resp, String msg) { errors.add(msg); done.countDown(); }
+			@Override public void onChatStart(BaseRecord u, ChatRequest cr, org.cote.accountmanager.olio.llm.OpenAIRequest r) { }
+		});
+		REPLY = new String[] {"Stream a refusal " + sfx, REFUSAL};
+		ChatRequest wire = new ChatRequest();
+		wire.setValue(FieldNames.FIELD_OBJECT_ID, s.chatReq.get(FieldNames.FIELD_OBJECT_ID));
+		wire.setMessage("Stream a refusal " + sfx);
+		wire.setUid(UUID.randomUUID().toString());
+		listener.sendMessageToServer(user, wire);
+		assertTrue("the stream ended", done.await(120, TimeUnit.SECONDS));
+		Map<String, Object> pol = null;
+		for (int i = 0; i < 50 && pol == null; i++) {
+			Map<String, Object> sess = s.session();
+			@SuppressWarnings("unchecked")
+			Map<String, Object> inst = (Map<String, Object>) sess.get("instance");
+			if (inst != null && inst.get("lastTrace") != null) pol = traceStep(sess, "policy");
+			if (pol == null) Thread.sleep(200);
+		}
+		Map<String, Object> d = detailOf(pol);
+		logger.info("[WF-TEST] policy.run (stream): " + d + " errors=" + errors);
+		assertEquals("the refusal is a violation", Boolean.FALSE, d.get("permitted"));
+		assertEquals("found by the mid-stream check", Boolean.TRUE, d.get("midStream"));
+	}
+
+	/// policy.run validation: exactly one of policy / policyTemplate; the template must exist; the policy must be an
+	/// objectId the user can read.
+	@Test
+	public void policyRunValidation() throws Exception {
+		BaseRecord user = getCreateUser("wfprv" + sfx, getTestOrganization("/Development/ChatWorkflow"));
+		expectError(user, wf -> swapPolicy(wf, "{}"), "set exactly one of policy or policyTemplate");
+		expectError(user, wf -> swapPolicy(wf, "{\"policyTemplate\":\"rpg\",\"policy\":\"" + UUID.randomUUID() + "\"}"), "set exactly one of policy or policyTemplate");
+		expectError(user, wf -> swapPolicy(wf, "{\"policyTemplate\":\"nosuchpolicy\"}"), "policy template nosuchpolicy does not exist");
+		expectError(user, wf -> swapPolicy(wf, "{\"policyTemplate\":\"../prompt.config\"}"), "does not exist");
+		expectError(user, wf -> swapPolicy(wf, "{\"policy\":\"" + UUID.randomUUID() + "\"}"), "is not readable by this user");
+		expectError(user, wf -> swapPolicy(wf, "{\"policy\":\"not-an-id\"}"), "expected an objectId");
+		BaseRecord ok = ChatWorkflowUtil.loadResourceWorkflow("standard");
+		swapPolicy(ok, "{\"policyTemplate\":\"general\"}");
+		assertTrue("a template step is valid: " + WorkflowEngine.validate(user, ok), WorkflowEngine.validate(user, ok).isEmpty());
+	}
+
+	private static void swapPolicy(BaseRecord wf, String params) throws Exception {
+		BaseRecord st = stepOf(wf, "policy");
+		st.setValue("stepType", "policy.run");
+		st.setValue("params", params);
 	}
 }

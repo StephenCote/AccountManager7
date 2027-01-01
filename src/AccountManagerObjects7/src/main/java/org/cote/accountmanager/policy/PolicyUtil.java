@@ -59,6 +59,7 @@ import org.cote.accountmanager.schema.ModelNames;
 import org.cote.accountmanager.schema.ModelSchema;
 import org.cote.accountmanager.schema.type.FactEnumType;
 import org.cote.accountmanager.schema.type.GroupEnumType;
+import org.cote.accountmanager.schema.type.PatternEnumType;
 import org.cote.accountmanager.schema.type.PolicyResponseEnumType;
 import org.cote.accountmanager.schema.type.SystemPermissionEnumType;
 import org.cote.accountmanager.security.AuthorizationUtil;
@@ -1452,58 +1453,57 @@ public class PolicyUtil {
 				return;
 			}
 
-			/// Create operation records from template
-			List<BaseRecord> operationRecs = new ArrayList<>();
+			/// Operation records are shared by name across templates (an operation is only its class). Facts and patterns are
+			/// per policy ("<policy> - <op> ..."), because their parameters differ between templates: before 2027-01-01 they
+			/// were shared by op name too, so a later template found them existing, skipped them and got a rule with none of
+			/// them ("General Response Policy" had zero patterns and denied every input; "RPG + Bias" had only its bias four,
+			/// without their operations).
+			List<BaseRecord> patternRecs = new ArrayList<>();
 			if (tpl.has("operations")) {
 				for (com.fasterxml.jackson.databind.JsonNode opNode : tpl.get("operations")) {
 					String opName = opNode.has("name") ? opNode.get("name").asText() : "unnamed";
 					String opClass = opNode.has("operationClass") ? opNode.get("operationClass").asText() : "";
 					String opDesc = opNode.has("description") ? opNode.get("description").asText() : "";
+					String scoped = policyName + " - " + opName;
 
 					BaseRecord op = createLibraryRecord(adminUser, operationDir, ModelNames.MODEL_OPERATION, opName);
 					if (op != null) {
 						op.set("operation", opClass);
 						op.set(FieldNames.FIELD_DESCRIPTION, opDesc);
 						IOSystem.getActiveContext().getAccessPoint().create(adminUser, op);
-						Query oq = QueryUtil.createQuery(ModelNames.MODEL_OPERATION, FieldNames.FIELD_NAME, opName);
-						oq.field(FieldNames.FIELD_GROUP_ID, operationDir.get(FieldNames.FIELD_ID));
-						BaseRecord fetchedOp = IOSystem.getActiveContext().getSearch().findRecord(oq);
-						if (fetchedOp != null) operationRecs.add(fetchedOp);
 					}
-				}
-			}
+					BaseRecord fetchedOp = findLibraryRecord(operationDir, ModelNames.MODEL_OPERATION, opName);
 
-			/// Create a fact for each operation's parameters, then a pattern linking them
-			List<BaseRecord> patternRecs = new ArrayList<>();
-			int opIdx = 0;
-			if (tpl.has("operations")) {
-				for (com.fasterxml.jackson.databind.JsonNode opNode : tpl.get("operations")) {
-					String opName = opNode.has("name") ? opNode.get("name").asText() : "unnamed";
-
-					String factData = "";
-					if (opNode.has("parameters")) {
-						factData = opNode.get("parameters").toString();
-					}
-					BaseRecord fact = createLibraryRecord(adminUser, factDir, ModelNames.MODEL_FACT, opName + " Fact");
+					/// The pattern's match (reference) fact carries the operation's parameters; its fact is a PARAMETER fact the
+					/// evaluator fills with the content under test. Without both, PolicyEvaluator throws "Pattern fact is null"
+					/// and the policy denies every input (hidden until 2027-01-01 while chatConfig policies were matched to a
+					/// template by name instead of being evaluated as records).
+					String factData = opNode.has("parameters") ? opNode.get("parameters").toString() : "";
+					BaseRecord fact = createLibraryRecord(adminUser, factDir, ModelNames.MODEL_FACT, scoped + " Fact");
 					if (fact != null) {
+						fact.set(FieldNames.FIELD_TYPE, FactEnumType.STATIC.toString());
 						if (!factData.isEmpty()) fact.set("factData", factData);
 						fact.set(FieldNames.FIELD_DESCRIPTION, "Parameters for " + opName);
 						IOSystem.getActiveContext().getAccessPoint().create(adminUser, fact);
 					}
+					BaseRecord paramFact = createLibraryRecord(adminUser, factDir, ModelNames.MODEL_FACT, scoped + " Param");
+					if (paramFact != null) {
+						paramFact.set(FieldNames.FIELD_TYPE, FactEnumType.PARAMETER.toString());
+						paramFact.set(FieldNames.FIELD_DESCRIPTION, "Content evaluated by " + opName);
+						IOSystem.getActiveContext().getAccessPoint().create(adminUser, paramFact);
+					}
 
-					BaseRecord pattern = createLibraryRecord(adminUser, patternDir, ModelNames.MODEL_PATTERN, opName + " Pattern");
+					BaseRecord pattern = createLibraryRecord(adminUser, patternDir, ModelNames.MODEL_PATTERN, scoped + " Pattern");
 					if (pattern != null) {
 						pattern.set(FieldNames.FIELD_DESCRIPTION, "Pattern for " + opName);
-						if (opIdx < operationRecs.size()) {
-							pattern.set("operation", operationRecs.get(opIdx));
-						}
+						pattern.set(FieldNames.FIELD_TYPE, PatternEnumType.OPERATION.toString());
+						pattern.set(FieldNames.FIELD_FACT, findLibraryRecord(factDir, ModelNames.MODEL_FACT, scoped + " Param"));
+						pattern.set(FieldNames.FIELD_MATCH, findLibraryRecord(factDir, ModelNames.MODEL_FACT, scoped + " Fact"));
+						if (fetchedOp != null) pattern.set("operation", fetchedOp);
 						IOSystem.getActiveContext().getAccessPoint().create(adminUser, pattern);
-						Query ptq = QueryUtil.createQuery(ModelNames.MODEL_PATTERN, FieldNames.FIELD_NAME, opName + " Pattern");
-						ptq.field(FieldNames.FIELD_GROUP_ID, patternDir.get(FieldNames.FIELD_ID));
-						BaseRecord fetchedPt = IOSystem.getActiveContext().getSearch().findRecord(ptq);
-						if (fetchedPt != null) patternRecs.add(fetchedPt);
 					}
-					opIdx++;
+					BaseRecord fetchedPt = findLibraryRecord(patternDir, ModelNames.MODEL_PATTERN, scoped + " Pattern");
+					if (fetchedPt != null) patternRecs.add(fetchedPt);
 				}
 			}
 
@@ -1546,6 +1546,13 @@ public class PolicyUtil {
 		} catch (Exception e) {
 			logger.error("Failed to create policy from template '" + templateName + "': " + e.getMessage(), e);
 		}
+	}
+
+	private static BaseRecord findLibraryRecord(BaseRecord libDir, String modelName, String name) {
+		Query q = QueryUtil.createQuery(modelName, FieldNames.FIELD_NAME, name);
+		q.field(FieldNames.FIELD_GROUP_ID, libDir.get(FieldNames.FIELD_ID));
+		q.setCache(false);
+		return IOSystem.getActiveContext().getSearch().findRecord(q);
 	}
 
 	private static BaseRecord createLibraryRecord(BaseRecord adminUser, BaseRecord libDir, String modelName, String name) {

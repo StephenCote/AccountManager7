@@ -67,6 +67,7 @@ import org.cote.accountmanager.olio.llm.policy.ResponseComplianceEvaluator;
 import org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator;
 import org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator.PolicyEvaluationResult;
 import org.cote.accountmanager.olio.llm.policy.ResponsePolicyEvaluator.PolicyViolation;
+import org.cote.accountmanager.olio.llm.policy.TurnPolicy;
 
 public class Chat {
 
@@ -577,6 +578,11 @@ public class Chat {
 	private static final int MID_STREAM_CHECK_INTERVAL = 200;
 	private int lastMidStreamCheckLength = 0;
 	private PolicyEvaluationResult midStreamViolation = null;
+	/// Policies a workflow's policy.run steps add to this turn (set in configure, before generation, so the mid-stream
+	/// check covers them too), and their mid-stream violations by step key. The chatConfig's policy stays in
+	/// midStreamViolation. Per-Chat-instance state; the engine clears the list at the start of every turn.
+	private final List<TurnPolicy> turnPolicies = new java.util.concurrent.CopyOnWriteArrayList<>();
+	private final Map<String, PolicyEvaluationResult> midStreamTurnViolations = new java.util.concurrent.ConcurrentHashMap<>();
 
 	/// Tracks whether we have an open `<think>` tag in the accumulated
 	/// content that still needs a closing `</think>` when content arrives.
@@ -1308,16 +1314,12 @@ public class Chat {
 	/// Mid-stream policy evaluation — runs heuristic-only policy checks on partial response content.
 	/// Called periodically from accumulateChunk() during streaming. Does NOT run LLM-based compliance.
 	/// Returns the evaluation result if a violation is found, null if content passes or no policy configured.
+	/// The chatConfig's policy first, then every policy.run turn policy; the first violation is recorded (chatConfig's in
+	/// midStreamViolation, a turn policy's in midStreamTurnViolations under its step key) and returned.
 	private PolicyEvaluationResult evaluateMidStreamPolicy(OpenAIRequest req, OpenAIResponse resp) {
-		if (chatConfig == null || user == null) {
+		if (user == null) {
 			return null;
 		}
-		BaseRecord policyRef = chatConfig.get("policy");
-		String policyTmpl = chatConfig.hasField("policyTemplate") ? chatConfig.get("policyTemplate") : null;
-		if (policyRef == null && (policyTmpl == null || policyTmpl.isEmpty())) {
-			return null;
-		}
-
 		String responseContent = null;
 		BaseRecord msg = resp.get("message");
 		if (msg != null) {
@@ -1326,16 +1328,85 @@ public class Chat {
 		if (responseContent == null || responseContent.isEmpty()) {
 			return null;
 		}
-
 		String reqOid = req != null ? req.get(FieldNames.FIELD_OBJECT_ID) : null;
-		ResponsePolicyEvaluator rpe = new ResponsePolicyEvaluator();
-		PolicyEvaluationResult result = rpe.evaluate(user, responseContent, chatConfig, promptConfig, reqOid);
-		return (result != null && !result.isPermitted()) ? result : null;
+
+		if (chatConfig != null) {
+			BaseRecord policyRef = chatConfig.get("policy");
+			String policyTmpl = chatConfig.hasField("policyTemplate") ? chatConfig.get("policyTemplate") : null;
+			if (policyRef != null || (policyTmpl != null && !policyTmpl.isEmpty())) {
+				ResponsePolicyEvaluator rpe = new ResponsePolicyEvaluator();
+				PolicyEvaluationResult result = rpe.evaluate(user, responseContent, chatConfig, promptConfig, reqOid);
+				if (result != null && !result.isPermitted()) {
+					midStreamViolation = result;
+					return result;
+				}
+			}
+		}
+		for (TurnPolicy tp : turnPolicies) {
+			PolicyEvaluationResult result = tp.evaluate(user, responseContent, chatConfig, reqOid);
+			if (result != null && !result.isPermitted()) {
+				midStreamTurnViolations.put(tp.getKey(), result);
+				return result;
+			}
+		}
+		return null;
 	}
 
 	/// Accessor for mid-stream violation result — used by oncomplete to report pre-detected violations.
 	public PolicyEvaluationResult getMidStreamViolation() {
 		return midStreamViolation;
+	}
+
+	public void clearTurnPolicies() {
+		turnPolicies.clear();
+		midStreamTurnViolations.clear();
+	}
+
+	public void addTurnPolicy(TurnPolicy tp) {
+		if (tp != null) turnPolicies.add(tp);
+	}
+
+	public List<TurnPolicy> getTurnPolicies() {
+		return java.util.Collections.unmodifiableList(turnPolicies);
+	}
+
+	/// The mid-stream violation a policy.run step's policy raised this turn, or null.
+	public PolicyEvaluationResult getMidStreamTurnViolation(String key) {
+		return key != null ? midStreamTurnViolations.get(key) : null;
+	}
+
+	/// Evaluate one turn policy on the finished reply, the same way evaluateResponsePolicy evaluates the chatConfig's
+	/// (same response-content extraction, same listener progress events). Returns null when there is no user.
+	public PolicyEvaluationResult evaluateTurnPolicy(TurnPolicy tp, OpenAIRequest req, OpenAIResponse resp) {
+		if (tp == null || user == null) return null;
+		String responseContent = responseContentOf(resp);
+		if (listener != null) {
+			listener.onEvalProgress(user, req, "policy", "Evaluating policy " + tp.getLabel());
+		}
+		String reqOid = req != null ? req.get(FieldNames.FIELD_OBJECT_ID) : null;
+		PolicyEvaluationResult result = tp.evaluate(user, responseContent, chatConfig, reqOid);
+		if (listener != null) {
+			listener.onEvalProgress(user, req, "policyDone", result != null && !result.isPermitted() ? result.getViolationSummary() : "passed");
+		}
+		if (result != null && !result.isPermitted()) {
+			logger.warn("Policy violation (" + tp.getLabel() + "): " + result.getViolationSummary());
+		}
+		return result;
+	}
+
+	private static String responseContentOf(OpenAIResponse resp) {
+		if (resp == null) return null;
+		String content = null;
+		BaseRecord msg = resp.get("message");
+		if (msg != null) content = msg.get("content");
+		if (content == null) {
+			List<BaseRecord> choices = resp.get("choices");
+			if (choices != null && !choices.isEmpty()) {
+				BaseRecord cmsg = choices.get(0).get("message");
+				if (cmsg != null) content = cmsg.get("content");
+			}
+		}
+		return content;
 	}
 
 	/// Phase 13g: Handle auto-tuning after a policy violation.
@@ -3934,6 +4005,7 @@ public class Chat {
 		/// Reset mid-stream policy tracking for this request
 		lastMidStreamCheckLength = 0;
 		midStreamViolation = null;
+		midStreamTurnViolations.clear();
 		thinkBlockOpen = false;
 		/// This call's finish_reason only — never a stale one from earlier work on a pooled thread.
 		LAST_CALL_FINISH_REASON.remove();
@@ -4905,7 +4977,7 @@ public class Chat {
 
 		/// Mid-stream policy evaluation: check accumulated content at intervals
 		/// Only runs in streaming mode (forwardToClient) and only if no violation already found
-		if (forwardToClient && midStreamViolation == null) {
+		if (forwardToClient && midStreamViolation == null && midStreamTurnViolations.isEmpty()) {
 			BaseRecord msg = aresp.get("message");
 			if (msg != null) {
 				String accumulated = msg.get("content");
@@ -4914,7 +4986,6 @@ public class Chat {
 					lastMidStreamCheckLength = len;
 					PolicyEvaluationResult result = evaluateMidStreamPolicy(req, aresp);
 					if (result != null) {
-						midStreamViolation = result;
 						logger.warn("Mid-stream policy violation at " + len + " chars: " + result.getViolationSummary());
 						if (listener != null) {
 							listener.onEvalProgress(user, req, "midStreamViolation", result.getViolationSummary());

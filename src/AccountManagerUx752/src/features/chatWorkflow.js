@@ -400,18 +400,26 @@ async function loadEditor(objectId) {
 async function resolveRefNames() {
     for (let s of (ed.wf.steps || [])) {
         for (let [ref, type] of [['promptTemplateRef', 'olio.llm.promptTemplate'], ['chatConfigRef', 'olio.llm.chatConfig']]) {
-            let oid = s[ref];
-            if (oid && !ed.refNames[oid]) {
-                try {
-                    let r = await rest('GET', '/model/' + type + '/' + oid);
-                    ed.refNames[oid] = r && r.name ? r.name : oid;
-                } catch (e) {
-                    ed.refNames[oid] = oid + ' (not readable)';
-                }
-            }
+            await resolveRefName(type, s[ref]);
+        }
+        /// Object params (policy.run's policy): an objectId of the param's baseModel.
+        let d = descriptorFor(ed.catalog, s.stepType);
+        let p = parseParams(s);
+        for (let def of (d ? d.params : [])) {
+            if (def.type === 'object' && def.baseModel && p[def.name]) await resolveRefName(def.baseModel, p[def.name]);
         }
     }
     m.redraw();
+}
+
+async function resolveRefName(type, oid) {
+    if (!oid || ed.refNames[oid]) return;
+    try {
+        let r = await rest('GET', '/model/' + type + '/' + oid);
+        ed.refNames[oid] = r && r.name ? r.name : oid;
+    } catch (e) {
+        ed.refNames[oid] = oid + ' (not readable)';
+    }
 }
 
 function markDirty() { ed.dirty = true; }
@@ -637,6 +645,20 @@ function paramControl(step, def, fv, value) {
             return m('input', Object.assign({ type: 'number', class: 'text-field-full text-sm', step: numericStep(def), value: value, disabled: ed.readOnly, oninput: e => set(e.target.value) }, attrs));
         case 'textarea':
             return m('textarea', Object.assign({ class: 'text-field-full text-sm font-mono', rows: 4, value: value == null ? '' : value, disabled: ed.readOnly, oninput: e => set(e.target.value) }, attrs));
+        case 'object':
+            return m('div', Object.assign({ class: 'flex items-center gap-1' }, attrs), [
+                m('span', { class: 'text-sm truncate flex-1', 'data-testid': 'wf-param-object-name' }, value ? (ed.refNames[value] || value) : '(none)'),
+                ed.readOnly ? null : iconBtn('search', 'Pick', () => ObjectPicker.open({
+                    type: fv.field.baseModel, title: 'Pick ' + fv.label,
+                    onSelect: item => {
+                        if (!item || !item.objectId) return;
+                        ed.refNames[item.objectId] = item.name;
+                        set(item.objectId);
+                        m.redraw();
+                    }
+                }), { 'data-testid': 'wf-param-object-pick' }),
+                value && !ed.readOnly ? iconBtn('close', 'Clear', () => set(''), { 'data-testid': 'wf-param-object-clear' }) : null
+            ]);
         default:
             return m('input', Object.assign({ class: 'text-field-full text-sm', value: value == null ? '' : value, disabled: ed.readOnly, oninput: e => set(e.target.value) }, attrs));
     }
@@ -837,14 +859,5 @@ export const workflowRoutes = {
         view: function () { return shell(m('div', { class: 'flex-1 min-w-0', style: 'height:calc(100vh - 120px)' }, m(WorkflowEditorView))); }
     }
 };
-
-/// For the chat Settings tab: list the workflows a user can pick (own folders, any depth the list shows, + library).
-export async function listPickableWorkflows() {
-    let out = [];
-    for (let f of await workflowFolders()) {
-        if (f.group) (await listWorkflows(f.group)).forEach(r => out.push(Object.assign({ folder: f.path }, r)));
-    }
-    return out;
-}
 
 export { rest as workflowRest };

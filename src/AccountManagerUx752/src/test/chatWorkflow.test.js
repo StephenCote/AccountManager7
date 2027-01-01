@@ -43,7 +43,11 @@ const CATALOG = {
             { name: 'memoryExtractionEvery', type: 'int', label: 'Every N turns', default: 5, min: 1, max: 1000 }
         ] },
         { type: 'memory.interaction', label: 'Interaction', category: 'memory', defaultPhase: 'post', phases: ['post'], params: [] },
-        { type: 'session.title', label: 'Title', category: 'session', defaultPhase: 'post', phases: ['post'], params: [] }
+        { type: 'session.title', label: 'Title', category: 'session', defaultPhase: 'post', phases: ['post'], params: [] },
+        { type: 'policy.run', label: 'Run policy', category: 'Policy', defaultPhase: 'post', phases: ['post'], params: [
+            { name: 'policy', type: 'object', label: 'Policy', default: '', baseModel: 'policy.policy' },
+            { name: 'policyTemplate', type: 'string', label: 'Policy template', default: '' }
+        ] }
     ]
 };
 const desc = t => CATALOG.steps.find(d => d.type === t);
@@ -57,6 +61,10 @@ describe('step param forms from the catalog (formDef shape)', () => {
         expect(f.fields.memoryInjectionStyle).toMatchObject({ format: 'select', field: { limit: ['systemSection', 'mcp'] } });
         expect(f.fields.memoryRecallInSystemPrompt.format).toBe('checkbox');
         expect(stepParamForm(desc('prompt.compose')).fields.extraTokens.format).toBe('textarea');
+        let pr = stepParamForm(desc('policy.run'));
+        expect(pr.fields.policy).toMatchObject({ format: 'object', field: { type: 'object', baseModel: 'policy.policy', default: '' } });
+        expect(pr.fields.policyTemplate.format).toBe('text');
+        expect(coerceParam(desc('policy.run').params[0], null)).toBe('');
     });
 
     it('coerces form values to the declared type and falls back to the default on blank', () => {
