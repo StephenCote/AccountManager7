@@ -4578,3 +4578,19 @@ Three things, in the order they surfaced (`scratch/query-sort/pw-chat-live-1.log
 2. **Implied / inherited read.** A citation is readable if the chat it came from is readable; if it is not, that is a warning or a missing-authZ finding, not a silent per-hit drop.
 
 Whoever picks this up should start from those, not from adding another group subquery like KI-119's `findInReferenceGroup` (which works, but is the same per-feature special case). Do not start without Stephen's go.
+
+### KI-123. Chat memory / interaction sharing: where (if anywhere) authZ must narrow what a persona's conversation memory exposes — OPEN (design clarification; Stephen, 2027-01-01)
+
+**Intent (Stephen, 2027-01-01):** conversation memories for a persona are meant to be *selectively shareable* — a user may want another user's chat with the same persona to see them. The existing PBAC/entitlement system already supports that with minimal or no change, so chat-memory readers must **not** hard-code per-user isolation. Leave them open; narrow only where this KI later decides authZ is required, and do it through PBAC (query authorization / group entitlements — see KI-122's two designs), never through an owner filter or over-fetch-then-filter.
+
+**What G9 (W2) did that contradicts this — left in place for now (Stephen, 2027-01-01: "don't revert, just leave it alone for now"):** `GameUtil.getInteractionHistoryContext(user, actor, target)` → `pairQuery` (`GameUtil.java:1848`) adds `organizationId` + `ownerId = user` conditions and reads via `AccessPoint.list(user, q)` — added by the W2 verifier pass (ChatWorkflowDesign §10.1 #52 a) as a "cross-user leak" fix. `TestChatW2Units.pairHistoryReadsOnlyTheUsersOwnInteractions` pins it. Resolve it as part of this KI (keep `HISTORY_FIELDS` either way — it fixed the "unknown: unknown" rendering and golden f13 depends on it).
+
+**Readers to classify when this is picked up** (shared-persona case: two users, one library/world character pair):
+1. `memory.pairHistory` → `GameUtil.getInteractionHistoryContext` — olio.interaction by actor/interactor pair.
+2. Memory recall (`MemoryUtil` person-pair / group queries, `:278-416`) — scoped to the memory **group**; several reads use `getSearch().findRecords` (no AccessPoint), one `AccessPoint.list`.
+3. `memory.timeline` / `ChatTimelineUtil` — reads the conversation's olio.event → interactions, each via `AccessPoint.find` as the user.
+4. `memory.relationship` — derived from the pair's episodes (same source as 1).
+5. `memory.gossip` — cross-character memory by design.
+6. Chat-history citations (KI-122) — org-wide vector window + per-hit read check.
+
+For each: is the data per-conversation, per-persona (shareable), or per-user; and which PBAC mechanism (group entitlement on the memory/interaction group, implied read from the chatRequest) governs it. Do not implement without Stephen's go.

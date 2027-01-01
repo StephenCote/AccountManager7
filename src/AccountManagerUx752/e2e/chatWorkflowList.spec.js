@@ -10,7 +10,7 @@
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
 import { login } from './helpers/auth.js';
-import { ensureSharedTestUser } from './helpers/api.js';
+import { ensureSharedTestUser, ensureAdminRoleTestUser } from './helpers/api.js';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'https://localhost:8899';
 const REST = BASE_URL + '/AccountManagerService7/rest';
@@ -176,5 +176,43 @@ test.describe('Chat Workflows list — library, copy, delete', () => {
             await ctx.get(REST + '/logout').catch(() => {});
             await ctx.dispose();
         }
+    });
+    /// "Load library workflows" on the Library folder (POST /rest/chat/library/init, create-only). A plain user is refused
+    /// with the server's administrator-only sentence and the library is unchanged; an AccountAdministrators member of the
+    /// organization (e2etest_featadmin, never admin) loads it with no error and the shipped workflows are listed.
+    test('Load library workflows: refused for a plain user, works for an administrator', async ({ page, request }) => {
+        page.on('pageerror', (e) => console.log('[pageerror] ' + e.message));
+        await login(page, { user: creds.testUserName, password: creds.testPassword });
+        await page.goto('/#!/chat/workflows');
+        await expect(page.locator('[data-testid="wf-list"]')).toBeVisible({ timeout: 20000 });
+        await expect(page.locator('[data-testid="wf-lib-init"]'), 'no load button outside the Library folder').toHaveCount(0);
+        await page.locator('[data-testid="wf-folder"][data-path="/Library/Workflows"]').click();
+        await expect(page.locator('[data-testid="wf-lib-init"]')).toBeVisible({ timeout: 20000 });
+        const before = await page.locator('[data-testid="wf-row"]').count();
+        await page.locator('[data-testid="wf-lib-init"]').click();
+        const err = page.locator('[data-testid="wf-lib-init-error"]');
+        await expect(err, 'a plain user is refused').toBeVisible({ timeout: 20000 });
+        console.log('[wfLibInit] plain user: ' + (await err.textContent()));
+        await expect(err).toContainText(/administrator/i);
+        await expect(page.locator('[data-testid="wf-row"]')).toHaveCount(before);
+
+        const adm = await ensureAdminRoleTestUser(request);
+        expect(adm.roleAssigned, 'e2etest_featadmin holds AccountAdministrators').toBe(true);
+        await page.context().clearCookies();
+        await login(page, { user: adm.testUserName, password: adm.testPassword });
+        await page.goto('/#!/chat/workflows');
+        await expect(page.locator('[data-testid="wf-list"]')).toBeVisible({ timeout: 20000 });
+        await page.locator('[data-testid="wf-folder"][data-path="/Library/Workflows"]').click();
+        const initResp = page.waitForResponse((r) => r.url().includes('/rest/chat/library/init') && r.request().method() === 'POST', { timeout: 120000 });
+        await page.locator('[data-testid="wf-lib-init"]').click();
+        const resp = await initResp;
+        console.log('[wfLibInit] administrator: HTTP ' + resp.status() + ' ' + (await resp.text()));
+        expect(resp.status()).toBe(200);
+        await expect(page.locator('[data-testid="wf-lib-init"]')).toBeEnabled({ timeout: 60000 });
+        await expect(page.locator('[data-testid="wf-lib-init-error"]')).toHaveCount(0);
+        await expect(page.locator('[data-testid="wf-row"][data-name="standard"]')).toBeVisible({ timeout: 20000 });
+        const names = await page.locator('[data-testid="wf-row"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-name')));
+        console.log('[wfLibInit] library after load: ' + names.join(', '));
+        expect(names).toEqual(expect.arrayContaining(['standard', 'generalChat', 'rpg', 'behavioral', 'coding', 'analysis']));
     });
 });

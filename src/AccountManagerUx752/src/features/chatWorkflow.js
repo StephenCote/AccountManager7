@@ -23,6 +23,7 @@ import { layout, pageLayout } from '../router.js';
 import { page } from '../core/pageClient.js';
 import { applicationPath } from '../core/config.js';
 import { am7client } from '../core/am7client.js';
+import { LLMConnector } from '../chat/LLMConnector.js';
 import { Dialog } from '../components/dialogCore.js';
 import { ObjectPicker } from '../components/picker.js';
 import { pageHeader, chip, metaText } from '../components/pageHeader.js';
@@ -219,6 +220,22 @@ async function loadRows() {
     listState.rows = f && f.group ? await listWorkflows(f.group) : [];
 }
 
+/// "Load library workflows" on the empty Library folder: POST /rest/chat/library/init with no server settings
+/// (LLMConnector.initLibrary). Administrators only (403 otherwise, shown as a plain refusal). Create-only: existing library
+/// workflows, chat configs and the shared connection are left as they are; only what is missing is added.
+const libInit = { running: false, error: null };
+async function initWorkflowLibrary() {
+    if (libInit.running) return;
+    libInit.running = true; libInit.error = null;
+    m.redraw();
+    let r = await LLMConnector.initLibrary(null, null, null);
+    if (!r) libInit.error = 'Loading the library workflows failed.';
+    else if (r.status === 'forbidden') libInit.error = 'Only an administrator can load the library workflows.';
+    libInit.running = false;
+    LLMConnector.resetLibraryCache();
+    await refreshList(listState.selected);
+}
+
 async function refreshList(selectPath) {
     listState.loading = true; listState.error = null;
     m.redraw();
@@ -292,9 +309,15 @@ const WorkflowListView = {
                         !f.group ? m('span', { class: 'text-xs text-gray-400 ml-1' }, '(empty)') : null
                     ]))),
                 m('div', { class: 'flex-1 min-w-0' }, [
+                    lib ? m('div', { class: 'flex flex-wrap items-center gap-2 mb-2', 'data-testid': 'wf-lib-actions' }, [
+                        btn({ label: libInit.running ? 'Loading…' : 'Load library workflows', icon: 'library_add', size: 'sm', disabled: libInit.running,
+                            title: 'Administrators: add any shipped workflow missing from /Library/Workflows (existing ones are left as they are)',
+                            attrs: { 'data-testid': 'wf-lib-init' }, onclick: initWorkflowLibrary }),
+                        libInit.error ? m('span', { class: 'text-sm text-red-600', 'data-testid': 'wf-lib-init-error' }, libInit.error) : null
+                    ]) : null,
                     listState.loading ? m('div', { class: 'text-sm text-gray-500' }, 'Loading…') :
                         (!listState.rows.length ? m('div', { class: 'text-sm text-gray-500', 'data-testid': 'wf-empty' },
-                            lib ? 'The workflow library is not initialized. An administrator can run Chat library init.' : 'No workflows here yet. Create one, or copy one from the Library.') :
+                            lib ? 'The workflow library is not loaded. An administrator can load the shipped workflows with Load library workflows above.' : 'No workflows here yet. Create one, or copy one from the Library.') :
                         m('table', { class: 'w-full text-sm', 'data-testid': 'wf-table' }, [
                             m('thead', m('tr', { class: 'text-left text-gray-500 border-b border-gray-200 dark:border-gray-700' }, [
                                 m('th', { class: 'py-1' }, 'Name'), m('th', 'Description'), m('th', 'Status'), m('th', 'Version'), m('th', { class: 'text-right' }, '')
