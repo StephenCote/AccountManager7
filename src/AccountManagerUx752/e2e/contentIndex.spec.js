@@ -235,6 +235,11 @@ test.describe('Content index dialog — embeddings + summary (live LLM)', () => 
         const overlay = page.locator('.am7-picker-overlay');
         await expect(overlay).toBeVisible({ timeout: 15000 });
         await expect(overlay.locator('h3')).toHaveText('Select Chat Config');
+        // Filter by name: the shared user's ~/Chat can hold more configs than one picker page (name-ascending).
+        const filterBox = overlay.locator('#listFilter');
+        await filterBox.waitFor({ state: 'visible', timeout: 15000 });
+        await filterBox.fill(configName);
+        await filterBox.press('Enter');
         const row = overlay.locator('tr.tabular-row', { hasText: configName });
         await expect(row, 'picker lists ~/Chat/' + configName).toBeVisible({ timeout: 20000 });
         await row.click();

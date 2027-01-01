@@ -969,6 +969,19 @@ clears a pointer.
     carrying the parameters, facts / patterns scoped per policy (`<policy> - <op> …`). **Existing seeded records are
     not repaired** (the seeder is idempotent on the policy name), so a chatConfig in an older org that references
     one of them now denies every reply; open for Stephen. Tests: `TestChatWorkflow#policyRun*` (4).
+55. **UAT 8: an attached .rtf never reached the chat context** (Stephen, 2027-01-01, `SFRomanceNotes.rtf`). Measured
+    in the am7test log for his attach: auto-vectorize stored the RTF **markup** (`ContentTypeUtil` types `.rtf` as
+    `text/richtext`, and `DocumentUtil.getStringContent` read every `text/*` as raw UTF-8 before its Tika office check,
+    so even `text/rtf` never reached Tika); the first chunk began `{\rtf1…`, `ChatUtil.getCitationText` took any
+    `{`-leading chunk for a serialized `data.vectorChunk`, the failed import NPE'd and aborted `loadChunks` for the whole
+    document, the summary came out empty and a `[summary-pending]` placeholder was saved — which also stops every later
+    auto-summary of that document. Fixed in Objects7: any `text/*` / JSON content whose bytes start with `{\rtf`
+    (`DocumentUtil.isRtf`) is extracted through Tika as `application/rtf`, and content types already in
+    `OFFICE_CONTENT_TYPES` are no longer swallowed by the `text/*` branch; `getCitationText` unwraps only content that
+    looks like a serialized record (`{`, whitespace, `"`) **and** parses, otherwise the content is the text. Documents
+    already indexed with RTF markup keep their bad vectors and placeholder summary until Embeddings + Summary are re-run
+    from the content-index dialog. Tests: `TestRtfContent` (3; the two non-LLM cases fail on the old code with the
+    production errors).
 
 ---
 

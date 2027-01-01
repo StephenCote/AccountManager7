@@ -7,7 +7,8 @@ import { renderChatConfigControl, resolveDefaultChatConfig } from '../components
 import { vectorizeObject, CHUNK_TYPES } from './vectorize.js';
 import { buildPageIndex, stopPageIndex, activeBuild } from './pageIndex.js';
 import { pollJob, cancelJob } from './sceneExtractor.js';
-import { STEP_ORDER, STEP_LABELS, addRun, itemLabel } from './indexRuns.js';
+import { STEP_ORDER, STEP_LABELS, enqueueRun, cancelQueued, restoreRuns, saveRuns, itemLabel } from './indexRuns.js';
+import { retryWhileBusy, BUSY, STOPPED } from './jobBusy.js';
 import { contentOps, invalidateStatus } from '../components/contentIndexStatus.js';
 
 /**
@@ -90,8 +91,8 @@ function parseJobResult(job) {
     return r || {};
 }
 
-/** Start an async summary job; returns a jobId, or {syncResult} when the server ran it synchronously. */
-async function startSummary(type, objectId, body) {
+/** One submit attempt: a jobId, {syncResult} when the server ran it synchronously, or BUSY on 429 (job cap full). */
+async function startSummaryOnce(type, objectId, body) {
     let resp = await fetch(am7client.base() + '/vector/summarize/document/' + type + '/' + objectId + '?async=true', {
         method: 'POST',
         headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
@@ -101,8 +102,14 @@ async function startSummary(type, objectId, body) {
     let rb = null;
     try { rb = await resp.json(); } catch (e) { rb = null; }
     if ((resp.status === 202 || resp.status === 409) && rb && rb.jobId) return rb.jobId;
+    if (resp.status === 429) return BUSY;
     if (resp.status === 200 && rb) return { syncResult: rb.summarized === true };
     throw new Error((rb && (rb.error || rb.message)) || ('Summary request failed: ' + resp.status));
+}
+
+/** Start an async summary job, waiting while the server's per-user job cap is full. */
+function startSummary(type, objectId, body, hooks) {
+    return retryWhileBusy(function () { return startSummaryOnce(type, objectId, body); }, hooks);
 }
 
 /**
@@ -111,7 +118,8 @@ async function startSummary(type, objectId, body) {
  */
 export async function summarizeDocument(type, objectId, body, hooks) {
     let h = hooks || {};
-    let jobId = await startSummary(type, objectId, body);
+    let jobId = await startSummary(type, objectId, body, h);
+    if (jobId === STOPPED) return { ok: false, cancelled: true, error: null };
     if (jobId && typeof jobId === 'object') return { ok: jobId.syncResult, cancelled: false, error: jobId.syncResult ? null : 'No summary produced' };
     if (h.onJob) h.onJob(jobId);
     let job = await pollJob(jobId, { onProgress: h.onProgress, deadlineMs: SUMMARY_JOB_DEADLINE_MS });
@@ -119,6 +127,197 @@ export async function summarizeDocument(type, objectId, body, hooks) {
     if (job.status === 'cancelled' || res.cancelled) return { ok: false, cancelled: true, error: null };
     if (job.status === 'failed') return { ok: false, cancelled: false, error: job.error || 'Summary failed' };
     return { ok: res.summarized === true, cancelled: false, error: res.summarized === true ? null : 'No summary produced' };
+}
+
+// ---- run execution (module level: a run restored after a page reload has no dialog) -------------------------
+
+/** A new run record. options: {chunkType, chunkSize, chatRef: {name} | null} — all JSON-safe, so it survives a reload. */
+export function newRun(items, steps, options) {
+    let rec = {
+        title: items.length === 1 ? itemLabel(items[0]) : items.length + ' objects',
+        items: items,
+        steps: steps,
+        status: {},    // objectId -> {step: 'pending'|'running'|'done'|'failed'|'stopped'|'skipped'|'n/a'}
+        errors: {},    // objectId -> [messages]
+        current: null, // {item, step, jobId, text}
+        stopRequested: false,
+        options: options
+    };
+    items.forEach(function (it) {
+        let ops = contentOps(it.type);
+        rec.status[it.objectId] = {};
+        steps.forEach(function (s) { rec.status[it.objectId][s] = ops[s] ? 'pending' : 'n/a'; });
+    });
+    return rec;
+}
+
+/** Re-add the non-serializable part of a run (its Stop handler). */
+export function attachRun(rec) {
+    rec.stop = function () { return stopRun(rec); };
+    return rec;
+}
+
+/** Stop a run: a queued one is dropped untouched; a running one cancels its server job and skips what is left. */
+export async function stopRun(rec) {
+    if (!rec || rec.stopRequested) return;
+    if (cancelQueued(rec)) {
+        Object.keys(rec.status).forEach(function (oid) {
+            Object.keys(rec.status[oid]).forEach(function (s) { if (rec.status[oid][s] === 'pending') rec.status[oid][s] = 'skipped'; });
+        });
+        saveRuns();
+        page.toast('warn', 'Removed ' + rec.title + ' from the indexing queue');
+        if (rec.onSettle) rec.onSettle({ results: rec.status, errors: rec.errors, stopped: true });
+        return;
+    }
+    if (rec.phase !== 'running') return;
+    rec.stopRequested = true;
+    saveRuns();
+    m.redraw();
+    let c = rec.current;
+    if (!c) return;
+    try {
+        if (c.step === 'summary' && c.jobId) await cancelJob(c.jobId);
+        else if (c.step === 'pageIndex') {
+            if (c.jobId && !activeBuild(c.item.type, c.item.objectId)) await cancelJob(c.jobId);
+            else await stopPageIndex(c.item.type, c.item.objectId);
+        }
+    } catch (e) {
+        console.warn('[contentIndex] stop failed:', e);
+    }
+}
+
+function busyHooks(rec) {
+    return {
+        isStopped: function () { return !!rec.stopRequested; },
+        onBusy: function () {
+            if (rec.current) rec.current.text = 'waiting for a free job slot (server limit reached)…';
+            m.redraw();
+        }
+    };
+}
+
+/** Finish waiting on a job that was already submitted before a reload. */
+async function reattachJob(step, jobId, current) {
+    let job = await pollJob(jobId, {
+        deadlineMs: SUMMARY_JOB_DEADLINE_MS,
+        onProgress: function (j) { current.text = describeJob(step, j); m.redraw(); }
+    });
+    let res = parseJobResult(job);
+    let cancelled = job.status === 'cancelled' || res.cancelled === true;
+    if (cancelled) return { ok: false, cancelled: true, error: null };
+    if (job.status === 'failed') return { ok: false, cancelled: false, error: job.error || (STEP_LABELS[step] + ' failed') };
+    let ok = step === 'summary' ? res.summarized === true : res.built === true;
+    return { ok: ok, cancelled: false, error: ok ? null : (step === 'summary' ? 'No summary produced' : 'no content extracted') };
+}
+
+async function runStep(rec, it, step, resumeJobId) {
+    let current = rec.current;
+    let o = rec.options || {};
+    let chunkSize = parseInt(o.chunkSize, 10) || 500;
+    if (resumeJobId && (step === 'summary' || step === 'pageIndex')) {
+        current.text = 'reattaching after page reload…';
+        m.redraw();
+        return reattachJob(step, resumeJobId, current);
+    }
+    if (step === 'embeddings') {
+        current.text = 'chunking and embedding…';
+        m.redraw();
+        let ok = await vectorizeObject(it.type, it.objectId, o.chunkType || 'WORD', chunkSize);
+        return ok ? { ok: true } : { ok: false, error: 'no chunks created (no text content, or not permitted)' };
+    }
+    if (step === 'summary') {
+        let hooks = busyHooks(rec);
+        hooks.onJob = function (jobId) {
+            current.jobId = jobId;
+            saveRuns();
+            // Stop pressed between submit and the first poll: cancel now.
+            if (rec.stopRequested) cancelJob(jobId);
+        };
+        hooks.onProgress = function (job) { current.text = describeJob('summary', job); m.redraw(); };
+        return summarizeDocument(it.type, it.objectId, summaryRequestBody(o.chatRef, o.chunkType, chunkSize), hooks);
+    }
+    if (step === 'pageIndex') {
+        if (activeBuild(it.type, it.objectId)) current.text = 'reattaching to the running build…';
+        let r = await buildPageIndex(it.type, it.objectId, function (job) {
+            current.text = describeJob('pageIndex', job);
+            let a = activeBuild(it.type, it.objectId);
+            if (a && a.jobId && current.jobId !== a.jobId) { current.jobId = a.jobId; saveRuns(); }
+            if (rec.stopRequested && !job.cancelled) stopPageIndex(it.type, it.objectId);
+            m.redraw();
+        }, busyHooks(rec));
+        return { ok: r.built, cancelled: r.cancelled, error: r.error || (r.built || r.cancelled ? null : 'no content extracted') };
+    }
+    return { ok: false, error: 'unknown step' };
+}
+
+/**
+ * The queue worker: every pending step of every item, in order. A run restored after a reload resumes here —
+ * 'done' / 'failed' / 'n/a' steps are left as they were, a step that was mid-job reattaches to that job by its saved
+ * jobId, and an embeddings call cut off by the reload is reported rather than re-run (the server may have finished
+ * it, and a second vectorize of the same object would race the first).
+ */
+export async function executeRun(rec) {
+    let counts = { done: 0, failed: 0 };
+    let resumeAt = rec.current; // set only on a restored run
+    rec.current = null;
+    for (let i = 0; i < rec.items.length; i++) {
+        let it = rec.items[i];
+        let steps = planSteps(contentOps(it.type), arrayToSet(rec.steps));
+        for (let j = 0; j < steps.length; j++) {
+            let step = steps[j];
+            let st = rec.status[it.objectId] = rec.status[it.objectId] || {};
+            if (st[step] !== 'pending' && st[step] !== 'running') continue;
+            if (rec.stopRequested) { st[step] = 'skipped'; continue; }
+            let resumeJobId = null;
+            if (st[step] === 'running') {
+                let wasCur = resumeAt && resumeAt.item && resumeAt.item.objectId === it.objectId && resumeAt.step === step;
+                resumeJobId = wasCur ? resumeAt.jobId : null;
+                // No saved jobId for a summary / PageIndex (reload between submit and the jobId coming back): submit
+                // again — the server answers 409 with the running job's id and the step attaches to it.
+                if (step === 'embeddings') {
+                    st[step] = 'failed';
+                    counts.failed++;
+                    (rec.errors[it.objectId] = rec.errors[it.objectId] || []).push(
+                        STEP_LABELS[step] + ': interrupted by a page reload; the server may have finished it — re-run to be sure');
+                    saveRuns();
+                    continue;
+                }
+            }
+            rec.current = { item: it, step: step, jobId: resumeJobId, text: 'starting…' };
+            st[step] = 'running';
+            saveRuns();
+            m.redraw();
+            let r;
+            try {
+                r = await runStep(rec, it, step, resumeJobId);
+            } catch (e) {
+                r = { ok: false, error: (e && e.message) || String(e) };
+            }
+            if (r.cancelled) st[step] = 'stopped';
+            else if (r.ok) { st[step] = 'done'; counts.done++; }
+            else {
+                st[step] = 'failed';
+                counts.failed++;
+                (rec.errors[it.objectId] = rec.errors[it.objectId] || []).push(STEP_LABELS[step] + ': ' + (r.error || 'failed'));
+            }
+            rec.current = null;
+            saveRuns();
+            // A finished, failed or stopped step can all change what exists (a stopped PageIndex keeps the old one,
+            // a failed summary may leave a placeholder) — refetch rather than guess.
+            invalidateStatus(it.type, it.objectId);
+            m.redraw();
+        }
+    }
+    if (rec.stopRequested) page.toast('warn', 'Indexing stopped for ' + rec.title + ' — ' + counts.done + ' step(s) completed');
+    else if (counts.failed) page.toast('error', 'Indexing ' + rec.title + ': ' + counts.done + ' step(s) done, ' + counts.failed + ' failed');
+    else page.toast('success', 'Indexing complete for ' + rec.title);
+    if (rec.onSettle) rec.onSettle({ results: rec.status, errors: rec.errors, stopped: rec.stopRequested });
+}
+
+function arrayToSet(list) {
+    let o = {};
+    (list || []).forEach(function (s) { o[s] = true; });
+    return o;
 }
 
 /**
@@ -158,7 +357,6 @@ export function openContentIndexDialog(items, opts) {
     });
 
     let phase = 'setup'; // setup | started (the run then lives in indexRuns.js, not in this dialog)
-    let rec = null;      // the registered run: {title, items, steps, status, errors, current, phase, stopRequested, stop}
     let resolveRun;
     let settled = false;
     let runPromise = new Promise(function (r) { resolveRun = r; });
@@ -166,110 +364,20 @@ export function openContentIndexDialog(items, opts) {
 
     function anySelected() { return STEP_ORDER.some(function (s) { return selected[s]; }); }
 
-    async function stop() {
-        if (!rec || rec.phase !== 'running' || rec.stopRequested) return;
-        rec.stopRequested = true;
-        m.redraw();
-        let c = rec.current;
-        if (!c) return;
-        try {
-            if (c.step === 'summary' && c.jobId) await cancelJob(c.jobId);
-            else if (c.step === 'pageIndex') await stopPageIndex(c.item.type, c.item.objectId);
-        } catch (e) {
-            console.warn('[contentIndex] stop failed:', e);
-        }
-    }
-
-    async function runStep(it, step) {
-        let current = rec.current;
-        if (step === 'embeddings') {
-            current.text = 'chunking and embedding…';
-            m.redraw();
-            let ok = await vectorizeObject(it.type, it.objectId, chunkType, parseInt(chunkSize, 10) || 500);
-            return ok ? { ok: true } : { ok: false, error: 'no chunks created (no text content, or not permitted)' };
-        }
-        if (step === 'summary') {
-            let r = await summarizeDocument(it.type, it.objectId, summaryRequestBody(chatRef, chunkType, chunkSize), {
-                onJob: function (jobId) {
-                    current.jobId = jobId;
-                    // Stop pressed between submit and the first poll: cancel now.
-                    if (rec.stopRequested) cancelJob(jobId);
-                },
-                onProgress: function (job) { current.text = describeJob('summary', job); m.redraw(); }
-            });
-            return r;
-        }
-        if (step === 'pageIndex') {
-            if (activeBuild(it.type, it.objectId)) current.text = 'reattaching to the running build…';
-            let r = await buildPageIndex(it.type, it.objectId, function (job) {
-                current.text = describeJob('pageIndex', job);
-                if (rec.stopRequested && !job.cancelled) stopPageIndex(it.type, it.objectId);
-                m.redraw();
-            });
-            return { ok: r.built, cancelled: r.cancelled, error: r.error || (r.built || r.cancelled ? null : 'no content extracted') };
-        }
-        return { ok: false, error: 'unknown step' };
-    }
-
-    async function run() {
+    function run() {
         if (!anySelected() || phase !== 'setup') return;
         phase = 'started';
-        let what = items.length === 1 ? itemLabel(items[0]) : items.length + ' objects';
-        rec = addRun({
-            title: what,
-            items: items,
-            steps: STEP_ORDER.filter(function (s) { return selected[s]; }),
-            status: {},   // objectId -> {step: 'pending'|'running'|'done'|'failed'|'stopped'|'skipped'|'n/a'}
-            errors: {},   // objectId -> [messages]
-            current: null, // {item, step, jobId, text}
-            phase: 'running',
-            stopRequested: false,
-            stop: stop
+        let rec = newRun(items, STEP_ORDER.filter(function (s) { return selected[s]; }), {
+            chunkType: chunkType,
+            chunkSize: chunkSize,
+            chatRef: (chatRef && chatRef.name) ? { name: chatRef.name } : null
         });
-        items.forEach(function (it) {
-            let ops = contentOps(it.type);
-            rec.status[it.objectId] = {};
-            rec.steps.forEach(function (s) { rec.status[it.objectId][s] = ops[s] ? 'pending' : 'n/a'; });
-        });
-        // Hand off: the dock shows the run; the page is usable again straight away.
+        rec.onSettle = settle;
+        attachRun(rec);
+        // Hand off: the run joins the one indexing queue (behind any run already going) and the dock shows it.
+        enqueueRun(rec, executeRun);
         Dialog.close();
         m.redraw();
-        let counts = { done: 0, failed: 0 };
-        for (let i = 0; i < items.length; i++) {
-            let it = items[i];
-            let steps = planSteps(contentOps(it.type), selected);
-            for (let j = 0; j < steps.length; j++) {
-                let step = steps[j];
-                if (rec.stopRequested) { rec.status[it.objectId][step] = 'skipped'; continue; }
-                rec.current = { item: it, step: step, jobId: null, text: 'starting…' };
-                rec.status[it.objectId][step] = 'running';
-                m.redraw();
-                let r;
-                try {
-                    r = await runStep(it, step);
-                } catch (e) {
-                    r = { ok: false, error: (e && e.message) || String(e) };
-                }
-                if (r.cancelled) rec.status[it.objectId][step] = 'stopped';
-                else if (r.ok) { rec.status[it.objectId][step] = 'done'; counts.done++; }
-                else {
-                    rec.status[it.objectId][step] = 'failed';
-                    counts.failed++;
-                    (rec.errors[it.objectId] = rec.errors[it.objectId] || []).push(STEP_LABELS[step] + ': ' + (r.error || 'failed'));
-                }
-                rec.current = null;
-                // A finished, failed or stopped step can all change what exists (a stopped PageIndex keeps the old one,
-                // a failed summary may leave a placeholder) — refetch rather than guess.
-                invalidateStatus(it.type, it.objectId);
-                m.redraw();
-            }
-        }
-        rec.phase = 'done';
-        m.redraw();
-        if (rec.stopRequested) page.toast('warn', 'Indexing stopped for ' + what + ' — ' + counts.done + ' step(s) completed');
-        else if (counts.failed) page.toast('error', 'Indexing ' + what + ': ' + counts.done + ' step(s) done, ' + counts.failed + ' failed');
-        else page.toast('success', 'Indexing complete for ' + what);
-        settle({ results: rec.status, errors: rec.errors, stopped: rec.stopRequested });
     }
 
     // ---- view ---------------------------------------------------------
@@ -404,5 +512,9 @@ export function contentIndexList(type, selected, pageResults) {
         scopeNote: useSel ? 'Selected rows' : 'No rows selected — every object on this page'
     });
 }
+
+// Runs saved before a page reload pick up where they stopped (indexRuns.js keeps them in localStorage). This module is
+// loaded at startup (views/list.js and views/object.js import it), so the restore happens on every page load.
+restoreRuns(executeRun, attachRun);
 
 export default contentIndex;

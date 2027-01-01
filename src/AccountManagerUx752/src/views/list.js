@@ -5,6 +5,7 @@ import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 import { am7decorator } from '../components/decorator.js';
 import { newPaginationControl } from '../components/pagination.js';
+import { PAGE_SIZES, getListPageSize, setListPageSize } from '../components/listPageSize.js';
 import { panel } from '../components/panel.js';
 import { FullCanvasViewer, GridPreview, renderContent, injectCSS as ivCSS } from '../components/imageViewer.js';
 // openSystemLibrary depends on these — the original Ux7 port relied on the
@@ -93,7 +94,7 @@ function newListControl() {
     let embeddedMode = false;
     let embeddedController = null;
     let wentBack = false;
-    let defaultRecordCount = 10;
+    let defaultRecordCount = getListPageSize(); // table rows per page — the toolbar page-size select (am7.listPageSize)
     let defaultIconRecordCount = 40;
 
     // Picker overlay state (consolidated)
@@ -899,6 +900,32 @@ function newListControl() {
         m.redraw();
     }
 
+    // Table page size (UAT 6): remembered, and applied from page 1 so the current position can't fall off the end.
+    function changePageSize(v) {
+        let n = setListPageSize(v);
+        if (!n || n === defaultRecordCount) return;
+        defaultRecordCount = n;
+        if (embeddedMode || pickerMode) {
+            pagination.new();
+            pagination.update(listType, listContainerId, navigateByParent, navFilter, 0, n, systemList);
+            m.redraw();
+        }
+        else m.route.set(pagination.url(1, n));
+    }
+
+    function pageSizeSelect() {
+        let cur = parseInt(pagination.pages().recordCount, 10) || defaultRecordCount;
+        let opts = PAGE_SIZES.indexOf(cur) > -1 ? PAGE_SIZES : PAGE_SIZES.concat([cur]).sort(function (a, b) { return a - b; });
+        return m('select', {
+            class: 'page-size-select',
+            title: 'Rows per page',
+            'aria-label': 'Rows per page',
+            'data-testid': 'list-page-size',
+            value: String(cur),
+            onchange: function (e) { changePageSize(e.target.value); }
+        }, opts.map(function (n) { return m('option', { value: String(n) }, n + ' / page'); }));
+    }
+
     // Toggle grid mode: table(0) ↔ icon/gallery(1)
     function toggleGrid(bOff) {
         if (typeof bOff === 'boolean' && !bOff) gridMode = 0;
@@ -1362,7 +1389,11 @@ function newListControl() {
                 m('div', { class: 'result-nav-outer shrink-0' }, [
                     m('div', { class: 'result-nav-inner' }, [
                         m('div', { class: 'result-nav tab-container' }, buttons),
-                        gridMode > 0 ? null : m('nav', { class: 'result-nav' }, [pagination.pageButtons()])
+                        gridMode > 0 ? null : m('div', { class: 'flex items-center gap-2' }, [
+                            // Main list view only: the picker / embedded toolbars have no room for it (pickerClip.spec.js).
+                            (pickerMode || embeddedMode) ? null : pageSizeSelect(),
+                            m('nav', { class: 'result-nav' }, [pagination.pageButtons()])
+                        ])
                     ])
                 ]),
                 // breadcrumb rendered by navigation.js (Ux7 pattern)
@@ -1482,12 +1513,10 @@ function newListControl() {
             // regardless of how many existing records sort before it alphabetically.
             // _preNavRoute is captured by the module-level hashchange listener using e.oldURL
             // (the URL before the navigation), so it reliably reflects the route being left.
-            if (_preNavRoute && /\/(pnew|new)\//.test(_preNavRoute)) {
-                pagination.pages().sort = "id";
-                pagination.pages().order = "descending";
-                pagination.entity.sort = "id";
-                pagination.entity.order = "descending";
-            }
+            // UAT 7: every fresh mount starts from its type's default sort (name ASC / id ASC / the model's sortField),
+            // not whatever the previous list was sorted by; the id-descending override applies to this mount only.
+            if (_preNavRoute && /\/(pnew|new)\//.test(_preNavRoute)) pagination.overrideSort("id", "descending");
+            else pagination.resetSort();
             initParams(vnode);
             document.documentElement.addEventListener('keydown', navListKey);
         },

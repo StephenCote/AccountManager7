@@ -535,6 +535,11 @@
     .result-nav .button.warn {
         @apply bg-pink-100 font-bold text-red-600
     }
+    /* Table list rows-per-page select (views/list.js pageSizeSelect, UAT 6) */
+    .page-size-select {
+        @apply h-9 px-2 border rounded-md text-sm border-gray-300 bg-white text-gray-700
+        dark:bg-black dark:border-gray-600 dark:text-gray-300
+    }
     .result-nav .previous {
         @apply rounded-l-md
     }

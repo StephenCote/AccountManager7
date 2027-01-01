@@ -4,6 +4,32 @@ import { am7view } from '../core/view.js';
 import { am7client } from '../core/am7client.js';
 import { page } from '../core/pageClient.js';
 
+/**
+ * The default sort for a list of `type` (UAT 7, 2027-01-01): the model's own `sortField`/`sortOrder` when it
+ * declares one (inherited models included, e.g. data.groupExport → generatedDate DESC), else name ASC, else id ASC.
+ * Pure apart from reading the model definitions.
+ */
+function modelSort(type, seen) {
+  let mod = am7model.getModel(type);
+  if (!mod || (seen = seen || {})[type]) return null;
+  seen[type] = true;
+  if (mod.sortField && am7model.hasField(type, mod.sortField)) {
+    return { sort: mod.sortField, order: String(mod.sortOrder || "ascending").toLowerCase() === "descending" ? "descending" : "ascending" };
+  }
+  let inh = mod.inherits || [];
+  for (let i = 0; i < inh.length; i++) {
+    let r = modelSort(inh[i], seen);
+    if (r && am7model.hasField(type, r.sort)) return r;
+  }
+  return null;
+}
+
+function defaultSort(type) {
+  let s = type ? modelSort(type) : null;
+  if (s) return s;
+  return { sort: (type && am7model.hasField(type, "name")) ? "name" : "id", order: "ascending" };
+}
+
 function newPaginationControl() {
   let requesting = false;
   let embeddedMode = false;
@@ -13,8 +39,19 @@ function newPaginationControl() {
   let entity = {
     listFilter: "",
     sort: "name",
-    order: "ascending"
+    order: "ascending",
+    // The type the current sort belongs to. A list of another type (or a fresh mount, resetSort) gets that type's
+    // default instead of inheriting whatever the previous list was sorted by (UAT 7).
+    sortFor: null,
+    // One-shot sort to use instead of the default the next time a type's sort is set (list.js Issue 4: id DESC
+    // after returning from /new/ so the new record is on page 1). Consumed once.
+    pendingSort: null
   };
+
+  function applySort(s) {
+    entity.sort = pages.sort = s.sort;
+    entity.order = pages.order = s.order;
+  }
 
   function newPagination(containerType) {
     return {
@@ -96,9 +133,9 @@ function newPaginationControl() {
       qf.comparator = "like";
     }
 
-    if (!am7model.hasField(pages.resultType, "name") && entity.sort == "name") {
-      entity.sort = "id";
-      pages.sort = "id";
+    // A sort field the type doesn't have (the server would drop it and sort by nothing) falls back to the type's default.
+    if (!pages.sort || !am7model.hasField(pages.resultType, pages.sort)) {
+      applySort(defaultSort(pages.resultType));
     }
 
     q.range(pages.startRecord, pages.recordCount);
@@ -314,6 +351,11 @@ function newPaginationControl() {
     pagination.paginating = true;
 
     entity.listFilter = filter || "";
+    if (entity.sortFor !== type) {
+      applySort(entity.pendingSort || defaultSort(type));
+      entity.pendingSort = null;
+      entity.sortFor = type;
+    }
     let sortChange = (entity.sort != pages.sort || entity.order != pages.order);
 
     if (
@@ -544,6 +586,10 @@ function newPaginationControl() {
       return pages;
     },
     pages: function () { return pages; },
+    /** Forget the current sort so the next list load uses its type's default (call on a fresh list mount). */
+    resetSort: function () { entity.sortFor = null; entity.pendingSort = null; },
+    /** Use this sort, once, instead of the type default on the next load (after resetSort). */
+    overrideSort: function (field, order) { entity.sortFor = null; entity.pendingSort = { sort: field, order: order || "ascending" }; },
     pageBarView: paginationControlBar,
     update: updateList,
     searchQuery: getSearchQuery,
@@ -576,5 +622,5 @@ function newPaginationControl() {
   return pagination;
 }
 
-export { newPaginationControl };
+export { newPaginationControl, defaultSort };
 export default newPaginationControl;

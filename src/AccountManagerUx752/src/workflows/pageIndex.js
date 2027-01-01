@@ -1,5 +1,6 @@
 import m from 'mithril';
 import { am7client } from '../core/am7client.js';
+import { retryWhileBusy, BUSY, STOPPED } from './jobBusy.js';
 import { page } from '../core/pageClient.js';
 import { pollJob, cancelJob, listJobs } from './sceneExtractor.js';
 import { invalidateStatus } from '../components/contentIndexStatus.js';
@@ -43,18 +44,24 @@ function describeProgress(job) {
     return 'Building PageIndex — ' + label + count + (job.cancelled ? ' (stopping…)' : '');
 }
 
-async function startBuild(type, objectId) {
+async function startBuildOnce(type, objectId) {
     let resp = await fetch(am7client.base() + '/pageIndex/build/' + type + '/' + objectId + '?async=true', {
         method: 'GET', headers: { 'Accept': 'application/json' }, credentials: 'include'
     });
     let body = null;
     try { body = await resp.json(); } catch (e) { body = null; }
     if ((resp.status === 202 || resp.status === 409) && body && body.jobId) return body.jobId;
+    if (resp.status === 429) return BUSY;
     if (resp.status === 200) {
         // Server fell back to a synchronous build (no usable principal for a job): body is the boolean.
         return { syncResult: body === true };
     }
     throw new Error((body && body.error) || ('Build request failed: ' + resp.status));
+}
+
+/** Submit a build, waiting while the server's per-user job cap is full (429); STOPPED when opts.isStopped fires. */
+function startBuild(type, objectId, opts) {
+    return retryWhileBusy(function () { return startBuildOnce(type, objectId); }, opts);
 }
 
 /** Find a build that is still running server-side for this object (e.g. after a reload). */
@@ -66,11 +73,13 @@ async function findRunningBuild(objectId) {
 /**
  * Start (or reattach to) a build and poll it to the end.
  * @param {Function} [onProgress] called with the job payload each tick
+ * @param {Object} [opts] {isStopped, onBusy} — see jobBusy.retryWhileBusy (a 429 on submit waits for a slot)
  * @returns {Promise<{built: boolean, cancelled: boolean, error: (string|null)}>}
  */
-async function buildPageIndex(type, objectId, onProgress) {
+async function buildPageIndex(type, objectId, onProgress, opts) {
     let k = keyOf(type, objectId);
-    let jobId = active[k] ? active[k].jobId : await startBuild(type, objectId);
+    let jobId = active[k] ? active[k].jobId : await startBuild(type, objectId, opts);
+    if (jobId === STOPPED) return { built: false, cancelled: true, error: null };
     if (jobId && typeof jobId === 'object') return { built: jobId.syncResult, cancelled: false, error: null };
     active[k] = active[k] || { jobId: jobId, job: null };
     try {

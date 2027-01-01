@@ -54,6 +54,22 @@ public class DocumentUtil {
 		"application/vnd.wordperfect"                                                 // .wpd  IANA-registered
 	);
 
+	/**
+	 * Rich Text Format signature ("{\rtf"). RTF is text, but it is markup, not prose: read raw it fills the vector store
+	 * and summaries with control words (UAT 8, 2027-01-01 — an uploaded .rtf is typed text/richtext by ContentTypeUtil,
+	 * and every text/* type used to be read as plain UTF-8 before the office check ran). Any text/* content that starts
+	 * with this signature, whatever its declared type, is extracted through Tika as application/rtf.
+	 */
+	private static final byte[] RTF_MAGIC = { '{', '\\', 'r', 't', 'f' };
+
+	/** True when the bytes are an RTF document (start with "{\rtf", optionally after a UTF-8 BOM). */
+	public static boolean isRtf(byte[] data) {
+		if (data == null) return false;
+		if (startsWith(data, RTF_MAGIC)) return true;
+		return data.length > 3 && (data[0] & 0xFF) == 0xEF && (data[1] & 0xFF) == 0xBB && (data[2] & 0xFF) == 0xBF
+			&& java.util.Arrays.equals(java.util.Arrays.copyOfRange(data, 3, Math.min(data.length, 3 + RTF_MAGIC.length)), RTF_MAGIC);
+	}
+
 	/** OLE2 Compound File Binary Format header (legacy .doc/.xls/.ppt). */
 	private static final byte[] OLE2_MAGIC = { (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1 };
 	/** ZIP local-file-header magic ("PK\003\004"), the container for OOXML .docx. */
@@ -395,7 +411,13 @@ public class DocumentUtil {
 			if(contentType != null) {
 				 try {
 
-					if(contentType.startsWith("text/") || contentType.equals("application/x-javascript") || contentType.equals("text/xml") || contentType.equals("application/json")) {
+					boolean textual = contentType.startsWith("text/") || contentType.equals("application/x-javascript") || contentType.equals("application/json");
+					byte[] raw = (textual && !OFFICE_CONTENT_TYPES.contains(contentType)) ? ByteModelUtil.getValue(model) : null;
+					if(raw != null && isRtf(raw)) {
+						/// text/richtext (ContentTypeUtil's type for .rtf) or any text/* that is really RTF: extract, don't read raw.
+						content = readDocument(raw, Integer.MAX_VALUE, "application/rtf");
+					}
+					else if(textual && !OFFICE_CONTENT_TYPES.contains(contentType)) {
 						content = ByteModelUtil.getValueString(model);
 					}
 					else if(contentType.equals("application/pdf")) {

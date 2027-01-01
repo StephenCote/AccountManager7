@@ -23,7 +23,8 @@ vi.mock('../core/model.js', () => ({
     am7model: {
         jsonModelKey: 'schema',
         getModel: vi.fn(() => ({ name: 'auth.role' })),
-        hasField: vi.fn(() => false),
+        // auth.role has name and id (as the real model does); the default list sort (UAT 7) is derived from this.
+        hasField: vi.fn((type, f) => f === 'name' || f === 'id'),
         queryFields: vi.fn(() => ['id', 'objectId', 'name']),
         isGroup: vi.fn(() => false),
         isParent: vi.fn(() => false),

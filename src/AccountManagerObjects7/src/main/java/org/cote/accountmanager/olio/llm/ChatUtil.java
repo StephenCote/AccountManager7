@@ -866,6 +866,9 @@ public class ChatUtil {
 		return getCitationText(storeChunk, type, includeMeta, null);
 	}
 
+	/// A serialized record: "{", optional whitespace, then a quoted field name (toFullString pretty-prints with a newline).
+	private static final java.util.regex.Pattern SERIALIZED_RECORD = java.util.regex.Pattern.compile("^\\{\\s*\"");
+
 	public static String getCitationText(BaseRecord storeChunk, String type, boolean includeMeta, String position) {
 		BaseRecord chunk = storeChunk;
 		String cnt = storeChunk.get("content");
@@ -875,12 +878,20 @@ public class ChatUtil {
 		String chapterTitle = "";
 		int chapter = 0;
 		if(storeChunk.inherits(ModelNames.MODEL_VECTOR_MODEL_STORE)) {
-			if(cnt.startsWith("{")) {
-				chunk = RecordFactory.importRecord(ModelNames.MODEL_VECTOR_CHUNK, cnt);
-				cnt = chunk.get("content");
-				chapterTitle = chunk.get("chapterTitle");
-				chapter = chunk.get("chapter");
-				if(chapterTitle == null) chapterTitle = "";
+			/// A serialized data.vectorChunk starts with '{' — but so does plain content that merely begins with a brace (an
+			/// RTF or JSON document's first chunk). When it does not parse as a chunk record, it is the text itself
+			/// (UAT 8, 2027-01-01: the null import used to NPE here and abort loadChunks for the whole document, so the
+			/// summary came out empty and a placeholder was saved in its place).
+			if(SERIALIZED_RECORD.matcher(cnt).lookingAt()) {
+				BaseRecord parsed = RecordFactory.importRecord(ModelNames.MODEL_VECTOR_CHUNK, cnt);
+				if(parsed != null && parsed.get("content") != null) {
+					chunk = parsed;
+					cnt = chunk.get("content");
+					chapterTitle = chunk.get("chapterTitle");
+					Integer ch = chunk.get("chapter");
+					chapter = (ch != null ? ch : 0);
+					if(chapterTitle == null) chapterTitle = "";
+				}
 			}
 		}
 		String name = "";
