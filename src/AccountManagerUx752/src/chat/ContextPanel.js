@@ -154,6 +154,37 @@ async function attach(attachType, objectId, objectType) {
     }
 }
 
+/**
+ * Attach several objects in one go (multi-select in the attach picker). Sequential on purpose: each attach
+ * re-persists the session's contextRefs list, so parallel posts race and the last write drops the others.
+ * One context reload at the end. Returns {attached, failed}.
+ */
+async function attachMany(entries) {
+    let out = { attached: 0, failed: 0 };
+    if (!_sessionId || !entries || !entries.length) return out;
+    let sessionId = _sessionId;
+    let summarizing = false;
+    for (let e of entries) {
+        let body = { sessionId: sessionId, attachType: e.attachType, objectId: e.objectId };
+        if (e.objectType) body.objectType = e.objectType;
+        try {
+            let result = await m.request({ method: 'POST', url: applicationPath + "/rest/chat/context/attach", withCredentials: true, body });
+            if (result && result.summarizing) summarizing = true;
+            out.attached++;
+        } catch (err) {
+            out.failed++;
+            console.error("[ContextPanel] attach failed for " + (e.objectType || e.attachType) + " " + e.objectId, err);
+        }
+    }
+    if (out.failed) page.toast("warn", out.failed + " of " + entries.length + " attachment(s) could not be attached.");
+    if (_sessionId === sessionId) {
+        await loadContext(sessionId);
+        if (summarizing) startSummarizePoller();
+        if (_onContextChange) _onContextChange(_contextData);
+    }
+    return out;
+}
+
 async function detach(detachType, objectId) {
     if (!_sessionId) return;
     try {
@@ -369,8 +400,9 @@ let _attachTypes = [
     { label: "Note", icon: "note", type: "data.note", attachType: "context" },
     { label: "Tag", icon: "label", type: "data.tag", attachType: "tag" },
     { label: "Character", icon: "person", type: "olio.charPerson", attachType: "context" },
-    { label: "Chat Config", icon: "settings", type: "olio.llm.chatConfig", attachType: "chatConfig" },
-    { label: "Prompt Config", icon: "edit_note", type: "olio.llm.promptConfig", attachType: "promptConfig" }
+    // A session has one chat config and one prompt config; those two pickers stay single-select.
+    { label: "Chat Config", icon: "settings", type: "olio.llm.chatConfig", attachType: "chatConfig", single: true },
+    { label: "Prompt Config", icon: "edit_note", type: "olio.llm.promptConfig", attachType: "promptConfig", single: true }
 ];
 
 function openAttachPicker(attachDef) {
@@ -380,19 +412,23 @@ function openAttachPicker(attachDef) {
         m.redraw();
         return;
     }
+    let multi = !attachDef.single;
     ObjectPicker.open({
         type: attachDef.type,
         title: "Attach " + attachDef.label,
-        onSelect: function(item) {
-            if (item && item.objectId) {
-                let schema = item[am7model.jsonModelKey] || item.schema || attachDef.type;
-                let aType = attachDef.attachType;
-                if (aType === "context") {
-                    attach("context", item.objectId, schema);
-                } else {
-                    attach(aType, item.objectId);
-                }
-            }
+        // Documents, notes, tags and characters: every checked row is attached (was: the first one only).
+        multiSelect: multi,
+        onSelect: function(picked) {
+            let items = (Array.isArray(picked) ? picked : [picked]).filter(function(it) { return it && it.objectId; });
+            let aType = attachDef.attachType;
+            let entries = items.map(function(item) {
+                let e = { attachType: aType, objectId: item.objectId };
+                if (aType === "context") e.objectType = item[am7model.jsonModelKey] || item.schema || attachDef.type;
+                return e;
+            });
+            if (!entries.length) return;
+            if (entries.length === 1) attach(entries[0].attachType, entries[0].objectId, entries[0].objectType);
+            else attachMany(entries);
         }
     }).catch(function(err) {
         console.error("[ContextPanel] Picker open failed:", err);
@@ -502,6 +538,7 @@ const ContextPanel = {
     getSessionId: () => _sessionId,
     onContextChange: fn => { _onContextChange = fn; },
     attach,
+    attachMany,
     detach,
     /** The session config's usePageIndex, so attachment rows can say whether a built index is used. */
     setUsePageIndex: v => { _usePageIndex = (v === true); },
