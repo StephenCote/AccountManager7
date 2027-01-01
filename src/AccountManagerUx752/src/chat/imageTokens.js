@@ -72,6 +72,35 @@ function parse(content) {
     return tokens;
 }
 
+/// Reasoning / private blocks: <think> (and <thought>) from a thinking model, re-formed as <private> when stored, plus
+/// the model's own and the resolver's <private> notes. A token written inside one is not something the reply showed,
+/// so it is never resolved, patched or generated for. An unclosed block (a reply cut off mid-thought) runs to the end.
+const HIDDEN_BLOCK_REGEX = /<(think|thought|private)>[\s\S]*?(?:<\/\1>|$)/gi;
+
+/** [start, end) ranges of the hidden blocks in content. */
+function hiddenRanges(content) {
+    let out = [];
+    if (!content) return out;
+    let re = new RegExp(HIDDEN_BLOCK_REGEX.source, 'gi');
+    let mt;
+    while ((mt = re.exec(content)) !== null) {
+        out.push([mt.index, mt.index + mt[0].length]);
+        if (mt[0].length === 0) re.lastIndex++;
+    }
+    return out;
+}
+
+function inHidden(ranges, pos) {
+    for (let r of ranges) if (pos >= r[0] && pos < r[1]) return true;
+    return false;
+}
+
+/** The tokens of the visible text only (parse minus anything inside a <think>/<thought>/<private> block). */
+function visibleTokens(content) {
+    let ranges = hiddenRanges(content);
+    return parse(content).filter(function(t) { return !inHidden(ranges, t.start); });
+}
+
 function buildThumbnailUrl(obj, size) {
     if (!obj || !obj.groupPath || !obj.name) return null;
     let org = am7client.dotPath(am7client.currentOrganization);
@@ -415,21 +444,31 @@ function hasImageNote(content, tokenStr) {
     return re.test(content);
 }
 
-/** True when some occurrence of tokenStr in content still lacks a note. */
+/** Index of the first VISIBLE occurrence of tokenStr not already followed by a note; -1 when none. */
+function firstUnannotated(content, tokenStr) {
+    if (!content || !tokenStr) return -1;
+    let ranges = hiddenRanges(content);
+    let re = new RegExp(escapeRegex(tokenStr) + "(?!\\s*" + escapeRegex(IMAGE_NOTE_PREFIX) + ")", "g");
+    let mt;
+    while ((mt = re.exec(content)) !== null) {
+        if (!inHidden(ranges, mt.index)) return mt.index;
+    }
+    return -1;
+}
+
+/** True when some visible occurrence of tokenStr in content still lacks a note. */
 function needsImageNote(content, tokenStr) {
-    if (!content || !tokenStr) return false;
-    let re = new RegExp(escapeRegex(tokenStr) + "(?!\\s*" + escapeRegex(IMAGE_NOTE_PREFIX) + ")");
-    return re.test(content);
+    return firstUnannotated(content, tokenStr) >= 0;
 }
 
 /**
- * Replace the first occurrence of `from` that is NOT already followed by a note with `to`.
- * Returns the new content, or the original content unchanged when every occurrence is annotated.
+ * Replace the first visible occurrence of `from` that is NOT already followed by a note with `to`. Occurrences
+ * inside a <think>/<thought>/<private> block are skipped. Returns the original content when there is none.
  */
 function replaceUnannotated(content, from, to) {
-    if (!content || !from) return content;
-    let re = new RegExp(escapeRegex(from) + "(?!\\s*" + escapeRegex(IMAGE_NOTE_PREFIX) + ")");
-    return content.replace(re, function() { return to; });
+    let at = firstUnannotated(content, from);
+    if (at < 0) return content;
+    return content.substring(0, at) + to + content.substring(at + from.length);
 }
 
 function reflexive(character) {
@@ -506,6 +545,8 @@ const am7imageTokens = {
     describeImage,
     tagToWearLevel: tagToWearLevel,
     parse,
+    visibleTokens,
+    hiddenRanges,
     processContent,
     resolve,
     findForTags: findImageForTags,

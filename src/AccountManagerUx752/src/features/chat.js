@@ -529,7 +529,9 @@ async function resolveChatImages(msgIndex) {
         let character = msg.role === "user" ? chatCfg.user : chatCfg.system;
         if (!character) return;
 
-        let tokens = am7imageTokens.parse(msg.content);
+        /// Visible text only: a token a thinking model wrote inside <think>/<private> is never resolved (it used to take
+        /// the image meant for the visible token, or generate one nobody sees).
+        let tokens = am7imageTokens.visibleTokens(msg.content);
         if (!occurrences) {
             occurrences = new Map();
             for (let token of tokens) occurrences.set(token.match, (occurrences.get(token.match) || 0) + 1);
