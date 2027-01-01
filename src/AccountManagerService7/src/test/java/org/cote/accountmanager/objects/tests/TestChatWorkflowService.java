@@ -183,6 +183,65 @@ public class TestChatWorkflowService extends BaseTest {
 		assertEquals("chatConfig", body(clear).get("source"));
 	}
 
+	/// The workflow JSON with graphVersion set explicitly, as the Ux752 saveBody does.
+	private static String withVersion(BaseRecord wf) {
+		Object v = wf.get("graphVersion");
+		String json = wf.toFullString().trim();
+		json = json.replaceFirst("\\n?\\s*\"graphVersion\"\\s*:\\s*\\d+\\s*,?", "");
+		return "{\"graphVersion\":" + (v != null ? v : 1) + "," + json.substring(1);
+	}
+
+	/// Optimistic version check: a save edited from an older graphVersion is refused 409 and changes nothing; a save
+	/// from the current version lands and bumps it.
+	@Test
+	public void TestStaleSaveIs409() {
+		String oid = createOwn("svcStale-" + sfx);
+		BaseRecord loadedA = ChatWorkflowUtil.findWorkflow(owner, oid);
+		BaseRecord loadedB = ChatWorkflowUtil.findWorkflow(owner, oid);
+		assertEquals(1, ((Number) loadedA.get("graphVersion")).intValue());
+
+		setParams(loadedA, "memory.recall", "{\"memoryBudget\":111}");
+		/// The bodies carry graphVersion the way the editor sends them (saveBody): the serializer omits a default-valued
+		/// field, so a record at version 1 serializes without it and the client supplies 1.
+		Response first = svc.update(oid, withVersion(loadedA), as(owner));
+		assertEquals("" + first.getEntity(), 200, first.getStatus());
+		assertEquals(2, ((Number) body(first).get("graphVersion")).intValue());
+
+		setParams(loadedB, "memory.recall", "{\"memoryBudget\":222}");
+		Response stale = svc.update(oid, withVersion(loadedB), as(owner));
+		assertEquals("a save from version 1 after version 2 landed: " + stale.getEntity(), 409, stale.getStatus());
+		assertTrue("the 409 says to reload: " + stale.getEntity(), String.valueOf(stale.getEntity()).contains("Reload"));
+		BaseRecord now = ChatWorkflowUtil.findWorkflow(owner, oid);
+		assertEquals("the stale save changed nothing", 2, ((Number) now.get("graphVersion")).intValue());
+		assertEquals(111, ChatWorkflowUtil.memoryParams(owner, now).getBudget());
+
+		setParams(now, "memory.recall", "{\"memoryBudget\":333}");
+		Response fresh = svc.update(oid, withVersion(now), as(owner));
+		assertEquals("" + fresh.getEntity(), 200, fresh.getStatus());
+		assertEquals(3, ((Number) body(fresh).get("graphVersion")).intValue());
+	}
+
+	/// GET /chat/workflow/{oid}/access: the owner may update their workflow; a plain user may read but not update the
+	/// library standard; a stranger cannot read another user's private workflow (404).
+	@Test
+	public void TestAccessReportsCanUpdate() {
+		String oid = createOwn("svcAccess-" + sfx);
+		Response mine = svc.access(oid, as(owner));
+		assertEquals("" + mine.getEntity(), 200, mine.getStatus());
+		assertEquals(Boolean.TRUE, body(mine).get("canUpdate"));
+		assertEquals(Boolean.FALSE, body(mine).get("library"));
+
+		ChatLibraryUtil.populateDefaults(owner, "http://127.0.0.1:11435", "qwen3:8b", "ollama");
+		BaseRecord lib = ChatWorkflowUtil.findLibraryWorkflow(other, ChatWorkflowUtil.STANDARD);
+		assertNotNull("library standard readable", lib);
+		Response libAccess = svc.access((String) lib.get(FieldNames.FIELD_OBJECT_ID), as(other));
+		assertEquals("" + libAccess.getEntity(), 200, libAccess.getStatus());
+		assertEquals("a plain user cannot update the library standard", Boolean.FALSE, body(libAccess).get("canUpdate"));
+		assertEquals(Boolean.TRUE, body(libAccess).get("library"));
+
+		assertEquals("a stranger cannot read a private workflow", 404, svc.access(oid, as(other)).getStatus());
+	}
+
 	// ── fixtures ──
 
 	private String createOwn(String name) {

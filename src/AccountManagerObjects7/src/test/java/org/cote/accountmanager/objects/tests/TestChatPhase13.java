@@ -40,7 +40,7 @@ import org.junit.Test;
 /**
  * Phase 13 tests: Memory Infrastructure & Chat Config Exposure
  *
- * P13-1: Config purpose field -- chatConfig has extractMemories, memoryBudget, memoryExtractionEvery
+ * P13-1: Config purpose field -- the memory settings are memory.extract / memory.recall workflow step params (were chatConfig fields)
  * P13-2: ChatUtil.getCreateChatConfig() deprecation -- still callable, returns valid config
  * P13-3: MemoryUtil.createMemory -- create and retrieve a memory by conversationId
  * P13-5: MemoryUtil.getConversationMemories -- multiple memories same conversationId

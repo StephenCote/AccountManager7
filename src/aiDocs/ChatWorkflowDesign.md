@@ -749,15 +749,72 @@ clears a pointer.
 20. **Deleting a workflow that is still referenced** — measured, not designed: the reference reads back as absent, so
     the session / config resolve to the library `standard` and turns keep running
     (`TestChatWorkflow.deletedWorkflowStillReferencedBySessionAndConfig`). The Ux delete dialog says so.
-21. **Deferred-remote turns** (`Chat.isDeferRemote()`, the remote task worker via `checkRemote`) still hand the whole
-    turn to the worker, which runs the shipped `standard` graph (`WorkflowEngine.runDirect`). The Chat it is built from
-    carries the session's resolved memory params (`ChatUtil.getChat` → `memoryParamsFor`), but not the session's graph,
-    instance or trace. Carrying the workflow through the remote task protocol is a separate change.
-22. **Upgrade behaviour.** The removed `chatConfig.extractMemories` / `memory*` values are not migrated (design line 11):
+21. **Deferred-remote turns run the session's workflow on the origin; only the generation is deferred (Stephen asked
+    for the fix 2026-12-31; implemented the same day).** Measured first: the request's premise ("the remote side runs
+    `WorkflowEngine.runDirect`") did not hold. The worker (`SystemTaskQueue` → `OlioTaskAgent.evaluateTaskResponse`)
+    builds `new Chat(null, config, null)` and makes **one** `chat()` call; it never ran any graph. And deferred chat was
+    broken on HEAD in both poll modes: local poll refused every task at the tier-2 gate because the task's chatConfig
+    copy carried no `organizationId`/`id` (`[SERVICE-GATE] … The task chat configuration has no organization or no
+    connection` → `Task response was null`, `scratch/chat-workflow-defer/head-deferred.log:63-70`), and remote poll
+    could not load the connection at all (a null user cannot read it, so no `serverUrl`).
+    What crosses the wire now (`Chat.remoteTaskConfig()`): a self-contained chatConfig copy — `id`, `objectId`,
+    `organizationId`, `name`, `apiVersion`, `serviceType` (resolved), `model`, `chatOptions` — and a `connection`
+    snapshot (`id`, `objectId`, `serverUrl`, `requestTimeout`, `apiKey` = the decrypted token, `dialect`, `upstream`).
+    The worker's `configureChat` uses a carried snapshot when it has no user. Nothing about the workflow crosses the
+    wire, so nothing is re-resolved as another user: `ChatTurnRunner` always runs `WorkflowEngine.runTurn` as the
+    requesting user (resolve `chatRequest.workflow` → `chatConfig.workflow` → `/Library/Workflows/standard`, instance,
+    `turnCount`, `lastTrace`), and `Chat.turnGenerate` — the `llm.generate` step — is the only point that defers
+    (`checkRemote(req)` → task → `handleResponse`). `continueChat` no longer hands the turn off. Chat still runs only
+    through the engine. The trace carries `deferred:true`; a deferred turn runs the buffer path even on the WebSocket
+    (the task protocol has no streaming), and `ChatListener` delivers the reply as one `onChatUpdate` followed by
+    `onChatComplete` (`StreamTransport.onDeferredReply`). Tests: `TestChatWorkflow.deferredRemoteTurnRunsTheSessionWorkflow`
+    and `…StreamTurnRunsTheSessionWorkflowAndCompletes` (local poll; red on HEAD, see above), and
+    `deferredTaskSurvivesTheRemotePollWire` (remote poll: the task goes through the `/rest/task/activate` serializer —
+    foreign unfiltered module — and back as a `LooseRecord`; the worker `Chat(null, …)` gets serverUrl and api key from
+    the snapshot and reaches the server; the HTTP hop itself is not run). Trust: a remote worker skips tier 2 and calls
+    the URL and key its origin supplied, as it did before (the decrypted key rode in the task on HEAD too); it must
+    trust the origin it polls, and `/rest/task/activate` hands tasks only to `admin` / `api` roles.
+    **Limit:** side LLM calls made by POST steps (title, memory extraction, compliance, keyframe) go from the origin,
+    not through the worker. Before this change a deferred turn did not run them at all. So a deployment that defers
+    because the origin cannot reach the LLM now attempts those calls from the origin on every turn they fire, each
+    bounded by its timeout (`analyzeTimeout`, 120 s default) — a new latency and failure mode. Turn the steps off in
+    that workflow (or route them) if the origin has no LLM.
+22. **Upgrade behaviour (Stephen, 2026-12-31: no migration needed).** The removed `chatConfig.extractMemories` / `memory*` values are not migrated (design line 11):
     a config that had extraction off now runs its workflow — the library one by default — with recall and extraction
     **on** until the user attaches a workflow with them off. Until an administrator re-runs `/chat/library/init` after
     deploying, an org with no `/Library/Workflows` refuses every turn with 409 ("not initialized"); init also links each
     library chatConfig that has no workflow to its shipped one.
+23. **Optimistic version check on workflow save.** `PUT /chat/workflow/{oid}` compares the body's `graphVersion` with
+    the stored one and answers 409 ("saved by someone else since you loaded it … Reload it and reapply your changes")
+    on a mismatch; nothing is written. A body with no `graphVersion` is not checked (API callers that predate it). The
+    record serializer omits a field equal to its schema default, so a workflow at version 1 serializes **without**
+    `graphVersion`; the editor's `saveBody` therefore always sends one (absent = 1), and a null stored version reads as 1
+    on the server. The check is check-then-act: two saves of the same version at the same instant can both land. The
+    editor shows a "Workflow changed" confirm with Reload (`TestChatWorkflowService.TestStaleSaveIs409`,
+    `e2e/chatWorkflowList.spec.js` "a stale save is refused…"). The generic `PATCH /rest/model` on `olio.llm.workflow`
+    neither checks nor bumps `graphVersion`; only the workflow route is protected.
+24. **Read-only comes from the server.** `GET /chat/workflow/{oid}/access` → `{objectId, canUpdate, library}`
+    (`ChatWorkflowUtil.access`: `AuthorizationUtil.canUpdate` as the caller; 404 when unreadable). The editor is
+    read-only when `canUpdate` is not true; the `library` flag only picks the chip label.
+25. **Turn bookkeeping survives failure.** A GENERATE that throws (buffer) or a stream error/abort (`Chat.turnAbort`,
+    fired from `ChatListener.onerror`) still runs `finish`: the generate step is marked failed in the trace, and
+    `lastTrace` and `turnCount` are saved. An abort that arrives while generate is still executing is held and applied
+    after it returns, so the turn thread and the stream thread never finish the same turn twice (`settled`). When
+    `persistTurn` fails (e.g. the instance was deleted mid-turn) the engine re-resolves the instance
+    (`ChatWorkflowUtil.repairInstance`) and writes once more; the outcome is on the trace context
+    (`tracePersisted`) and logged WARN/ERROR — never thrown into the reply.
+26. **A timed-out parallel step cannot write after it settles.** Each parallel step runs against a `TurnContext` view
+    (`stepView(key, revoked)`) that shares the turn's state; on timeout the engine revokes the view before cancelling,
+    and the view drops slot/accumulator/response/chatRequest writes with a WARN. Only a future still in the running
+    set is settled.
+27. **Steps resolve once per turn** (`runTurn` resolves, then `validate(user, wf, steps)`). **The engine executor is
+    recreatable and shut down on webapp stop** (`WorkflowEngine.shutdown()` from `RestServiceEventListener`, after
+    `ChatListener.shutdown()`), the `AsyncJobRegistry` pattern. **`WorkflowStepRegistry.unregister`** exists for tests;
+    `TestChatWorkflow` unregisters its `test.*` types after each test and asserts none remain.
+28. **Leftovers removed with the chatConfig memory/event fields:** `OlioUtil.limitSubplanFields` / `limitPlanFields`
+    (no-ops once `event` left the model) and their test copies; `NarrativeUtil.describePopulation` (it read
+    `chatConfig.event`, so it never did anything) and its three callers. `populationDescription` / `animalDescription`
+    stay on the chatConfig model — nothing writes them now; dropping them is a schema change left for Stephen.
 
 ---
 

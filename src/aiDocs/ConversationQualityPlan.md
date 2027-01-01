@@ -1,5 +1,7 @@
 # Conversation Quality Backend Plan
 
+> **2026-12-31:** the chatConfig memory fields named in this document (`extractMemories`, `memoryBudget`, `memoryExtractionEvery`, `lastMemoryExtractionAt`, `memorySkipEchoThreshold`, `memoryRecencyHalfLifeMinutes`, `memoryMmrLambda`, `memoryEssentialImportance`, `memoryDedupSimilarity`, `memoryRecallMinSimilarity`, `memoryInjectionStyle`, `memoryExtractionPrompt`, `memoryExtractionMaxPerSegment`, `memoryExtractionTypes`) and `chatConfig.event` no longer exist on chatConfig. The memory settings are params of the `memory.recall` / `memory.extract` workflow steps, the extraction marker is `workflowInstance.state`, and the event is `chatRequest.event` — see `ChatWorkflowDesign.md` §10.1 #22. References below are historical.
+
 **Goal:** efficient, lengthy, performant LLM conversation support. The LLM
 should reasonably keep building on a conversation rather than stall out or
 degenerate into an echo loop.

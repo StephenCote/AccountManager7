@@ -1,5 +1,7 @@
 # Chat & Prompt Template System - Refactor Design
 
+> **2026-12-31:** the chatConfig memory fields named in this document (`extractMemories`, `memoryBudget`, `memoryExtractionEvery`, `lastMemoryExtractionAt`, `memorySkipEchoThreshold`, `memoryRecencyHalfLifeMinutes`, `memoryMmrLambda`, `memoryEssentialImportance`, `memoryDedupSimilarity`, `memoryRecallMinSimilarity`, `memoryInjectionStyle`, `memoryExtractionPrompt`, `memoryExtractionMaxPerSegment`, `memoryExtractionTypes`) and `chatConfig.event` no longer exist on chatConfig. The memory settings are params of the `memory.recall` / `memory.extract` workflow steps, the extraction marker is `workflowInstance.state`, and the event is `chatRequest.event` — see `ChatWorkflowDesign.md` §10.1 #22. References below are historical.
+
 > **Status note 2026-12-21 (doc pass — status claims only, body not restructured):**
 > - **Phase 14 is marked `PLANNED` below, but that label is stale.** Grep evidence of 14a–14e in the
 >   tree: `analyzeTimeout` in `chatConfigModel.json`; `memoryExtract`/`keyframeDone` progress events and

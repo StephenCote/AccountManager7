@@ -20,7 +20,7 @@ import org.cote.accountmanager.util.MemoryUtil;
 import org.cote.accountmanager.util.VectorUtil;
 import org.junit.Test;
 
-/// Layer 3 recall cutoff (chatConfig.memoryRecallMinSimilarity, 2026-12-31). After KI-119 scoped recall to the
+/// Layer 3 recall cutoff (the memory.recall step's memoryRecallMinSimilarity param; a chatConfig field until the Chat Workflow change, 2026-12-31). After KI-119 scoped recall to the
 /// caller's own memories, the RRF window was always filled, so unrelated memories were recalled when nothing relevant
 /// existed (f03: "Senna grew up on a goat farm" at cosine 0.316 next to the ledger at 0.688). The cutoff keeps only hits
 /// with cosine similarity >= the configured value. This is new API, so there is no red run before it; the "no cutoff"

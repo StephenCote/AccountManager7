@@ -348,6 +348,7 @@ public class TestChatW0Seams extends BaseTest {
 			public void attach(Chat chat) { fail("attach"); }
 			public void onChatReady(String oid, OpenAIRequest req, Chat chat) { fail("onChatReady"); }
 			public void onChatStart(BaseRecord user, ChatRequest incoming, OpenAIRequest req) { fail("onChatStart"); }
+			public void onDeferredReply(BaseRecord user, OpenAIRequest req, OpenAIResponse resp) { fail("onDeferredReply"); }
 		};
 	}
 

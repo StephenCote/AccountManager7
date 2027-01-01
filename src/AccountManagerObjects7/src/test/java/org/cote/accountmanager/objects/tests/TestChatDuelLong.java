@@ -225,6 +225,16 @@ public class TestChatDuelLong extends BaseTest {
 		/// getRealmPopulation comes back with 0 entries.
 		octx = OlioTestUtil.getContext(testOrgContext, dataPath);
 		assertNotNull("Olio context should not be null", octx);
+		/// The context is built as OlioTestUtil's testUser1, which it enrols in the Olio User role; the population it
+		/// creates is olio-owned and readable through that role only. The duel runs as chatDuelLongUser, so a chatConfig
+		/// referencing two population characters was denied (PolicyUtil adds a read rule per followed foreign field:
+		/// AUDIT DENY … MODIFY olio.llm.chatConfig). Enrol the duel user the audited way (registerUser, org admin as actor).
+		try {
+			assertTrue("Enrol the duel user in the Olio User role", octx.registerUser(testOrgContext.getAdminUser(), testUser, false));
+		}
+		catch (org.cote.accountmanager.olio.OlioException e) {
+			throw new AssertionError("registerUser failed: " + e.getMessage(), e);
+		}
 	}
 
 	/// 1 hour budget — 80 LLM round trips at way-local speeds could take a while.
@@ -447,12 +457,15 @@ public class TestChatDuelLong extends BaseTest {
 
 			/// ── Memory + gossip verification ──────────────────────
 			logger.info("[DUEL] === Memory verification for " + sysName + " ===");
-			verifyMemories(systemConvs.get(sysOid), "sysOf " + sysName);
-			verifyMemories(userConvs.get(sysOid), "usrOf " + sysName);
+			int memTotal = verifyMemories(systemConvs.get(sysOid), "sysOf " + sysName);
+			memTotal += verifyMemories(userConvs.get(sysOid), "usrOf " + sysName);
 
 			logger.info("[DUEL] === Memory verification for " + usrName + " ===");
-			verifyMemories(systemConvs.get(usrOid), "sysOf " + usrName);
-			verifyMemories(userConvs.get(usrOid), "usrOf " + usrName);
+			memTotal += verifyMemories(systemConvs.get(usrOid), "sysOf " + usrName);
+			memTotal += verifyMemories(userConvs.get(usrOid), "usrOf " + usrName);
+			/// The duel exercises extraction (TURNS_PER_CHARACTER turns a side, extraction on): a run that extracts nothing is a
+			/// broken pipeline, not a pass.
+			assertTrue("memory extraction produced memories for the duel conversations", memTotal > 0);
 
 			/// Cross-character search exercises the gossip path.
 			long sysPersonId = sysChar.get(FieldNames.FIELD_ID);
@@ -534,6 +547,10 @@ public class TestChatDuelLong extends BaseTest {
 					/// before the next turn fires retrieveRelevantMemories.
 					try { chat.flushPendingKeyframe(req); }
 					catch (Exception fe) { logger.warn("[DUEL] flushPendingKeyframe failed: " + fe.getMessage()); }
+					/// Memory extraction is its own deferred pipeline (memory.extract step in production): flush it too, or the
+					/// trigger fires every N messages and nothing is ever extracted (0 memories, measured 2026-12-31).
+					try { chat.flushPendingMemory(req); }
+					catch (Exception fe) { logger.warn("[DUEL] flushPendingMemory failed: " + fe.getMessage()); }
 					try { chat.flushPendingInteraction(req); }
 					catch (Exception fe) { logger.warn("[DUEL] flushPendingInteraction failed: " + fe.getMessage()); }
 
@@ -585,7 +602,7 @@ public class TestChatDuelLong extends BaseTest {
 		}
 	}
 
-	private void verifyMemories(List<String> convIds, String label) {
+	private int verifyMemories(List<String> convIds, String label) {
 		int total = 0;
 		for (String cid : convIds) {
 			/// MemoryUtil.getConversationMemories now bypasses CacheDBSearch
@@ -597,6 +614,7 @@ public class TestChatDuelLong extends BaseTest {
 		}
 		logger.info("[DUEL]   " + label + " TOTAL: " + total + " memories across "
 				+ convIds.size() + " conv(s)");
+		return total;
 	}
 
 	/// Direct query bypassing MemoryUtil.getConversationMemories, with an
@@ -845,7 +863,6 @@ public class TestChatDuelLong extends BaseTest {
 						FieldNames.FIELD_NAME, name);
 				q.field(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
 				OlioUtil.planMost(q);
-				OlioUtil.limitSubplanFields(q.plan(), OlioModelNames.MODEL_CHAT_CONFIG, "event");
 				cfg = IOSystem.getActiveContext().getSearch().findRecord(q);
 			}
 		} catch (StackOverflowError | Exception e) {

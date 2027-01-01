@@ -80,9 +80,12 @@ The deep-chat config is therefore an **identity-free, in-memory** record:
   `apiVersion`, `chatOptions`, `connection`), or use a fresh `RecordFactory.newInstance(...)` with
   `connection` and the first probed model. With no model, the result is `skip`.
 - No `id`, `objectId` or `urn`.
-- `lastKeyframeAt = lastMemoryExtractionAt = lastInteractionAt = 0`.
-- `keyframeEvery = 0`, `memoryExtractionEvery = 0`, `interactionEvery = 0`, `remindEvery = 0`.
-- `extractMemories = false`, `extractInteractions = false`, `stream = false`.
+- `lastKeyframeAt = lastInteractionAt = 0`.
+- `keyframeEvery = 0`, `interactionEvery = 0`, `remindEvery = 0`.
+- `extractInteractions = false`, `stream = false`; memory recall and extraction off through
+  `chat.getMemoryParams().setRecallEnabled(false)` / `setExtractEnabled(false)` (`SystemCheckUtil.java:1136-1137`).
+  The memory fields (`lastMemoryExtractionAt`, `memoryExtractionEvery`, `extractMemories`) left chatConfig on
+  2026-12-31 for the chat workflow steps (`ChatWorkflowDesign.md` §10.1 #22).
 - **No** `systemCharacter` or `userCharacter`. Otherwise memory retrieval (`:5463-5486`) runs searches
   and embedding calls through the global embedding singleton.
 - A small output cap through the field returned by `ChatUtil.getMaxTokenField(cfg, svc)`.

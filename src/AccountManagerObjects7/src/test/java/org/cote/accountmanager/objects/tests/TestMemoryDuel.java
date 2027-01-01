@@ -472,7 +472,6 @@ public class TestMemoryDuel extends BaseTest {
 						FieldNames.FIELD_NAME, name);
 				q.field(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
 				OlioUtil.planMost(q);
-				OlioUtil.limitSubplanFields(q.plan(), OlioModelNames.MODEL_CHAT_CONFIG, "event");
 				cfg = IOSystem.getActiveContext().getSearch().findRecord(q);
 			}
 		} catch (StackOverflowError | Exception e) {

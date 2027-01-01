@@ -567,7 +567,6 @@ public class TestKeyframeMemory extends BaseTest {
 			Query q = QueryUtil.createQuery(OlioModelNames.MODEL_CHAT_CONFIG, FieldNames.FIELD_NAME, name);
 			q.field(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
 			OlioUtil.planMost(q);
-			OlioUtil.limitSubplanFields(q.plan(), OlioModelNames.MODEL_CHAT_CONFIG, "event");
 			return IOSystem.getActiveContext().getSearch().findRecord(q);
 		} catch (Exception e) {
 			logger.error("Error reloading chat config: " + e.getMessage());

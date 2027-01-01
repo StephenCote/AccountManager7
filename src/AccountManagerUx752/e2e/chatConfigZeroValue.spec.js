@@ -1,6 +1,6 @@
 /**
  * E2E test for the "0 value gets reset to schema default" bug on chat config
- * int fields (keyframeEvery, remindEvery, memoryExtractionEvery, etc).
+ * int fields (keyframeEvery, remindEvery, etc).
  *
  * Root cause: clearing a number input briefly sends v="" through handleChange,
  * which let parseInt("") = NaN flow into the entity. NaN -> JSON null on save

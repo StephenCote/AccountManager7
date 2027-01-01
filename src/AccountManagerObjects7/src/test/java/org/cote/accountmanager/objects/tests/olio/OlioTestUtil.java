@@ -426,7 +426,6 @@ public class OlioTestUtil {
 			cfg.set("userCharacter", per1);
 			cfg.set(OlioFieldNames.FIELD_INTERACTIONS, inters);
 			cfg.set(FieldNames.FIELD_TERRAIN, NarrativeUtil.getTerrain(octx, per1));
-			NarrativeUtil.describePopulation(octx, cfg);
 			// IOSystem.getActiveContext().getPolicyUtil().setTrace(true);
 			cfg = IOSystem.getActiveContext().getAccessPoint().update(user, cfg);
 			assertNotNull("Config was null", cfg);
@@ -1073,7 +1072,6 @@ public class OlioTestUtil {
 			cfg.set(FieldNames.FIELD_TERRAIN, NarrativeUtil.getTerrain(ctx, per2));
 			cfg.set("systemNarrative", NarrativeUtil.getNarrative(ctx, per1, setting));
 			cfg.set("userNarrative", NarrativeUtil.getNarrative(ctx, per2, setting));
-			NarrativeUtil.describePopulation(ctx, cfg);
 			ocfg = IOSystem.getActiveContext().getAccessPoint().create(user, cfg);
 			
 		}

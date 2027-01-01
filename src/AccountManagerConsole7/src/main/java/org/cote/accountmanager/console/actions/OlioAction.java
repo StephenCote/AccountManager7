@@ -688,7 +688,6 @@ public class OlioAction extends CommonAction implements IAction{
 					cfg.set(FieldNames.FIELD_TERRAIN, NarrativeUtil.getTerrain(octx, char2));
 					// cfg.set("systemNarrative", NarrativeUtil.getNarrative(octx, char1, cmd.getOptionValue("setting")));
 					// cfg.set("userNarrative", NarrativeUtil.getNarrative(octx, char2, cmd.getOptionValue("setting")));
-					NarrativeUtil.describePopulation(octx, cfg);
 					cfg = IOSystem.getActiveContext().getAccessPoint().update(user, cfg);
 
 				

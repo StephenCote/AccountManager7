@@ -146,6 +146,27 @@ public class ChatListener implements IChatListener, org.cote.accountmanager.olio
 		public void onChatStart(BaseRecord user, ChatRequest incoming, OpenAIRequest req) {
 			handlers.forEach(h -> h.onChatStart(user, incoming, req));
 		}
+		@Override
+		public void onDeferredReply(BaseRecord user, OpenAIRequest req, OpenAIResponse resp) {
+			/// The whole reply as one update, then chatComplete; POST (handleResponse, save, memory, title) already ran
+			/// in the engine, so unlike oncomplete nothing is appended or saved here.
+			String oid = getRequestId(req);
+			try {
+				if (resp != null && resp.getMessage() != null && resp.getMessage().getContent() != null) {
+					String content = resp.getMessage().getContent();
+					handlers.forEach(h -> h.onChatUpdate(user, req, resp, content));
+					handlers.forEach(h -> h.onChatComplete(user, req, resp));
+				}
+				else {
+					handlers.forEach(h -> h.onChatError(user, req, resp, "The remote task worker returned no reply"));
+				}
+			}
+			finally {
+				if (oid != null) {
+					clearCache(oid);
+				}
+			}
+		}
 	};
 
 	@Override
@@ -351,6 +372,18 @@ public class ChatListener implements IChatListener, org.cote.accountmanager.olio
 				}
 				chat.saveSession(request);
 				logger.info("onerror: session saved after error for " + oid);
+				/// Chat Workflow: end the engine's turn as failed (turn counted, trace saved; no POST steps).
+				java.util.function.Consumer<String> abort = chat.getTurnAbort();
+				chat.setTurnAbort(null);
+				chat.setTurnCompletion(null);
+				if (abort != null) {
+					try {
+						abort.accept(msg);
+					}
+					catch (Exception ae) {
+						logger.warn("onerror: workflow turn abort failed for " + oid + ": " + ae.getMessage(), ae);
+					}
+				}
 			} else {
 				logger.warn("onerror: no Chat tracked for " + oid + " — cannot save session");
 			}

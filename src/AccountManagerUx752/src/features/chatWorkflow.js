@@ -339,6 +339,7 @@ const ed = {
     drag: null,            // {key, startX, startY, origX, origY, moved}
     refNames: {},          // objectId → name for chatConfigRef / promptTemplateRef
     readOnly: false,
+    library: false,        // /Library/Workflows (for the read-only chip's wording)
     needsFit: false        // fit once the canvas is in the DOM (it is not yet when the load finishes)
 };
 
@@ -353,7 +354,16 @@ async function loadEditor(objectId) {
         let wf = await rest('GET', '/model/olio.llm.workflow/' + objectId + '/full');
         if (!wf || !wf.objectId) throw new Error('Workflow not found or not readable');
         ed.wf = normalizeWorkflow(wf);
-        ed.readOnly = isLibraryPath(wf.groupPath);
+        // Read-only is the server's answer for this caller (PBAC canUpdate), not a guess from the path: a shared
+        // workflow the caller may only read is read-only too, and an admin may edit the library. No answer = read-only.
+        let access = null;
+        try {
+            access = await rest('GET', '/chat/workflow/' + objectId + '/access');
+        } catch (e) {
+            access = null;
+        }
+        ed.readOnly = !(access && access.canUpdate === true);
+        ed.library = access ? access.library === true : isLibraryPath(wf.groupPath);
         if (needsLayout(ed.wf)) autoLayout(ed.wf, ed.catalog);
         resolveRefNames();
     } catch (e) {
@@ -725,6 +735,20 @@ async function saveWorkflow() {
         am7client.clearCache('olio.llm.workflow', true);
         page.toast(ed.errors.length ? 'warn' : 'success', ed.errors.length ? 'Saved as invalid — sessions using it will refuse turns until fixed' : 'Saved (version ' + r.graphVersion + ')');
     } catch (e) {
+        ed.saving = false;
+        m.redraw();
+        if (e.status === 409) {
+            // Someone saved this workflow after it was loaded (graphVersion moved on). Saving would overwrite their
+            // change, so the server refused; offer to reload (which discards the edits made here).
+            let reload = await Dialog.confirm({
+                title: 'Workflow changed',
+                message: e.message + ' Reload now? Your unsaved changes here will be lost.',
+                confirmLabel: 'Reload',
+                confirmIcon: 'refresh'
+            });
+            if (reload) await loadEditor(ed.objectId);
+            return;
+        }
         page.toast('error', 'Save failed: ' + e.message);
     }
     ed.saving = false;
@@ -756,7 +780,7 @@ const WorkflowEditorView = {
                 bar: true, testid: 'wf-editor-header',
                 back: { testid: 'wf-back', title: 'Workflows', onclick: () => m.route.set('/chat/workflows') },
                 icon: 'account_tree', title: w.name, titleTestid: 'wf-title',
-                meta: [statusChip(w.workflowStatus), metaText('v' + (w.graphVersion || 1)), ed.readOnly ? chip('library · read-only', 'amber', { 'data-testid': 'wf-readonly' }) : null,
+                meta: [statusChip(w.workflowStatus), metaText('v' + (w.graphVersion || 1)), ed.readOnly ? chip(ed.library ? 'library · read-only' : 'read-only', 'amber', { 'data-testid': 'wf-readonly' }) : null,
                     ed.dirty ? chip('unsaved', 'amber', { 'data-testid': 'wf-dirty' }) : null],
                 actions: [
                     ed.readOnly ? btn({ label: 'Copy to my workflows', icon: 'content_copy', size: 'sm', attrs: { 'data-testid': 'wf-editor-copy' },

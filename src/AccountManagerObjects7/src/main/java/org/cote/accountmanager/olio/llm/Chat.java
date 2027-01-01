@@ -58,6 +58,7 @@ import org.cote.accountmanager.tools.ImageTagResponse;
 import org.cote.accountmanager.mcp.McpContextBuilder;
 import org.cote.accountmanager.util.VectorUtil;
 import org.cote.accountmanager.util.VectorUtil.ChunkEnumType;
+import org.cote.accountmanager.schema.type.ConnectionDialectEnumType;
 import org.cote.accountmanager.schema.type.ConnectionUpstreamEnumType;
 import org.cote.accountmanager.schema.type.MemoryTypeEnumType;
 import org.cote.accountmanager.olio.llm.policy.ChatAutotuner;
@@ -730,7 +731,19 @@ public class Chat {
 			/// Kept in scope past the load block so it (with its projected "dialect") can feed the
 			/// single P3-1 protocol-resolution convergence point below.
 			BaseRecord fullConn = null;
-			if (connId > 0L) {
+			if (user == null && conn != null && conn.hasField("serverUrl") && conn.get("serverUrl") != null) {
+				/// The system task worker (OlioTaskAgent): no principal to read the connection as, and on a remote
+				/// worker the id belongs to another database. Use the snapshot the origin resolved as its user
+				/// (Chat.remoteTaskConfig). Only a principal-less Chat takes this branch.
+				fullConn = conn;
+				setServerUrl(conn.get("serverUrl"));
+				Integer connTimeout = conn.get("requestTimeout");
+				if (connTimeout != null) {
+					requestTimeout = connTimeout;
+				}
+				setAuthorizationToken(conn.get("apiKey"));
+			}
+			else if (connId > 0L) {
 				Query cq = QueryUtil.createQuery(ModelNames.MODEL_CONNECTION, FieldNames.FIELD_ID, connId);
 				/// "dialect" is projected here (P3-1) so fullConn carries the authoritative transport
 				/// protocol; without this it would be FK-only and the resolver would silently read null.
@@ -893,41 +906,76 @@ public class Chat {
 		chatConsole(newRequest(chatConfig.get("model")));
 	}
 
-	public OpenAIResponse checkRemote(OpenAIRequest req, String message, boolean conversational) {
+	/// Remote task deferral (task.defer.remote): ONE generation is handed to the system task worker and its response
+	/// returned; nothing else. The worker is `OlioTaskAgent.evaluateTaskResponse`, which builds `new Chat(null, config,
+	/// null)` with no principal and calls `chat(req)` — on this JVM (local poll) or on another deployment that polls
+	/// this one (/rest/task/activate), whose database does not hold this one's records. So the task carries everything
+	/// that one call needs and nothing it would have to look up: the wire request as composed by the turn (stream off:
+	/// the worker has no client to stream to) and remoteTaskConfig(). The workflow, recall, history, session, memory
+	/// and the trace stay here, run as the user by the engine (ChatWorkflowDesign §10.1 #21).
+	public OpenAIResponse checkRemote(OpenAIRequest req) {
+		if (!deferRemote || req == null) {
+			return null;
+		}
 		OpenAIResponse oresp = null;
-		if (deferRemote) {
-			if (message != null && message.length() > 0) {
-				newMessage(req, message);
-			}
-			/// Copy config for remote task. Connection info now lives on the connection sub-record.
-			/// The encrypted apiKey loses vault metadata on copy, so re-set it on the copied
-			/// connection from the already-decrypted in-memory authorizationToken.
-			BaseRecord remoteCfg = chatConfig.copyRecord(new String[] { "apiVersion", "serviceType", "connection", "model", "chatOptions" });
-			try {
-				BaseRecord remoteConn = remoteCfg.get("connection");
-				if (remoteConn != null) {
-					remoteConn.set("apiKey", authorizationToken);
-				}
-				else {
-					logger.warn("Remote config has no connection sub-record; apiKey not set");
-				}
-			} catch (Exception e) { logger.warn("Could not set apiKey on remote connection"); }
-			BaseRecord task = OlioTaskAgent.createTaskRequest(req, remoteCfg);
+		Boolean wasStream = req.get("stream");
+		req.setStream(false);
+		try {
+			BaseRecord task = OlioTaskAgent.createTaskRequest(req, remoteTaskConfig());
 			BaseRecord rtask = OlioTaskAgent.executeTask(task);
 			if (rtask != null) {
 				BaseRecord resp = rtask.get("taskModel");
 				if (resp != null) {
 					oresp = new OpenAIResponse(resp);
-					if (conversational) {
-						handleResponse(req, oresp, false);
-						saveSession(req);
-					}
 				} else {
-					logger.error("Task response was null");
+					logger.error("Task response was null (" + rtask.get("responseType") + ")");
 				}
 			}
 		}
+		finally {
+			req.setValue("stream", wasStream != null ? wasStream : false);
+		}
 		return oresp;
+	}
+
+	/// The chatConfig a remote task carries: identity + organizationId (the local worker's tier-2 switch check pins the
+	/// connection to them, SystemTaskQueue.refusedService), the model and options, the resolved service type, and a
+	/// connection SNAPSHOT of what configureChat already resolved as the user (serverUrl, requestTimeout, the decrypted
+	/// apiKey, dialect, upstream) plus its id / objectId for that tier-2 check. Before 2026-12-31 the copy had no
+	/// organizationId (so a local worker refused every chat task) and an FK-only connection (so a remote worker,
+	/// with no principal and another database, had no server URL).
+	BaseRecord remoteTaskConfig() {
+		BaseRecord remoteCfg = chatConfig.copyRecord(new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_NAME, "apiVersion", "serviceType", "model", "chatOptions" });
+		try {
+			remoteCfg.setValue("serviceType", serviceType);
+			BaseRecord ref = chatConfig.get("connection");
+			BaseRecord conn = RecordFactory.newInstance(ModelNames.MODEL_CONNECTION, new String[] { FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, "serverUrl", "requestTimeout", "apiKey", "dialect", FieldNames.FIELD_UPSTREAM });
+			if (ref != null) {
+				conn.set(FieldNames.FIELD_ID, ref.get(FieldNames.FIELD_ID));
+				if (ref.hasField(FieldNames.FIELD_OBJECT_ID)) {
+					conn.set(FieldNames.FIELD_OBJECT_ID, ref.get(FieldNames.FIELD_OBJECT_ID));
+				}
+			}
+			conn.set("serverUrl", serverUrl);
+			conn.set("requestTimeout", requestTimeout);
+			conn.set("apiKey", authorizationToken);
+			ConnectionDialectEnumType dialect = ConnectionDialectEnumType.UNKNOWN;
+			if (serviceType != null) {
+				try {
+					dialect = ConnectionDialectEnumType.valueOf(serviceType.name());
+				}
+				catch (IllegalArgumentException e) {
+					/// LOCAL has no dialect peer: UNKNOWN makes the worker fall back to the carried serviceType.
+				}
+			}
+			conn.set("dialect", dialect);
+			conn.set(FieldNames.FIELD_UPSTREAM, upstream != null ? upstream : ConnectionUpstreamEnumType.UNKNOWN);
+			remoteCfg.setValue("connection", conn);
+		}
+		catch (Exception e) {
+			logger.error("Could not build the remote task connection: " + e.getMessage());
+		}
+		return remoteCfg;
 	}
 	
 	/// Phase 7 (MemoryRefactor2): Overload accepting chatRequestObjectId to ensure
@@ -938,13 +986,10 @@ public class Chat {
 	}
 
 	public void continueChat(OpenAIRequest req, String message) {
-		if (deferRemote) {
-			checkRemote(req, message, true);
-			return;
-		}
 		/// Chat Workflow (2026-12-31): every conversational turn runs through the workflow engine. A direct call (Console,
 		/// ChatOperation, tests) runs the shipped standard workflow definition with this Chat's own memory params; the
-		/// REST / WebSocket turn (ChatTurnRunner) runs the session's resolved workflow instead.
+		/// REST / WebSocket turn (ChatTurnRunner) runs the session's resolved workflow instead. With task.defer.remote only
+		/// the generation is deferred (turnGenerate -> checkRemote); the rest of the turn still runs here.
 		org.cote.accountmanager.olio.llm.workflow.WorkflowEngine.runDirect(this, req, message);
 	}
 
@@ -965,6 +1010,11 @@ public class Chat {
 	public void setSuppressTriggers(boolean suppressTriggers) { this.suppressTriggers = suppressTriggers; }
 	public void setTurnCompletion(java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> completion) { this.turnCompletion = completion; }
 	public java.util.function.BiConsumer<OpenAIRequest, OpenAIResponse> getTurnCompletion() { return turnCompletion; }
+	/// The engine's end of a streamed turn whose stream FAILED (no POST; the turn is still counted and traced), run by
+	/// the transport's listener on error. Exactly one of turnCompletion / turnAbort ends a turn.
+	private volatile java.util.function.Consumer<String> turnAbort = null;
+	public void setTurnAbort(java.util.function.Consumer<String> abort) { this.turnAbort = abort; }
+	public java.util.function.Consumer<String> getTurnAbort() { return turnAbort; }
 
 	/// input.command: slash commands (/save, /analyze, /narrate, ...). Returns false when the command consumed the turn
 	/// (the old BREAK / CONTINUE / SAVE_AND_CONTINUE early return), true to proceed with the turn.
@@ -1060,6 +1110,17 @@ public class Chat {
 	/// llm.generate: the main LLM call. Buffer: returns the response after handleResponse. Stream: starts the stream and
 	/// returns null; the listener's oncomplete runs turnCompletion (the engine's POST phase).
 	public OpenAIResponse turnGenerate(OpenAIRequest req) {
+		if (deferRemote) {
+			/// The system task worker generates the reply (buffered, whatever the transport); the engine runs POST on
+			/// this thread afterwards, and a streamed turn delivers the reply when the turn ends (ChatTurnRunner).
+			OpenAIResponse rep = checkRemote(req);
+			if (rep != null) {
+				handleResponse(req, rep, false);
+			} else {
+				logger.warn("The deferred (remote task) generation returned no response");
+			}
+			return rep;
+		}
 		boolean stream = req.get("stream");
 		if (!stream) {
 			OpenAIResponse lastRep = chat(req);
@@ -2504,7 +2565,7 @@ public class Chat {
 			logger.info(lbl + " ... " + offset);
 			OpenAIResponse oresp = null;
 			if (deferRemote) {
-				oresp = checkRemote(oreq, null, false);
+				oresp = checkRemote(oreq);
 			} else {
 				oresp = chat(oreq);
 			}
@@ -5665,7 +5726,7 @@ public class Chat {
 			List<String> injectedThisTurn = new ArrayList<>();
 			/// Phase 4 (ConversationQualityPlan): parallel list of included
 			/// memories in pick order — fed to MemoryFormatter.asSystemSection
-			/// when chatConfig.memoryInjectionStyle == "systemSection".
+			/// when the memory.recall step's memoryInjectionStyle == "systemSection".
 			List<MemoryFormatter.MemoryDraft> injectedDrafts = new ArrayList<>();
 			String lastSessionText = "";
 			int totalIncluded = 0;
@@ -5782,7 +5843,7 @@ public class Chat {
 				new ArrayList<>(injectedThisTurn));
 
 			/// Phase 4 (ConversationQualityPlan): select wire format based on
-			/// chatConfig.memoryInjectionStyle. "systemSection" lands the
+			/// the memory.recall step's memoryInjectionStyle. "systemSection" lands the
 			/// retrieved memories as a structured markdown block in the
 			/// system prompt; the default "mcp" path emits the MCP context
 			/// block (current behaviour).
@@ -5819,11 +5880,11 @@ public class Chat {
 	/// memory extraction pipeline. Exposed as a static helper so it can be
 	/// unit tested without standing up a full Chat instance.
 	///
-	///   enabled        — chatConfig.extractMemories (false disables outright)
-	///   every          — chatConfig.memoryExtractionEvery (0 disables; n>0 fires
+	///   enabled        — the memory.extract step is present and active (false disables outright)
+	///   every          — that step's memoryExtractionEvery param (0 disables; n>0 fires
 	///                    when msgsSinceLast >= n)
 	///   msgSize        — current request.getMessages().size()
-	///   lastAt         — chatConfig.lastMemoryExtractionAt (0 if never run)
+	///   lastAt         — workflowInstance.state[step key].lastAt (MemoryMarkerStore; 0 if never run)
 	///   introOverhead  — system prompt + assist intro messages to discount
 	///                    from the first-trigger calculation (e.g. (assist ? pruneSkip : 0) + 1)
 	///

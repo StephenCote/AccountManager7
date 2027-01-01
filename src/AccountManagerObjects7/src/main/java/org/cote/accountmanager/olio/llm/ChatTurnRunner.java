@@ -1,28 +1,19 @@
 package org.cote.accountmanager.olio.llm;
 
-import java.util.List;
-import java.util.stream.Collectors;
-
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.cote.accountmanager.io.IOSystem;
-import org.cote.accountmanager.olio.GameUtil;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.schema.FieldNames;
 import org.cote.accountmanager.olio.llm.workflow.TurnContext;
 import org.cote.accountmanager.olio.llm.workflow.WorkflowEngine;
 import org.cote.accountmanager.olio.llm.workflow.WorkflowException;
 
-/// The single chat-turn entry point (ChatWorkflowDesign §4.2, phase W0). REST ({@code ChatService.chat}) runs
-/// it in {@link Mode#BUFFER}; the WebSocket path ({@code ChatListener.sendMessageToServer}, reached from
-/// {@code WebSocketService.handleChatRequest}) runs it in {@link Mode#STREAM}.
-///
-/// <b>W0 is a pure move.</b> Each mode executes exactly the steps, in exactly the order, its transport ran
-/// before the move; where the two transports differed, the difference is kept and marked below
-/// ({@code mode == ...}). Known differences that later phases resolve deliberately, not here:
+/// The single chat-turn entry point (ChatWorkflowDesign §4.2). REST ({@code ChatService.chat}) runs it in
+/// {@link Mode#BUFFER}; the WebSocket path ({@code ChatListener.sendMessageToServer}, reached from
+/// {@code WebSocketService.handleChatRequest}) runs it in {@link Mode#STREAM}. Every admitted turn runs the session's
+/// resolved workflow through {@link WorkflowEngine#runTurn}, including a task.defer.remote turn, where only the
+/// generation is handed to the system task worker (§10.1 #21). Transport differences that remain:
 /// <ul>
-///   <li>Interaction history ({@code GameUtil.getInteractionHistoryContext}) is prepended in STREAM only
-///       (§4.2: becomes a workflow step, so REST gains it — Q6).</li>
 ///   <li>A refused (llm switch off) turn throws {@code ServiceDisabledException} in BUFFER (REST maps it to
 ///       503) and is reported on the transport's error channel in STREAM.</li>
 ///   <li>BUFFER handles a [stop] by admission status and returns the stored response; STREAM checks the
@@ -53,8 +44,12 @@ public final class ChatTurnRunner {
 		void attach(Chat chat);
 		/// Chat fully configured (chatRequest objectId, client zone): register the async request state.
 		void onChatReady(String oid, OpenAIRequest req, Chat chat);
-		/// Immediately before continueChat, so the client sees chatStart before the first chunk.
+		/// Immediately before the turn runs, so the client sees chatStart before the first chunk.
 		void onChatStart(BaseRecord user, ChatRequest incoming, OpenAIRequest req);
+		/// task.defer.remote: the turn has finished (the task worker generated the reply, POST ran) and nothing was
+		/// streamed. Deliver the reply (null when the worker returned none) and end the request the way a completed
+		/// stream does.
+		void onDeferredReply(BaseRecord user, OpenAIRequest req, OpenAIResponse resp);
 	}
 
 	public static final class TurnResult {
@@ -219,14 +214,6 @@ public final class ChatTurnRunner {
 			transport.onChatStart(user, chatReq, req);
 		}
 
-		if(chat.isDeferRemote()) {
-			/// Remote-task deferral hands the whole turn to the remote worker (Chat.checkRemote), as before.
-			String citDesc = wrapCitations(chat, getCitationReference(user, req, vChatReq), userMessage);
-			String interactionCtx = (mode == Mode.STREAM) ? getInteractionHistory(chat) : "";
-			chat.continueChat(req, interactionCtx + citDesc + (userMessage != null ? userMessage : ""));
-			return new TurnResult(TurnResult.Status.RAN, req, mode == Mode.BUFFER ? ChatUtil.getChatResponse(user, req, vChatReq) : null);
-		}
-
 		/// Chat Workflow: the turn runs the session's resolved workflow (chatRequest.workflow, chatConfig.workflow, then
 		/// /Library/Workflows/standard). Citations, interaction history and the citation wrapper are workflow steps now.
 		TurnContext ctx = new TurnContext(user, chat, req, userMessage,
@@ -247,62 +234,11 @@ public final class ChatTurnRunner {
 			throw e;
 		}
 		if(mode == Mode.STREAM) {
+			if(chat.isDeferRemote()) {
+				transport.onDeferredReply(user, req, ctx.getResponse());
+			}
 			return new TurnResult(TurnResult.Status.RAN, req, null);
 		}
 		return new TurnResult(TurnResult.Status.RAN, req, ChatUtil.getChatResponse(user, req, vChatReq));
-	}
-
-	/// RAG citations for the turn's message, joined one per line with a leading separator; "" when there are none.
-	private static String getCitationReference(BaseRecord user, OpenAIRequest req, ChatRequest vChatReq) {
-		String citRef = "";
-		if(vChatReq.getMessage() != null && vChatReq.getMessage().length() > 0) {
-			List<String> cits = ChatUtil.getDataCitations(user, req, vChatReq);
-			if(cits.size() > 0) {
-				citRef = System.lineSeparator() + cits.stream().collect(Collectors.joining(System.lineSeparator()));
-			}
-		}
-		else {
-			logger.warn("Chat message is null for " + vChatReq.get(FieldNames.FIELD_NAME));
-		}
-		return citRef;
-	}
-
-	/// Wrap the citation block with the promptConfig's user-citation template, if it has one.
-	private static String wrapCitations(Chat chat, String citRef, String message) {
-		String citDesc = "";
-		if(citRef.length() > 0) {
-			String citTpl = (chat.getPromptConfig() != null) ? PromptUtil.getUserCitationTemplate(chat.getPromptConfig(), chat.getChatConfig()) : null;
-			if(citTpl == null || citTpl.length() == 0) {
-				/// MCP blocks are self-describing; no wrapper needed
-				citDesc = citRef + System.lineSeparator();
-			}
-			else {
-				PromptBuilderContext ctx = new PromptBuilderContext(chat.getPromptConfig(), chat.getChatConfig(), citTpl, true);
-				ctx.replace(TemplatePatternEnumType.USER_QUESTION, message);
-				ctx.replace(TemplatePatternEnumType.USER_CITATION, citRef);
-				citDesc = ctx.template.trim();
-			}
-		}
-		return citDesc;
-	}
-
-	/// Prior interaction history between the chat's two characters (STREAM only in W0).
-	private static String getInteractionHistory(Chat chat) {
-		String interactionCtx = "";
-		BaseRecord chatCfg = chat.getChatConfig();
-		if (chatCfg != null) {
-			BaseRecord sysChar = ChatParticipants.of(chatCfg).systemCharacter();
-			BaseRecord userChar = ChatParticipants.of(chatCfg).userCharacter();
-			if (sysChar != null && userChar != null) {
-				// Ensure characters are populated enough for history query and formatting
-				IOSystem.getActiveContext().getReader().populate(sysChar, new String[] {FieldNames.FIELD_FIRST_NAME, FieldNames.FIELD_OBJECT_ID});
-				IOSystem.getActiveContext().getReader().populate(userChar, new String[] {FieldNames.FIELD_FIRST_NAME, FieldNames.FIELD_OBJECT_ID});
-				interactionCtx = GameUtil.getInteractionHistoryContext(userChar, sysChar);
-				if (interactionCtx.length() > 0) {
-					interactionCtx = interactionCtx + System.lineSeparator() + System.lineSeparator();
-				}
-			}
-		}
-		return interactionCtx;
 	}
 }

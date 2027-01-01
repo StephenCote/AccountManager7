@@ -9137,7 +9137,7 @@
           "name": "keyframeEvery",
           "type": "int",
           "default": 0,
-          "description": "Legacy keyframe summary pipeline. 0 = disabled (default). When enabled and assist+prune are true, runs an analysis LLM call every N messages and stores the result as an OUTCOME memory. The newer per-message memory extraction (extractMemories + memoryExtractionEvery) is the recommended path for typed memory creation."
+          "description": "Legacy keyframe summary pipeline. 0 = disabled (default). When enabled and assist+prune are true, runs an analysis LLM call every N messages and stores the result as an OUTCOME memory. Typed memory creation is the memory.extract step of the chat workflow (its memoryExtractionEvery param)."
         },
         {
           "name": "messageTrim",

@@ -1,5 +1,7 @@
 # Chat review (2026-11-17) and wardrobe-token design
 
+> **2026-12-31:** the chatConfig memory fields named in this document (`extractMemories`, `memoryBudget`, `memoryExtractionEvery`, `lastMemoryExtractionAt`, `memorySkipEchoThreshold`, `memoryRecencyHalfLifeMinutes`, `memoryMmrLambda`, `memoryEssentialImportance`, `memoryDedupSimilarity`, `memoryRecallMinSimilarity`, `memoryInjectionStyle`, `memoryExtractionPrompt`, `memoryExtractionMaxPerSegment`, `memoryExtractionTypes`) and `chatConfig.event` no longer exist on chatConfig. The memory settings are params of the `memory.recall` / `memory.extract` workflow steps, the extraction marker is `workflowInstance.state`, and the event is `chatRequest.event` — see `ChatWorkflowDesign.md` §10.1 #22. References below are historical.
+
 Status (updated 2026-12-21): **§3 partly built.** Server-side token resolution on receipt (§3.2) — `olio/llm/ChatWardrobeTokenUtil`,
 the `Chat.applyWardrobeTokens` / `handleResponse` hooks, `chat/wardrobeTokens.js` chips, `TestChatWardrobeTokens` — and the prompt
 instruction (§3.5) landed 2026-11-17 (commit `dccaca05`; §3.0 records the tests run then, not re-run for this update). **Not built**

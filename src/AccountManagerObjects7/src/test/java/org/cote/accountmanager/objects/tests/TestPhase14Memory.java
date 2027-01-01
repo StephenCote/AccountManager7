@@ -30,7 +30,7 @@ import org.junit.Test;
 /// - Memory extraction prompt loading
 /// - Memory deduplication (Jaccard similarity, merge logic)
 /// - Enhanced reconstitution template variables
-/// - chatConfigModel new fields (analyzeTimeout, memoryExtractionPrompt)
+/// - chatConfigModel analyzeTimeout; memoryExtractionPrompt (now a memory.extract step param)
 public class TestPhase14Memory extends BaseTest {
 
 	private OrganizationContext testOrgContext;

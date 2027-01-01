@@ -149,9 +149,18 @@ describe('graph editing on the shipped standard workflow', () => {
         let wf = loadWf('rpg');
         delete wf.steps[1].schema;
         let body = saveBody(wf);
-        expect(Object.keys(body).sort()).toEqual(['description', 'edges', 'name', 'schema', 'steps']);
+        expect(Object.keys(body).sort()).toEqual(['description', 'edges', 'graphVersion', 'name', 'schema', 'steps']);
         expect(body.steps.every(s => s.schema === 'olio.llm.workflowStep')).toBe(true);
         expect(body.edges.every(e => e.schema === 'olio.llm.workflowEdge' && e.from && e.to)).toBe(true);
+    });
+
+    it('save body carries the graphVersion the edit started from (the server 409s a stale one)', () => {
+        let wf = loadWf('standard');
+        wf.graphVersion = 7;
+        expect(saveBody(wf).graphVersion).toBe(7);
+        delete wf.graphVersion;
+        // absent on the wire = the model default (the server serializer drops default-valued fields)
+        expect(saveBody(wf).graphVersion).toBe(1);
     });
 });
 

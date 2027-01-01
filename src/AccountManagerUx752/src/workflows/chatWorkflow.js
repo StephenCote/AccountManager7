@@ -297,14 +297,20 @@ export function fitViewport(bounds, width, height, pad) {
 }
 
 /// The body PUT /rest/chat/workflow/{objectId} takes: name, description, steps, edges (schema on every record).
+/// The PUT body. graphVersion is the version the edit started from: the server refuses (409) a save whose version is
+/// no longer the stored one, so a concurrent save is never silently overwritten. The server serializer omits a field
+/// equal to its schema default, so a workflow at version 1 (olio.llm.workflow.graphVersion default) arrives without
+/// graphVersion; absent means 1, and the body always says so or the first concurrent save would go unchecked.
 export function saveBody(wf) {
-    return {
+    let body = {
         schema: 'olio.llm.workflow',
         name: wf.name,
         description: wf.description || '',
         steps: (wf.steps || []).map(s => Object.assign({ schema: 'olio.llm.workflowStep' }, s)),
         edges: (wf.edges || []).map(e => ({ schema: 'olio.llm.workflowEdge', from: e.from, to: e.to }))
     };
+    body.graphVersion = Number.isFinite(wf.graphVersion) ? wf.graphVersion : 1;
+    return body;
 }
 
 /// Restore `schema` on embedded list items (list serialization may carry it only on the first element).

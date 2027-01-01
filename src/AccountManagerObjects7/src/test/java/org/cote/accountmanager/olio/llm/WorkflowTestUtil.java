@@ -17,6 +17,12 @@ import org.cote.accountmanager.schema.FieldNames;
 public final class WorkflowTestUtil {
 	private WorkflowTestUtil() {}
 
+	/// The self-contained chatConfig a deferred generation sends to the task worker (Chat.remoteTaskConfig is
+	/// package-private).
+	public static BaseRecord remoteTaskConfig(Chat chat) {
+		return chat.remoteTaskConfig();
+	}
+
 	public static final class Spec {
 		final Map<String, Map<String, Object>> params = new LinkedHashMap<>();
 		final Map<String, Boolean> enabled = new LinkedHashMap<>();

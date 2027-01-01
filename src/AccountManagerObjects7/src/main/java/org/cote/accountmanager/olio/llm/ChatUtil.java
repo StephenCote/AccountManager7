@@ -361,7 +361,6 @@ public class ChatUtil {
 		q.field(FieldNames.FIELD_GROUP_ID, dir.get(FieldNames.FIELD_ID));
 		//q.getRequest().addAll(Arrays.asList(new String[] {FieldNames.FIELD_ID, FieldNames.FIELD_OWNER_ID, FieldNames.FIELD_ORGANIZATION_ID, FieldNames.FIELD_GROUP_ID}));
 		OlioUtil.planMost(q);
-		OlioUtil.limitSubplanFields(q.plan(), OlioModelNames.MODEL_CHAT_CONFIG, "event");
 		List<String> req = q.getRequest();
 		if(!req.contains(OlioFieldNames.FIELD_INTERACTIONS)) {
 			req.add(OlioFieldNames.FIELD_INTERACTIONS);
@@ -1604,7 +1603,7 @@ public class ChatUtil {
 
 		OpenAIResponse resp = null;
 		if (remote) {
-			resp = chat.checkRemote(req, null, false);
+			resp = chat.checkRemote(req);
 		} else {
 			resp = chat.chat(req);
 		}
@@ -1683,7 +1682,7 @@ public class ChatUtil {
 
 						OpenAIResponse resp = null;
 						if (remote) {
-							resp = chat.checkRemote(req, null, false);
+							resp = chat.checkRemote(req);
 						} else {
 							resp = chat.chat(req);
 						}

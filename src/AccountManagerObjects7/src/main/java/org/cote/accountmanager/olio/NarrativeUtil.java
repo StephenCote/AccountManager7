@@ -25,7 +25,6 @@ import org.cote.accountmanager.olio.sd.SDUtil;
 import org.cote.accountmanager.personality.CompatibilityEnumType;
 import org.cote.accountmanager.personality.MBTIUtil;
 import org.cote.accountmanager.personality.OCEANUtil;
-import org.cote.accountmanager.olio.llm.ChatParticipants;
 import org.cote.accountmanager.record.BaseRecord;
 import org.cote.accountmanager.record.RecordFactory;
 import org.cote.accountmanager.schema.FieldNames;
@@ -1841,42 +1840,6 @@ public class NarrativeUtil {
 			}
 		}
 		return tdesc;
-	}
-	public static void describePopulation(OlioContext ctx, BaseRecord chatConfig) {
-		String pdesc = "";
-		BaseRecord user = ChatParticipants.of(chatConfig).userCharacter();
-		BaseRecord systemUser = ChatParticipants.of(chatConfig).systemCharacter();
-		BaseRecord cell = user.get(OlioFieldNames.FIELD_STATE_CURRENT_LOCATION);
-		AlignmentEnumType align = AlignmentEnumType.NEUTRAL;
-		/// chatConfig.event moved to chatRequest.event (2026-12-31); a config no longer carries a conversation event.
-		BaseRecord evt = chatConfig.hasField("event") ? chatConfig.get("event") : null;
-
-		if(evt != null) {
-
-			BaseRecord realm = ctx.getRealm(evt.get(FieldNames.FIELD_LOCATION));
-			if(realm == null) {
-				logger.error("Failed to find realm");
-			}
-
-			List<BaseRecord> apop = GeoLocationUtil.limitToAdjacent(ctx, realm.get(OlioFieldNames.FIELD_ZOO), cell);
-			String anames = apop.stream().map(a -> (String)a.get(FieldNames.FIELD_NAME)).collect(Collectors.toSet()).stream().collect(Collectors.joining(", "));
-			List<Long> gids = Arrays.asList(new Long[] {user.get(FieldNames.FIELD_ID), systemUser.get(FieldNames.FIELD_ID)});
-			List<BaseRecord> fpop = GeoLocationUtil.limitToAdjacent(ctx, ctx.getRealmPopulation(realm), cell);
-			pdesc = "No one seems to be nearby.";
-			if(fpop.size() > 0) {
-				pdesc = "There are " + fpop.size() +" strangers nearby.";
-			}
-
-			String adesc = "No animals seem to be nearby.";
-			if(anames.length() > 0) {
-				adesc ="Some animals are close, including " + anames + ".";
-			}
-			
-			chatConfig.setValue("populationDescription", pdesc);
-			chatConfig.setValue("animalDescription", adesc);
-
-		}
-
 	}
 
 	/// Generate a mannequin prompt for apparel at or below a given wear level.

@@ -108,7 +108,7 @@ public final class ChatWorkflowSteps {
 		return c;
 	}
 
-	/// ChatTurnRunner.wrapCitations, with the prompt.compose step's citationTemplate override.
+	/// The citation wrapper (the old ChatTurnRunner.wrapCitations), with the prompt.compose step's citationTemplate override.
 	static String wrapCitations(Chat chat, String citRef, String message, String override) {
 		if (citRef.length() == 0) return "";
 		String citTpl = (override != null && !override.isBlank()) ? override
@@ -322,6 +322,12 @@ public final class ChatWorkflowSteps {
 		@Override public StepDescriptor descriptor() { return d; }
 		@Override public StepResult execute(TurnContext ctx, StepInstance step) {
 			OpenAIResponse resp = ctx.getChat().turnGenerate(ctx.getRequest());
+			if (ctx.isDeferred()) {
+				/// The task worker generated the reply (blocking, buffered, whatever the transport).
+				ctx.setResponse(resp);
+				StepResult r = StepResult.done().detail("deferred", true);
+				return resp != null ? r : r.detail("response", "none");
+			}
 			if (!isStream(ctx)) {
 				ctx.setResponse(resp);
 				return resp != null ? StepResult.done() : StepResult.done().detail("response", "none");

@@ -165,6 +165,21 @@ public class ChatWorkflowService {
 		}
 	}
 
+	/// What the caller may do with the workflow: {objectId, canUpdate, library}. 404 when it is not readable.
+	@RolesAllowed({"admin","user"})
+	@GET
+	@Path("/{objectId:[A-Fa-f0-9\\-]+}/access")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response access(@PathParam("objectId") String objectId, @Context HttpServletRequest request) {
+		BaseRecord user = ServiceUtil.getPrincipalUser(request);
+		try {
+			return ok(ChatWorkflowUtil.access(user, objectId));
+		}
+		catch (WorkflowException e) {
+			return error(e.getStatus(), e.getMessage());
+		}
+	}
+
 	/// Body: {chatRequestObjectId, message} — PRE only against that session; nothing persisted, no generation.
 	@RolesAllowed({"admin","user"})
 	@POST

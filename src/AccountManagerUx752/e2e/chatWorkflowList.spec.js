@@ -4,6 +4,8 @@
  *   - a library workflow opens read-only in the editor (no Save; "Copy to my workflows" instead);
  *   - Copy from the library lands in ~/Chat/Workflows and is listed there;
  *   - Delete removes it (list and REST).
+ *   - a stale save (someone saved after the editor loaded) is refused 409; the editor offers Reload, which shows their
+ *     save, and the next save lands (optimistic graphVersion check, ChatWorkflowDesign §10.1).
  * Requires the chat library to be initialized (an administrator runs /chat/library/init; the deploy step does).
  */
 import { test, expect, request as pwRequest } from '@playwright/test';
@@ -85,6 +87,63 @@ test.describe('Chat Workflows list — library, copy, delete', () => {
             expect(gone.status() === 404 || (await gone.text()) === '').toBe(true);
             await ctx.get(REST + '/logout').catch(() => {});
         } finally {
+            await ctx.dispose();
+        }
+    });
+
+    test('a stale save is refused (409) and the editor offers to reload', async ({ page }) => {
+        page.on('pageerror', (e) => console.log('[pageerror] ' + e.message));
+        const ctx = await pwRequest.newContext({ baseURL: BASE_URL, ignoreHTTPSErrors: true });
+        let oid = null;
+        try {
+            await ctx.post(REST + '/login', { data: { schema: 'auth.credential', organizationPath: '/Development',
+                name: creds.testUserName, credential: b64(creds.testPassword), type: 'hashed_password' } });
+            const name = 'e2e-stale-' + Date.now().toString(36);
+            const created = await ctx.post(REST + '/chat/workflow/create', { data: { name } });
+            expect(created.status(), await created.text()).toBe(200);
+            oid = (await created.json()).objectId;
+
+            await login(page, { user: creds.testUserName, password: creds.testPassword });
+            await page.goto('/#!/chat/workflow/' + oid);
+            const desc = page.locator('[data-testid="wf-props"] textarea');
+            await expect(desc).toBeVisible({ timeout: 20000 });
+            await expect(page.locator('[data-testid="wf-readonly"]'), 'own workflow is editable (server says canUpdate)').toHaveCount(0);
+
+            // Someone else saves after the editor loaded version 1.
+            const full = await (await ctx.get(REST + '/model/olio.llm.workflow/' + oid + '/full')).json();
+            const concurrent = 'concurrent ' + Date.now();
+            const put = await ctx.put(REST + '/chat/workflow/' + oid, { data: { schema: 'olio.llm.workflow', name: full.name,
+                description: concurrent, steps: full.steps, edges: full.edges, graphVersion: full.graphVersion || 1 } });
+            const putBody = await put.json();
+            console.log('[wfStale] concurrent PUT HTTP ' + put.status() + ' ' + JSON.stringify(putBody));
+            expect(putBody.graphVersion).toBe(2);
+
+            // This editor saves its own edit from version 1: refused, reload prompt.
+            await desc.fill('my stale edit');
+            await page.locator('[data-testid="wf-save"]').click();
+            const dlg = page.getByRole('dialog');
+            await expect(dlg.getByText('Workflow changed')).toBeVisible({ timeout: 20000 });
+            console.log('[wfStale] dialog: ' + (await dlg.innerText()).replace(/\s+/g, ' '));
+            await expect(dlg).toContainText('Reload');
+            await page.screenshot({ path: 'e2e/screenshots/chatWorkflow-stale-save.png' });
+            await dlg.getByRole('button', { name: 'Reload' }).click();
+            await expect(desc, 'reload shows the concurrent save').toHaveValue(concurrent, { timeout: 20000 });
+
+            let now = await (await ctx.get(REST + '/model/olio.llm.workflow/' + oid + '/full')).json();
+            expect(now.description, 'the stale save changed nothing').toBe(concurrent);
+            expect(now.graphVersion).toBe(2);
+
+            // After the reload the editor is on version 2 and its save lands.
+            await desc.fill('after reload');
+            await page.locator('[data-testid="wf-save"]').click();
+            await expect(page.getByText('Saved (version 3)')).toBeVisible({ timeout: 20000 });
+            now = await (await ctx.get(REST + '/model/olio.llm.workflow/' + oid + '/full')).json();
+            console.log('[wfStale] after reload save: graphVersion=' + now.graphVersion + ' description=' + now.description);
+            expect(now.graphVersion).toBe(3);
+            expect(now.description).toBe('after reload');
+        } finally {
+            if (oid) await ctx.delete(REST + '/model/olio.llm.workflow/' + oid).catch(() => {});
+            await ctx.get(REST + '/logout').catch(() => {});
             await ctx.dispose();
         }
     });

@@ -22,6 +22,15 @@ public final class WorkflowStepRegistry {
 		}
 	}
 
+	/// Remove a step type (a test's own types after the test). Every turn configures every registered type, and the
+	/// catalog lists them, so a leftover registration is visible to every later turn in the JVM. Returns true when the
+	/// type was registered.
+	public static boolean unregister(String type) {
+		if (type == null) return false;
+		ORDER.remove(type);
+		return STEPS.remove(type) != null;
+	}
+
 	public static IWorkflowStep get(String type) {
 		ChatWorkflowSteps.use();
 		return type == null ? null : STEPS.get(type);
@@ -30,7 +39,10 @@ public final class WorkflowStepRegistry {
 	public static List<StepDescriptor> catalog() {
 		ChatWorkflowSteps.use();
 		List<StepDescriptor> out = new ArrayList<>();
-		for (String t : ORDER) out.add(STEPS.get(t).descriptor());
+		for (String t : ORDER) {
+			IWorkflowStep s = STEPS.get(t);
+			if (s != null) out.add(s.descriptor());
+		}
 		return out;
 	}
 }

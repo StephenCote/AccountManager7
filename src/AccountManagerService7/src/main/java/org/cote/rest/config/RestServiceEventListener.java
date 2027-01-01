@@ -113,6 +113,10 @@ public class RestServiceEventListener implements ApplicationEventListener {
 		/// Phase 1: Stop all active LLM work (chat streams, summarization, swarm, analysis)
 		logger.info("Stopping all active LLM/chat/swarm connections");
 		ChatListener.shutdown();
+		/// Chat workflow engine pool (parallel steps): interrupt and drop it; a redeploy creates a new one.
+		if (!org.cote.accountmanager.olio.llm.workflow.WorkflowEngine.shutdown()) {
+			logger.warn("Chat workflow engine threads did not all exit within 5s (daemon threads; not blocking shutdown)");
+		}
 		LLMConnectionManager.shutdownAll();
 
 		/// Phase 2: Stop game stream executor

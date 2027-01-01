@@ -1,5 +1,7 @@
 # Conversation Quality — Baseline (Phase 0)
 
+> **2026-12-31:** the chatConfig memory fields named in this document (`extractMemories`, `memoryBudget`, `memoryExtractionEvery`, `lastMemoryExtractionAt`, `memorySkipEchoThreshold`, `memoryRecencyHalfLifeMinutes`, `memoryMmrLambda`, `memoryEssentialImportance`, `memoryDedupSimilarity`, `memoryRecallMinSimilarity`, `memoryInjectionStyle`, `memoryExtractionPrompt`, `memoryExtractionMaxPerSegment`, `memoryExtractionTypes`) and `chatConfig.event` no longer exist on chatConfig. The memory settings are params of the `memory.recall` / `memory.extract` workflow steps, the extraction marker is `workflowInstance.state`, and the event is `chatRequest.event` — see `ChatWorkflowDesign.md` §10.1 #22. References below are historical.
+
 **Current status (as of 2026-05-29):** Phases 0-6 shipped (5.1 batching
 deferred with rationale). **164 unit tests passing.** Phase 5.2 hardened
 with a unified per-chatConfig async-LLM lock — keyframe / interaction /

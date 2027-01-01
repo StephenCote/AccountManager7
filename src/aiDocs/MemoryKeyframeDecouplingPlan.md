@@ -1,5 +1,7 @@
 # Memory / Keyframe Decoupling Plan
 
+> **2026-12-31:** the chatConfig memory fields named in this document (`extractMemories`, `memoryBudget`, `memoryExtractionEvery`, `lastMemoryExtractionAt`, `memorySkipEchoThreshold`, `memoryRecencyHalfLifeMinutes`, `memoryMmrLambda`, `memoryEssentialImportance`, `memoryDedupSimilarity`, `memoryRecallMinSimilarity`, `memoryInjectionStyle`, `memoryExtractionPrompt`, `memoryExtractionMaxPerSegment`, `memoryExtractionTypes`) and `chatConfig.event` no longer exist on chatConfig. The memory settings are params of the `memory.recall` / `memory.extract` workflow steps, the extraction marker is `workflowInstance.state`, and the event is `chatRequest.event` — see `ChatWorkflowDesign.md` §10.1 #22. References below are historical.
+
 **Status:** Implemented (schema, `Chat.java` pipeline, Ux752 mirror, pure-logic tests). Remaining
 test/doc items audited 2026-10-07 — see §8.
 **Date:** 2026-05-30 (audit 2026-10-07)

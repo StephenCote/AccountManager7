@@ -229,6 +229,16 @@ public final class ChatWorkflowUtil {
 		}
 	}
 
+	/// The end-of-turn PATCH failed against the instance the turn was bound to: re-read the session as the user and
+	/// resolve its instance again (an existing readable one, else a new one attached to the session — the same write path
+	/// as the first turn's). Null when the session is not readable or no instance can be written.
+	public static BaseRecord repairInstance(BaseRecord user, String chatRequestObjectId, BaseRecord workflow) {
+		if (user == null || chatRequestObjectId == null) return null;
+		BaseRecord chatReq = findChatRequest(user, chatRequestObjectId);
+		if (chatReq == null) return null;
+		return getCreateInstance(user, chatReq, workflow);
+	}
+
 	/// End-of-turn PATCH: identity + workflow + turnCount + lastTrace (never state; that has its own writer).
 	public static boolean persistTurn(BaseRecord user, BaseRecord instance, BaseRecord workflow, int turnCount, String traceJson) {
 		if (user == null || instance == null) return false;
@@ -452,6 +462,18 @@ public final class ChatWorkflowUtil {
 		BaseRecord cur = findWorkflow(user, objectId);
 		if (cur == null) throw new WorkflowException(404, "Workflow not found or not readable: " + objectId);
 		if (incoming == null) throw new WorkflowException(400, "No workflow in the request body");
+		/// Optimistic version check: a body that says which graphVersion it was edited from must match the stored one,
+		/// or someone saved in between and this save would silently overwrite their change. A body without graphVersion
+		/// is not checked (API callers that predate the check). Check-then-act: two saves of the same version that pass
+		/// the check at the same instant both land; the window is the PATCH itself.
+		Object sentVersion = incoming.hasField("graphVersion") ? incoming.get("graphVersion") : null;
+		Integer curVersion = cur.get("graphVersion");
+		/// A null stored version reads as the model default (1), the same value the serializer omits on the wire.
+		int stored = (curVersion != null ? curVersion : 1);
+		if (sentVersion instanceof Number && ((Number) sentVersion).intValue() != stored) {
+			throw new WorkflowException(409, "Workflow '" + cur.get(FieldNames.FIELD_NAME) + "' was saved by someone else since you loaded it (stored version "
+				+ stored + ", yours " + ((Number) sentVersion).intValue() + "). Reload it and reapply your changes.");
+		}
 		List<String> fields = new ArrayList<>(List.of(FieldNames.FIELD_ID, FieldNames.FIELD_OBJECT_ID, FieldNames.FIELD_NAME, "steps", "edges", "graphVersion", "workflowStatus"));
 		boolean desc = incoming.hasField(FieldNames.FIELD_DESCRIPTION);
 		if (desc) fields.add(FieldNames.FIELD_DESCRIPTION);
@@ -465,7 +487,7 @@ public final class ChatWorkflowUtil {
 			patch.set("steps", copyEmbedded(incoming, "steps", OlioModelNames.MODEL_WORKFLOW_STEP));
 			patch.set("edges", copyEmbedded(incoming, "edges", OlioModelNames.MODEL_WORKFLOW_EDGE));
 			Integer gv = cur.get("graphVersion");
-			patch.set("graphVersion", (gv != null ? gv : 0) + 1);
+			patch.set("graphVersion", (gv != null ? gv : 1) + 1);
 			List<String> errors = WorkflowEngine.validate(user, patch);
 			patch.set("workflowStatus", errors.isEmpty() ? "valid" : "invalid");
 			if (IOSystem.getActiveContext().getAccessPoint().update(user, patch) == null) {
@@ -484,6 +506,22 @@ public final class ChatWorkflowUtil {
 		catch (Exception e) {
 			throw new WorkflowException(500, "Workflow update failed: " + e.getMessage(), e);
 		}
+	}
+
+	/// What the caller may do with a workflow (GET /chat/workflow/{oid}/access): {objectId, canUpdate, library}. The
+	/// editor decides read-only from canUpdate (the PBAC answer for this caller and record), not from the path. Read-only:
+	/// 404 when the caller cannot read the workflow at all.
+	public static Map<String, Object> access(BaseRecord user, String objectId) {
+		BaseRecord wf = findWorkflow(user, objectId);
+		if (wf == null) throw new WorkflowException(404, "Workflow not found or not readable: " + objectId);
+		org.cote.accountmanager.objects.generated.PolicyResponseType prt = IOSystem.getActiveContext().getAuthorizationUtil().canUpdate(user, user, wf);
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("objectId", objectId);
+		out.put("canUpdate", prt != null && prt.getType() == org.cote.accountmanager.schema.type.PolicyResponseEnumType.PERMIT);
+		String gp = wf.hasField(FieldNames.FIELD_GROUP_PATH) ? wf.get(FieldNames.FIELD_GROUP_PATH) : null;
+		String lib = org.cote.accountmanager.olio.llm.ChatLibraryUtil.LIBRARY_PATH_WORKFLOW;
+		out.put("library", gp != null && (gp.equals(lib) || gp.startsWith(lib + "/")));
+		return out;
 	}
 
 	/// The per-session override (chatRequest.workflow), as the caller. workflowObjectId null/blank clears it (the session

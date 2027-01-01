@@ -58,23 +58,59 @@ public final class WorkflowEngine {
 	private static final int DEFAULT_PARALLEL_TIMEOUT_SECONDS = 120;
 
 	private static final AtomicInteger THREAD_SEQ = new AtomicInteger();
-	/// Worker threads take this class's loader as context loader: a pool thread with the wrong loader (the ForkJoin
-	/// common pool under Tomcat) cannot load model resources, which shows up as AccessPoint returning nothing.
-	private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(EXECUTOR_THREADS, EXECUTOR_THREADS, 60L, TimeUnit.SECONDS,
-		new LinkedBlockingQueue<>(), r -> {
-			Thread t = new Thread(r, "chat-workflow-" + THREAD_SEQ.incrementAndGet());
-			t.setDaemon(true);
-			t.setContextClassLoader(WorkflowEngine.class.getClassLoader());
-			return t;
-		});
-	static {
-		EXECUTOR.allowCoreThreadTimeOut(true);
-	}
+	/// The engine's worker pool, created on demand and discarded by shutdown() — recreatable for the same reason as
+	/// AsyncJobRegistry's: a Tomcat context redeploy, or any close / reopen in one JVM, must not leave every later
+	/// parallel step with a RejectedExecutionException. Worker threads take this class's loader as context loader: a
+	/// pool thread with the wrong loader (the ForkJoin common pool under Tomcat) cannot load model resources, which
+	/// shows up as AccessPoint returning nothing.
+	private static ThreadPoolExecutor executor = null;
+	/// resolveSteps calls, for the "resolve once per turn" regression test.
+	private static final java.util.concurrent.atomic.AtomicLong RESOLUTIONS = new java.util.concurrent.atomic.AtomicLong();
 
 	private WorkflowEngine() {}
 
-	public static void shutdown() {
-		EXECUTOR.shutdownNow();
+	static synchronized ThreadPoolExecutor executor() {
+		if (executor == null || executor.isShutdown()) {
+			ThreadPoolExecutor ex = new ThreadPoolExecutor(EXECUTOR_THREADS, EXECUTOR_THREADS, 60L, TimeUnit.SECONDS,
+				new LinkedBlockingQueue<>(), r -> {
+					Thread t = new Thread(r, "chat-workflow-" + THREAD_SEQ.incrementAndGet());
+					t.setDaemon(true);
+					t.setContextClassLoader(WorkflowEngine.class.getClassLoader());
+					return t;
+				});
+			ex.allowCoreThreadTimeOut(true);
+			executor = ex;
+		}
+		return executor;
+	}
+
+	/// Webapp stop (RestServiceEventListener.shutdown): interrupt running steps and drop the pool. Daemon threads, and a
+	/// bounded wait, so a stuck LLM call never holds Tomcat up. The next turn creates a new pool. Returns true when the
+	/// pool's threads have all exited (or there was no pool).
+	public static boolean shutdown() {
+		ThreadPoolExecutor ex;
+		synchronized (WorkflowEngine.class) {
+			ex = executor;
+			executor = null;
+		}
+		if (ex == null) return true;
+		ex.shutdownNow();
+		try {
+			return ex.awaitTermination(5, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return false;
+		}
+	}
+
+	/// Live engine worker threads (named chat-workflow-*), for the shutdown test.
+	static long liveWorkerThreads() {
+		return Thread.getAllStackTraces().keySet().stream().filter(t -> t.isAlive() && t.getName().startsWith("chat-workflow-")).count();
+	}
+
+	static long resolutionCount() {
+		return RESOLUTIONS.get();
 	}
 
 	// ============================================================================================ resolution + validation
@@ -88,6 +124,7 @@ public final class WorkflowEngine {
 	/// are read AS THE USER (user null = no reads: the shipped definition in a DIRECT turn). Problems are collected on
 	/// each StepInstance (getErrors), never thrown.
 	public static List<StepInstance> resolveSteps(BaseRecord user, BaseRecord workflow) {
+		RESOLUTIONS.incrementAndGet();
 		List<StepInstance> out = new ArrayList<>();
 		if (workflow == null || !workflow.hasField("steps")) return out;
 		List<BaseRecord> steps = workflow.get("steps");
@@ -203,12 +240,16 @@ public final class WorkflowEngine {
 	/// problems; empty = valid. Covers unknown types and params, phases, the single generate step, singletons, edges
 	/// (unknown keys, backward cross-phase), cycles, caps, and references the user cannot read.
 	public static List<String> validate(BaseRecord user, BaseRecord workflow) {
+		return validate(user, workflow, workflow != null ? resolveSteps(user, workflow) : null);
+	}
+
+	/// validate() over steps the caller already resolved for `user` (a turn resolves once and validates those).
+	static List<String> validate(BaseRecord user, BaseRecord workflow, List<StepInstance> steps) {
 		List<String> errors = new ArrayList<>();
-		if (workflow == null) {
+		if (workflow == null || steps == null) {
 			errors.add("no workflow");
 			return errors;
 		}
-		List<StepInstance> steps = resolveSteps(user, workflow);
 		if (steps.size() > MAX_STEPS) errors.add("too many steps (" + steps.size() + " > " + MAX_STEPS + ")");
 		Map<String, StepInstance> byKey = new HashMap<>();
 		Map<String, Integer> perPhase = new HashMap<>();
@@ -317,8 +358,10 @@ public final class WorkflowEngine {
 		BaseRecord chatReq = ChatWorkflowUtil.findChatRequest(user, ctx.getChatRequestObjectId());
 		BaseRecord wf = ChatWorkflowUtil.resolveWorkflow(user, chatReq, ctx.getChatConfig());
 		String source = ChatWorkflowUtil.resolutionSource(chatReq, ctx.getChatConfig());
+		/// Resolved once: the shared step definitions and the steps' configs / templates are read as the user here, and
+		/// both validation and the run use the same StepInstances.
 		List<StepInstance> steps = resolveSteps(user, wf);
-		List<String> errors = validate(user, wf);
+		List<String> errors = validate(user, wf, steps);
 		if (!errors.isEmpty()) {
 			throw new WorkflowException(409, "Workflow '" + wf.get(FieldNames.FIELD_NAME) + "' is invalid: " + String.join("; ", errors));
 		}
@@ -395,6 +438,7 @@ public final class WorkflowEngine {
 		for (StepDescriptor d : WorkflowStepRegistry.catalog()) {
 			if (!present.contains(d.getType())) {
 				IWorkflowStep impl = WorkflowStepRegistry.get(d.getType());
+				if (impl == null) continue;
 				StepInstance absent = new StepInstance();
 				absent.key = d.getType();
 				absent.stepType = d.getType();
@@ -416,11 +460,23 @@ public final class WorkflowEngine {
 			finish(ctx, source, t0, false);
 			return;
 		}
-		boolean stream = ctx.getRequest() != null && Boolean.TRUE.equals(ctx.getRequest().get("stream"));
+		/// A deferred (task.defer.remote) generation is a blocking call to the task worker, so the turn runs POST on this
+		/// thread like a buffered one, whatever the transport (ChatTurnRunner delivers a STREAM turn's reply afterwards).
+		boolean stream = ctx.getRequest() != null && Boolean.TRUE.equals(ctx.getRequest().get("stream")) && !ctx.isDeferred();
 		if (stream) {
+			Chat chat = ctx.getChat();
+			/// Exactly one of completion / abort ends the turn.
+			java.util.concurrent.atomic.AtomicBoolean settled = new java.util.concurrent.atomic.AtomicBoolean();
+			/// An abort that arrives while the generate step is still executing (a refused connection fails inside
+			/// turnGenerate) is finished by this thread after the step has been recorded, so the trace keeps it.
+			Object genLock = new Object();
+			boolean[] generating = {true};
+			String[] abortReason = {null};
 			/// The reply streams on another thread; POST runs when the listener sees it complete (ChatListener.oncomplete).
 			/// Registered BEFORE generation starts: a fast stream can complete before turnGenerate returns.
-			ctx.getChat().setTurnCompletion((req, resp) -> {
+			chat.setTurnCompletion((req, resp) -> {
+				if (!settled.compareAndSet(false, true)) return;
+				chat.setTurnAbort(null);
 				ctx.setResponse(resp);
 				try {
 					runPhase(ctx, steps, PHASE_POST, active, t0);
@@ -429,17 +485,48 @@ public final class WorkflowEngine {
 					finish(ctx, source, t0, false);
 				}
 			});
+			/// The stream failed (ChatListener.onerror): no POST, but the turn is still counted and its trace saved.
+			chat.setTurnAbort(reason -> {
+				if (!settled.compareAndSet(false, true)) return;
+				chat.setTurnCompletion(null);
+				synchronized (genLock) {
+					if (generating[0]) {
+						abortReason[0] = (reason != null ? reason : "stream error");
+						return;
+					}
+				}
+				failGenerate(ctx, steps, reason, t0);
+				finish(ctx, source, t0, false);
+			});
 			try {
 				runPhase(ctx, steps, PHASE_GENERATE, active, t0);
 			}
 			catch (RuntimeException e) {
-				ctx.getChat().setTurnCompletion(null);
+				settled.set(true);
+				chat.setTurnCompletion(null);
+				chat.setTurnAbort(null);
 				finish(ctx, source, t0, false);
 				throw e;
 			}
+			String pendingAbort;
+			synchronized (genLock) {
+				generating[0] = false;
+				pendingAbort = abortReason[0];
+			}
+			if (pendingAbort != null) {
+				failGenerate(ctx, steps, pendingAbort, t0);
+				finish(ctx, source, t0, false);
+			}
 			return;
 		}
-		runPhase(ctx, steps, PHASE_GENERATE, active, t0);
+		try {
+			runPhase(ctx, steps, PHASE_GENERATE, active, t0);
+		}
+		catch (RuntimeException e) {
+			/// A failed generation (onError=fail) still counts the turn and saves its trace.
+			finish(ctx, source, t0, false);
+			throw e;
+		}
 		try {
 			runPhase(ctx, steps, PHASE_POST, active, t0);
 		}
@@ -451,7 +538,13 @@ public final class WorkflowEngine {
 	private static final class Running {
 		final StepInstance step;
 		final long startedAt;
-		Running(StepInstance step, long startedAt) { this.step = step; this.startedAt = startedAt; }
+		/// Revoked when the engine gives up on the step (timeout): its view of the turn context then drops writes.
+		final java.util.concurrent.atomic.AtomicBoolean revoked;
+		Running(StepInstance step, long startedAt, java.util.concurrent.atomic.AtomicBoolean revoked) {
+			this.step = step;
+			this.startedAt = startedAt;
+			this.revoked = revoked;
+		}
 	}
 
 	private static final class Outcome {
@@ -483,7 +576,7 @@ public final class WorkflowEngine {
 		/// keys whose dependents must be skipped (onError=skip failure, or skipped by such propagation)
 		Set<String> poisoned = new HashSet<>();
 		List<StepInstance> pending = new ArrayList<>(steps);
-		CompletionService<Outcome> cs = new ExecutorCompletionService<>(EXECUTOR);
+		CompletionService<Outcome> cs = new ExecutorCompletionService<>(executor());
 		Map<Future<Outcome>, Running> running = new HashMap<>();
 		WorkflowException failure = null;
 
@@ -515,12 +608,14 @@ public final class WorkflowEngine {
 					if (!si.impl.descriptor().isThreadAffine() && running.size() < MAX_PARALLEL_PER_TURN) {
 						pending.remove(si);
 						long start = now();
+						java.util.concurrent.atomic.AtomicBoolean revoked = new java.util.concurrent.atomic.AtomicBoolean();
+						TurnContext view = ctx.stepView(si.key, revoked);
 						Future<Outcome> f = cs.submit(() -> {
 							long s = now();
-							StepResult r = execute(ctx, si);
+							StepResult r = execute(view, si);
 							return new Outcome(si, r, s, now());
 						});
-						running.put(f, new Running(si, start));
+						running.put(f, new Running(si, start, revoked));
 						progressed = true;
 					}
 				}
@@ -551,8 +646,8 @@ public final class WorkflowEngine {
 				try {
 					long wait = nextTimeout(running);
 					Future<Outcome> f = cs.poll(Math.max(1L, wait), TimeUnit.MILLISECONDS);
-					if (f != null) {
-						running.remove(f);
+					/// A future that is no longer in `running` belongs to a step already settled as timed out: ignore it.
+					if (f != null && running.remove(f) != null) {
 						try {
 							o = f.get();
 						}
@@ -560,12 +655,15 @@ public final class WorkflowEngine {
 							logger.error("Workflow step future failed: " + e.getMessage());
 						}
 					}
-					else {
+					else if (f == null) {
 						/// expire any step past its timeout
 						for (Map.Entry<Future<Outcome>, Running> e : new ArrayList<>(running.entrySet())) {
 							Running r = e.getValue();
 							int to = r.step.timeoutSeconds > 0 ? r.step.timeoutSeconds : DEFAULT_PARALLEL_TIMEOUT_SECONDS;
 							if (now() - r.startedAt > to * 1000L) {
+								/// Revoke first: a step that ignores the interrupt and keeps running must not write into the
+								/// turn context after it has been settled as failed.
+								r.revoked.set(true);
 								e.getKey().cancel(true);
 								running.remove(e.getKey());
 								failure = settle(ctx, r.step, StepResult.failed("timed out after " + to + "s"), r.startedAt, now(), t0, done, poisoned, failure);
@@ -671,6 +769,7 @@ public final class WorkflowEngine {
 		t.put("turn", ctx.getTurn());
 		t.put("mode", ctx.getMode().name().toLowerCase());
 		t.put("streaming", streaming);
+		t.put("deferred", ctx.isDeferred());
 		t.put("endedByCommand", ctx.isEndTurn());
 		t.put("totalMs", now() - t0);
 		t.put("finishedAt", java.time.Instant.now().toString());
@@ -684,7 +783,38 @@ public final class WorkflowEngine {
 		logger.info("[WORKFLOW] chatRequest=" + ctx.getChatRequestObjectId() + " workflow=" + w.get("name") + " source=" + source + " turn=" + ctx.getTurn()
 			+ " mode=" + t.get("mode") + (streaming ? " (post pending)" : "") + " totalMs=" + t.get("totalMs") + " steps:" + line);
 		if (ctx.getInstance() != null && !ctx.isDryRun()) {
-			ChatWorkflowUtil.persistTurn(ctx.getUser(), ctx.getInstance(), wf, ctx.getTurn(), json);
+			boolean persisted = ChatWorkflowUtil.persistTurn(ctx.getUser(), ctx.getInstance(), wf, ctx.getTurn(), json);
+			if (!persisted) {
+				/// The bound instance could not be updated (deleted mid-turn, or no longer writable): re-resolve the
+				/// session's instance as the user (getCreateInstance re-reads the chatRequest's reference, creates and
+				/// re-attaches one when it is gone) and write the turn there.
+				BaseRecord inst = ChatWorkflowUtil.repairInstance(ctx.getUser(), ctx.getChatRequestObjectId(), wf);
+				if (inst != null) {
+					ctx.setInstance(inst);
+					persisted = ChatWorkflowUtil.persistTurn(ctx.getUser(), inst, wf, ctx.getTurn(), json);
+				}
+				if (persisted) {
+					logger.warn("[WORKFLOW] chatRequest=" + ctx.getChatRequestObjectId() + " turn " + ctx.getTurn() + " was written to a re-resolved instance " + inst.get(FieldNames.FIELD_OBJECT_ID));
+				}
+				else {
+					logger.error("[WORKFLOW] chatRequest=" + ctx.getChatRequestObjectId() + " turn " + ctx.getTurn() + ": the trace and turn count could not be saved");
+				}
+			}
+			ctx.setTracePersisted(persisted);
+		}
+	}
+
+	/// A streamed generation that failed after the generate step returned (ChatListener.onerror): its trace entry becomes
+	/// failed (or is added, when the failure came first).
+	private static void failGenerate(TurnContext ctx, List<StepInstance> steps, String reason, long t0) {
+		String why = "stream error: " + (reason != null ? reason : "unknown");
+		for (StepInstance si : steps) {
+			if (PHASE_GENERATE.equals(si.phase) && si.enabled) {
+				if (!ctx.markTraceFailed(si.key, why)) {
+					record(ctx, si, StepResult.failed(why), t0, now(), now());
+				}
+				return;
+			}
 		}
 	}
 
