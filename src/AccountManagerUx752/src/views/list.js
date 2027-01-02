@@ -25,32 +25,6 @@ import { resetStatusCache } from '../components/contentIndexStatus.js';
 import { resetPictureBook } from '../workflows/sceneExtractor.js';
 // breadcrumb is now a component in navigation.js (Ux7 pattern), not inline
 
-// ---------------------------------------------------------------------------
-//  Module-level: track the route that was active BEFORE a hash navigation so
-//  list.js can detect when the list remounts after a /new/ or /pnew/ route and
-//  bust the am7client search cache (Issue 4).
-//
-//  NOTE: use event.oldURL (the full URL before the hash change) rather than
-//  m.route.get(), because the router's hashchange listener fires first and
-//  calls m.route.set() which synchronously updates m.route.get() to the NEW
-//  route before our listener runs.
-// ---------------------------------------------------------------------------
-let _preNavRoute = null;
-if (typeof window !== 'undefined') {
-    window.addEventListener('hashchange', function (e) {
-        if (e && e.oldURL) {
-            let idx = e.oldURL.indexOf('#!');
-            if (idx > -1) {
-                // Strip '#!' prefix: e.oldURL.slice(idx+2) gives '/new/data.note/OID'
-                // which matches the format returned by m.route.get()
-                _preNavRoute = e.oldURL.slice(idx + 2);
-            }
-        } else {
-            // Fallback: m.route.get() may already be the new route at this point
-            _preNavRoute = m.route.get();
-        }
-    });
-}
 
 // ---------------------------------------------------------------------------
 //  Module-level: the route that was showing when the user clicked the Favorites
@@ -1508,15 +1482,11 @@ function newListControl() {
             // Index badges (embeddings / summary / PageIndex) refetch on remount too — an index built elsewhere
             // (another tab, Console7) would otherwise stay hidden behind the session cache.
             resetStatusCache();
-            // Issue 4: when returning from a /new/ or /pnew/ create route, switch to id-descending
-            // sort so the most recently-created record (highest numeric id) lands on page 1,
-            // regardless of how many existing records sort before it alphabetically.
-            // _preNavRoute is captured by the module-level hashchange listener using e.oldURL
-            // (the URL before the navigation), so it reliably reflects the route being left.
-            // UAT 7: every fresh mount starts from its type's default sort (name ASC / id ASC / the model's sortField),
-            // not whatever the previous list was sorted by; the id-descending override applies to this mount only.
-            if (_preNavRoute && /\/(pnew|new)\//.test(_preNavRoute)) pagination.overrideSort("id", "descending");
-            else pagination.resetSort();
+            // UAT 7 (Stephen, 2027-01-01): every fresh mount starts from its type's default sort — the model's
+            // sortField, else name ASC, else id ASC — never from the previous list's sort. The old Issue 4 switch to
+            // id DESC after a /new/ route is gone: it leaked into whichever list opened next (any type), and the new
+            // record already shows because the remount bypasses both caches (noCache above, DBWriter create invalidation).
+            pagination.resetSort();
             initParams(vnode);
             document.documentElement.addEventListener('keydown', navListKey);
         },

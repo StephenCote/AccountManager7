@@ -55,9 +55,11 @@ tool for that, not a workaround.
   doesn't invalidate it, so the re-fetch returns the same stale (often empty) page. The complete pattern,
   in `pagination.js` + `list.js` as of 2026-08-29: (1) set `pagination.pages().noCache = true` on every
   list `oninit`/remount as a one-shot flag; (2) when it's set, `getSearchQuery()` calls
-  `am7client.clearCache(type, true)` **and** sends `cache:false` in the request body; (3) on return from
-  `/new/`, also set `sort="id"` / `order="descending"` so the new record (highest id) lands on page 1
-  regardless of alphabetical position; (4) clear `noCache` after the first successful load.
+  `am7client.clearCache(type, true)` **and** sends `cache:false` in the request body; (3) *removed
+  2027-01-01 (UAT 7, Stephen): the id-DESC sort on return from `/new/` leaked into whichever list opened
+  next, of any type — lists always open at their type's default sort (model `sortField`, else name ASC,
+  else id ASC, `pagination.defaultSort`), so a new record shows where it sorts, not necessarily page 1*;
+  (4) clear `noCache` after the first successful load.
   *2026-11-27 — what the server half actually was:* `DBWriter.write` never invalidated
   `CacheDBSearch` on a **create** (only on update), so a **non-empty** page cached before the create
   kept omitting the new record for up to 360 s. Fixed (`clearCacheByModel` after every CREATE commit,
@@ -67,7 +69,7 @@ tool for that, not a workaround.
   explanation: `CacheDBSearch` **never caches an empty result**, so a stale *empty* page cannot come
   from it — that part comes from the client's own `am7client` response cache, which step (2) still
   has to clear; and the fix is per-JVM, so a create from Console7 or another Service7 is still bounded
-  only by the TTL. Keep the four-step pattern; the pre-fix REST behaviour itself was not re-run
+  only by the TTL. Keep steps (1), (2) and (4); the pre-fix REST behaviour itself was not re-run
   (the Java test demonstrated it).
 
 ## `AUDIT DENY ... could not be authorized` can mean "no such record", not "forbidden"

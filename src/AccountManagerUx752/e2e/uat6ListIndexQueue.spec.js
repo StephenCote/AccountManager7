@@ -156,6 +156,28 @@ test.describe('UAT 6/7 — list sort, page size, one indexing queue, runs surviv
         await page.waitForTimeout(500);
         await page.evaluate((oid) => { window.location.hash = '#!/list/data.note/' + oid; }, dir.objectId);
         await expect(rows(page).first()).toContainText(noteName(0), { timeout: 15000 });
+
+        // Coming from a /new/ route no longer flips the next list to id DESC (Stephen, 2027-01-01: "Lists still def to
+        // sort desc") — not for the same type, and not for another type opened next.
+        let log = [];
+        page.on('request', (r) => {
+            if (r.method() === 'POST' && /\/rest\/model\/search$/.test(r.url())) {
+                try { let b = JSON.parse(r.postData()); log.push(b.type + ' ' + JSON.stringify(b.sort)); } catch (e) { /* not JSON */ }
+            }
+        });
+        await page.evaluate((oid) => { window.location.hash = '#!/new/data.note/' + oid; }, dir.objectId);
+        await page.waitForTimeout(1500);
+        await page.evaluate((oid) => { window.location.hash = '#!/list/data.note/' + oid; }, dir.objectId);
+        await expect(rows(page).first()).toContainText(noteName(0), { timeout: 15000 });
+        await page.evaluate((oid) => { window.location.hash = '#!/new/data.note/' + oid; }, dir.objectId);
+        await page.waitForTimeout(1500);
+        let ctx = await newCtx();
+        await loginCtx(ctx, shared);
+        let tags = await ensurePath(ctx, 'auth.group', 'data', '~/Tags');
+        await ctx.dispose();
+        await page.evaluate((oid) => { window.location.hash = '#!/list/data.tag/' + oid; }, tags.objectId);
+        await expect.poll(() => log.filter((l) => l.startsWith('data.tag')).length, { timeout: 15000 }).toBeGreaterThan(0);
+        expect(log.filter((l) => l.includes('descending')), 'no list query sorted descending: ' + log.join(' ; ')).toEqual([]);
     });
 
     test('UAT 6: page size select changes rows per page, is remembered across a reload', async ({ page }) => {

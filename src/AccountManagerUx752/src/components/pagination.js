@@ -42,10 +42,7 @@ function newPaginationControl() {
     order: "ascending",
     // The type the current sort belongs to. A list of another type (or a fresh mount, resetSort) gets that type's
     // default instead of inheriting whatever the previous list was sorted by (UAT 7).
-    sortFor: null,
-    // One-shot sort to use instead of the default the next time a type's sort is set (list.js Issue 4: id DESC
-    // after returning from /new/ so the new record is on page 1). Consumed once.
-    pendingSort: null
+    sortFor: null
   };
 
   function applySort(s) {
@@ -352,8 +349,7 @@ function newPaginationControl() {
 
     entity.listFilter = filter || "";
     if (entity.sortFor !== type) {
-      applySort(entity.pendingSort || defaultSort(type));
-      entity.pendingSort = null;
+      applySort(defaultSort(type));
       entity.sortFor = type;
     }
     let sortChange = (entity.sort != pages.sort || entity.order != pages.order);
@@ -587,9 +583,7 @@ function newPaginationControl() {
     },
     pages: function () { return pages; },
     /** Forget the current sort so the next list load uses its type's default (call on a fresh list mount). */
-    resetSort: function () { entity.sortFor = null; entity.pendingSort = null; },
-    /** Use this sort, once, instead of the type default on the next load (after resetSort). */
-    overrideSort: function (field, order) { entity.sortFor = null; entity.pendingSort = { sort: field, order: order || "ascending" }; },
+    resetSort: function () { entity.sortFor = null; },
     pageBarView: paginationControlBar,
     update: updateList,
     searchQuery: getSearchQuery,
